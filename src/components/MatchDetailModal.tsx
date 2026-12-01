@@ -22,6 +22,7 @@ import { formatCompactTeamName } from '../services/leagueCategorizer';
 import { evaluateNBAMarketsLiveStatus, calculateNBAH2HAnalysis } from '../services/nbaEngine';
 import { PlayerStatsModal, PlayerModalPayload } from './PlayerStatsModal';
 import { ProGate } from './ProGate';
+import { CountryFlag } from './CountryFlag';
 
 export type DetailMatchPayload =
   | { type: 'SOCCER'; fixture: MatchFixture; analysis: MatchAnalysis }
@@ -296,23 +297,31 @@ const SoccerHeader: React.FC<{
   const { isPickInParlay, togglePick } = useParlay();
   const { showToast } = useToast();
   const inParlay = isPickInParlay(fixture.id);
+  const [flagImgError, setFlagImgError] = useState(false);
+
+  useEffect(() => {
+    setFlagImgError(false);
+  }, [fixture.id, fixture.league.flag]);
 
   return (
     <div className="px-3.5 py-2.5 sm:px-5 sm:py-3 border-b border-[#21262d] bg-[#161b22] shrink-0 space-y-2">
       {/* Top Bar: Liga + Badges + Botón Cerrar */}
       <div className="flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
-          {fixture.league.flag && fixture.league.flag.startsWith('http') ? (
+          {fixture.league.flag && fixture.league.flag.startsWith('http') && !flagImgError ? (
             <img
               src={fixture.league.flag}
-              alt=""
+              alt={fixture.league.country || fixture.league.name}
+              referrerPolicy="no-referrer"
               className="w-4 h-3 object-cover rounded shadow-2xs inline-block shrink-0 border border-[#30363d]"
-              onError={(e) => {
-                e.currentTarget.style.display = 'none';
-              }}
+              onError={() => setFlagImgError(true)}
             />
           ) : (
-            <span className="text-xs shrink-0">{fixture.league.flag || '🏆'}</span>
+            <CountryFlag
+              country={fixture.league.country || fixture.league.name}
+              fallbackEmoji={fixture.league.flag && !fixture.league.flag.startsWith('http') ? fixture.league.flag : '🏆'}
+              size="xs"
+            />
           )}
           <span className="font-semibold text-slate-300 tracking-wide uppercase text-[10px] sm:text-[11px] truncate">
             {fixture.league.name}
@@ -460,6 +469,7 @@ const SoccerHeader: React.FC<{
             <img
               src={fixture.homeTeam.logo}
               alt=""
+              referrerPolicy="no-referrer"
               className="w-7 h-7 sm:w-9 sm:h-9 object-contain shrink-0 drop-shadow-2xs"
               onError={(e) => {
                 e.currentTarget.style.display = 'none';
@@ -487,6 +497,7 @@ const SoccerHeader: React.FC<{
             <img
               src={fixture.awayTeam.logo}
               alt=""
+              referrerPolicy="no-referrer"
               className="w-7 h-7 sm:w-9 sm:h-9 object-contain shrink-0 drop-shadow-2xs"
               onError={(e) => {
                 e.currentTarget.style.display = 'none';

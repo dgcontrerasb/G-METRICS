@@ -285,6 +285,7 @@ export const CompactMatchRow: React.FC<CompactMatchRowProps> = React.memo(({
                 <img
                   src={homeTeam.logo}
                   alt=""
+                  referrerPolicy="no-referrer"
                   className="w-4 h-4 sm:w-5 sm:h-5 object-contain shrink-0"
                   onError={(e) => {
                     e.currentTarget.style.display = 'none';
@@ -317,6 +318,7 @@ export const CompactMatchRow: React.FC<CompactMatchRowProps> = React.memo(({
                 <img
                   src={awayTeam.logo}
                   alt=""
+                  referrerPolicy="no-referrer"
                   className="w-4 h-4 sm:w-5 sm:h-5 object-contain shrink-0"
                   onError={(e) => {
                     e.currentTarget.style.display = 'none';

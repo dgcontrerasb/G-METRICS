@@ -250,7 +250,10 @@ export const CompetitionBlock: React.FC<CompetitionBlockProps> = ({
                       aria-expanded={isExpanded}
                       className="w-full min-h-8 px-2 py-1 flex items-center justify-between gap-3 text-left text-xs font-semibold text-slate-200 hover:bg-[#161b22] cursor-pointer rounded-xl transition-colors"
                     >
-                      <span className="truncate">{subgroup.flag} {subgroup.name}</span>
+                      <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                        <CountryFlag country={subgroup.key} fallbackEmoji={subgroup.flag} size="xs" />
+                        <span className="truncate">{subgroup.name}</span>
+                      </span>
                       <span className="shrink-0 flex items-center gap-2 text-[#8b949e] font-mono tabular-nums">
                         {subgroup.fixtures.length}
                         {isExpanded ? <ChevronUp className="w-3.5 h-3.5 text-[#d9b114]" strokeWidth={2} /> : <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />}

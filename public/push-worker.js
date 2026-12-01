@@ -1,6 +1,29 @@
 /* eslint-disable no-restricted-globals */
 // G-METRICS Background Web Push & Live Sync Worker ($0 USD/mes)
 
+// Purgar automáticamente cachés heredadas de imágenes externas (que podían almacenar respuestas opacas/fallidas)
+const LEGACY_POISONED_CACHES = [
+  'gmetrics-static-images-v1',
+  'api-sports-logos',
+  'espn-sports-logos',
+  'gmetrics-cloud-wallpapers-v1',
+];
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => LEGACY_POISONED_CACHES.includes(key))
+            .map((key) => caches.delete(key).catch(() => false))
+        )
+      )
+      .catch(() => {})
+  );
+});
+
 function getVibrationByKind(alertKind) {
   switch (alertKind) {
     case 'GOAL':

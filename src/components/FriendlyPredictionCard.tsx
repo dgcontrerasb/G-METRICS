@@ -66,6 +66,7 @@ export const FriendlyPredictionCard: React.FC<FriendlyPredictionCardProps> = Rea
   // Estado local para la calculadora de Valor Esperado (+EV) y Kelly
   const [selectedBetSide, setSelectedBetSide] = useState<'1' | 'X' | '2'>(defaultSelection);
   const [inputOdds, setInputOdds] = useState<string>('');
+  const [flagImgError, setFlagImgError] = useState(false);
 
   // Cálculo matemático en tiempo real de EV y Kelly Fraccional (25%)
   const evMetrics = useMemo(() => {
@@ -164,18 +165,21 @@ export const FriendlyPredictionCard: React.FC<FriendlyPredictionCardProps> = Rea
         {/* 1. Header: Competición y Hora Colombia */}
         <div className="px-4 py-2.5 bg-[#161b22] border-b border-[#21262d] flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 min-w-0">
-            {fixture.league.flag && fixture.league.flag.startsWith('http') ? (
+            {fixture.league.flag && fixture.league.flag.startsWith('http') && !flagImgError ? (
               <img
                 src={fixture.league.flag}
                 alt={fixture.league.country || fixture.league.name}
+                referrerPolicy="no-referrer"
                 className="w-4 h-3 object-cover rounded shadow-2xs inline-block shrink-0 border border-[#30363d]"
                 loading="lazy"
-                onError={(e) => {
-                  e.currentTarget.style.display = 'none';
-                }}
+                onError={() => setFlagImgError(true)}
               />
             ) : (
-              <CountryFlag country={fixture.league.country || fixture.league.name} fallbackEmoji={fixture.league.flag} size="xs" />
+              <CountryFlag
+                country={fixture.league.country || fixture.league.name}
+                fallbackEmoji={fixture.league.flag && !fixture.league.flag.startsWith('http') ? fixture.league.flag : undefined}
+                size="xs"
+              />
             )}
             <span className="font-bold text-white tracking-tight text-xs">
               {fixture.league.name}

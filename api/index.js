@@ -8474,12 +8474,12 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") 
           home: {
             id: parseInt(String(homeComp?.team?.id || homeComp?.id || "1"), 10) || 1,
             name: homeName,
-            logo: String(homeComp?.team?.logo || homeComp?.team?.logos?.[0]?.href || "")
+            logo: String(homeComp?.team?.logo || homeComp?.team?.logos?.[0]?.href || "").replace(/^http:\/\//i, "https://")
           },
           away: {
             id: parseInt(String(awayComp?.team?.id || awayComp?.id || "2"), 10) || 2,
             name: awayName,
-            logo: String(awayComp?.team?.logo || awayComp?.team?.logos?.[0]?.href || "")
+            logo: String(awayComp?.team?.logo || awayComp?.team?.logos?.[0]?.href || "").replace(/^http:\/\//i, "https://")
           }
         },
         goals: {
@@ -8561,12 +8561,12 @@ function mapFootballDataMatch(match) {
       id: Number(competition.id) || 1,
       name: isLibertadores ? "Copa Libertadores" : String(competition.name),
       country,
-      flag: area.flag || (isLibertadores ? "\u{1F30E}" : "\u26BD"),
+      flag: String(area.flag || (isLibertadores ? "\u{1F30E}" : "\u26BD")).replace(/^http:\/\//i, "https://"),
       round: match.matchday ? `Jornada ${match.matchday}` : String(match.stage || "Jornada Regular")
     },
     teams: {
-      home: { id: Number(home.id) || 1, name: String(home.name), logo: String(home.crest || "") },
-      away: { id: Number(away.id) || 2, name: String(away.name), logo: String(away.crest || "") }
+      home: { id: Number(home.id) || 1, name: String(home.name), logo: String(home.crest || "").replace(/^http:\/\//i, "https://") },
+      away: { id: Number(away.id) || 2, name: String(away.name), logo: String(away.crest || "").replace(/^http:\/\//i, "https://") }
     },
     goals: { home: match.score?.fullTime?.home ?? null, away: match.score?.fullTime?.away ?? null },
     sourceProviders: ["Football-Data.org"]
@@ -9406,12 +9406,12 @@ app.get("/api/audit-finished", dataRateLimitMiddleware, async (_req, res) => {
                   home: {
                     id: parseInt(String(homeComp?.team?.id || "1"), 10) || 1,
                     name: homeName,
-                    logo: String(homeComp?.team?.logo || "")
+                    logo: String(homeComp?.team?.logo || homeComp?.team?.logos?.[0]?.href || "").replace(/^http:\/\//i, "https://")
                   },
                   away: {
                     id: parseInt(String(awayComp?.team?.id || "2"), 10) || 2,
                     name: awayName,
-                    logo: String(awayComp?.team?.logo || "")
+                    logo: String(awayComp?.team?.logo || awayComp?.team?.logos?.[0]?.href || "").replace(/^http:\/\//i, "https://")
                   }
                 },
                 goals: {

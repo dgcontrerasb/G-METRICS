@@ -991,7 +991,10 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                                         : 'border-transparent text-[#8b949e] hover:text-white hover:bg-[#161b22]'
                                     }`}
                                   >
-                                    <span className="truncate">{tournament.flag} {tournament.name}</span>
+                                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                                      <CountryFlag country={tournament.key} fallbackEmoji={tournament.flag} size="xs" />
+                                      <span className="truncate">{tournament.name}</span>
+                                    </span>
                                     <span className="shrink-0 font-mono tabular-nums font-bold text-white">
                                       {tournament.totalMatches}
                                     </span>

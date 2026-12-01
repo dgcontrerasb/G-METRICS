@@ -309,6 +309,128 @@ export const CountryFlag: React.FC<CountryFlagProps> = ({
     );
   }
 
+  // 20b. Paraguay (Red, White with emblem, Blue)
+  if (norm.includes('PARAGUAY') || norm === 'PY' || norm === 'PAR') {
+    return (
+      <span className={wrapperClass} title="Paraguay">
+        <svg viewBox="0 0 600 400" className="w-full h-full object-cover">
+          <rect width="600" height="133.3" fill="#D52B1E" />
+          <rect y="133.3" width="600" height="133.4" fill="#FFFFFF" />
+          <rect y="266.7" width="600" height="133.3" fill="#0038A8" />
+          <circle cx="300" cy="200" r="32" fill="#FCD116" />
+        </svg>
+      </span>
+    );
+  }
+
+  // 20c. Bolivia (Red, Yellow, Green)
+  if (norm.includes('BOLIVIA') || norm === 'BO' || norm === 'BOL') {
+    return (
+      <span className={wrapperClass} title="Bolivia">
+        <svg viewBox="0 0 600 400" className="w-full h-full object-cover">
+          <rect width="600" height="133.3" fill="#D52B1E" />
+          <rect y="133.3" width="600" height="133.4" fill="#F9E300" />
+          <rect y="266.7" width="600" height="133.3" fill="#007934" />
+        </svg>
+      </span>
+    );
+  }
+
+  // 20d. Venezuela (Yellow, Blue with stars arc, Red)
+  if (norm.includes('VENEZUELA') || norm === 'VE' || norm === 'VEN') {
+    return (
+      <span className={wrapperClass} title="Venezuela">
+        <svg viewBox="0 0 600 400" className="w-full h-full object-cover">
+          <rect width="600" height="133.3" fill="#FCE300" />
+          <rect y="133.3" width="600" height="133.4" fill="#00247D" />
+          <rect y="266.7" width="600" height="133.3" fill="#CF142B" />
+          <path d="M 220,215 A 95,95 0 0,1 380,215" fill="none" stroke="#FFFFFF" strokeWidth="14" strokeDasharray="12 16" />
+        </svg>
+      </span>
+    );
+  }
+
+  // 20e. Austria (Red, White, Red)
+  if (norm.includes('AUSTRIA') || norm === 'AT' || norm === 'AUT') {
+    return (
+      <span className={wrapperClass} title="Austria">
+        <svg viewBox="0 0 600 400" className="w-full h-full object-cover">
+          <rect width="600" height="133.3" fill="#ED2939" />
+          <rect y="133.3" width="600" height="133.4" fill="#FFFFFF" />
+          <rect y="266.7" width="600" height="133.3" fill="#ED2939" />
+        </svg>
+      </span>
+    );
+  }
+
+  // 20f. Switzerland / Suiza (Red with White Cross)
+  if (norm.includes('SUIZA') || norm.includes('SWITZERLAND') || norm === 'CH' || norm === 'SUI') {
+    return (
+      <span className={wrapperClass} title="Suiza">
+        <svg viewBox="0 0 600 400" className="w-full h-full object-cover">
+          <rect width="600" height="400" fill="#D52B1E" />
+          <rect x="260" y="90" width="80" height="220" fill="#FFFFFF" />
+          <rect x="190" y="160" width="220" height="80" fill="#FFFFFF" />
+        </svg>
+      </span>
+    );
+  }
+
+  // 20g. Greece / Grecia
+  if (norm.includes('GRECIA') || norm.includes('GREECE') || norm === 'GR' || norm === 'GRE') {
+    return (
+      <span className={wrapperClass} title="Grecia">
+        <svg viewBox="0 0 600 400" className="w-full h-full object-cover">
+          <rect width="600" height="400" fill="#0D5EAF" />
+          <rect y="44" width="600" height="44" fill="#FFFFFF" />
+          <rect y="133" width="600" height="44" fill="#FFFFFF" />
+          <rect y="222" width="600" height="44" fill="#FFFFFF" />
+          <rect y="311" width="600" height="44" fill="#FFFFFF" />
+          <rect width="220" height="220" fill="#0D5EAF" />
+          <rect x="90" width="40" height="220" fill="#FFFFFF" />
+          <rect y="90" width="220" height="40" fill="#FFFFFF" />
+        </svg>
+      </span>
+    );
+  }
+
+  // 20h. Japan / Japón
+  if (norm.includes('JAPÓN') || norm.includes('JAPON') || norm.includes('JAPAN') || norm === 'JP' || norm === 'JPN') {
+    return (
+      <span className={wrapperClass} title="Japón">
+        <svg viewBox="0 0 600 400" className="w-full h-full object-cover">
+          <rect width="600" height="400" fill="#FFFFFF" />
+          <circle cx="300" cy="200" r="110" fill="#BC002D" />
+        </svg>
+      </span>
+    );
+  }
+
+  // 20i. Poland / Polonia
+  if (norm.includes('POLONIA') || norm.includes('POLAND') || norm === 'PL' || norm === 'POL') {
+    return (
+      <span className={wrapperClass} title="Polonia">
+        <svg viewBox="0 0 600 400" className="w-full h-full object-cover">
+          <rect width="600" height="200" fill="#FFFFFF" />
+          <rect y="200" width="600" height="200" fill="#DC143C" />
+        </svg>
+      </span>
+    );
+  }
+
+  // 20j. Denmark / Dinamarca
+  if (norm.includes('DINAMARCA') || norm.includes('DENMARK') || norm === 'DK' || norm === 'DEN') {
+    return (
+      <span className={wrapperClass} title="Dinamarca">
+        <svg viewBox="0 0 600 400" className="w-full h-full object-cover">
+          <rect width="600" height="400" fill="#C60C30" />
+          <rect x="170" width="60" height="400" fill="#FFFFFF" />
+          <rect y="170" width="600" height="60" fill="#FFFFFF" />
+        </svg>
+      </span>
+    );
+  }
+
   // 21. International / World Tournaments (Trophy icon badge)
   if (
     norm.includes('INTL') ||
@@ -340,13 +462,14 @@ export const CountryFlag: React.FC<CountryFlagProps> = ({
     );
   }
 
-  // Default fallback: If provided fallbackEmoji or text code in pill badge
+  // Default fallback: If provided fallbackEmoji (non-URL) or text code in pill badge
+  const safeEmoji = fallbackEmoji && !fallbackEmoji.startsWith('http') ? fallbackEmoji : '';
   return (
     <span
       className={`${wrapperClass} bg-slate-800 text-slate-200 font-mono text-[9px] font-bold`}
       title={country}
     >
-      {fallbackEmoji || norm.slice(0, 2) || '🌐'}
+      {safeEmoji || norm.replace(/^COUNTRY_/, '').slice(0, 2) || '🌐'}
     </span>
   );
 };
