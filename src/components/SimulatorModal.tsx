@@ -184,7 +184,7 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
       {/* Backdrop blur independiente (fondo visible y difuminado) */}
       <div
         onClick={onClose}
-        className="fixed inset-0 bg-black/40 backdrop-blur-md transition-opacity animate-in fade-in duration-200"
+        className="fixed inset-0 bg-black/75 modal-backdrop-dim transition-opacity animate-in fade-in duration-150"
       />
 
       <div className="relative z-10 bg-[#161b22] border border-[#30363d] w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col text-white animate-in zoom-in-95 duration-200">

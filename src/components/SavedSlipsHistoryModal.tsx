@@ -122,7 +122,7 @@ export const SavedSlipsHistoryModal: React.FC<SavedSlipsHistoryModalProps> = ({ 
       {/* Backdrop blur independiente (fondo visible y difuminado cristalino) */}
       <div
         onClick={onClose}
-        className="fixed inset-0 bg-black/25 backdrop-blur-sm transition-opacity animate-in fade-in duration-200"
+        className="fixed inset-0 bg-black/75 modal-backdrop-dim transition-opacity animate-in fade-in duration-150"
       />
 
       <div className="relative z-10 bg-[#161b22] border border-[#30363d] rounded-2xl sm:rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden font-sans text-white animate-in zoom-in-95 duration-200">

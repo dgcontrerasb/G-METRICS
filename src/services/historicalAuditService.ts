@@ -719,166 +719,265 @@ function evaluateSoccerPreMatchPickForAudit(
   };
 }
 
-// Sincronización continua en caliente con partidos oficiales finalizados (Fútbol & NBA)
-export const syncLatestFinishedAudit = async (): Promise<HistoricalAuditOverview> => {
-  try {
-    const bundle = await fetchCompletedAuditBundle();
-    if (!bundle.soccerFixtures?.length && !bundle.nbaEvents?.length) {
-      return cachedAuditOverview;
+const AUDIT_SESSION_CACHE_KEY = 'gmetrics_weekly_audit_cache_v2';
+const AUDIT_CACHE_TTL_MS = 20 * 60 * 1000; // 20 minutos (partidos finalizados son inmutables)
+
+let lastAuditSyncAt = 0;
+let inFlightAuditSync: Promise<HistoricalAuditOverview> | null = null;
+const auditSoccerFixtureMap = new Map<string, MatchFixture>();
+const auditNBAFixtureMap = new Map<string, NBAMatchFixture>();
+
+export type ResolvedAuditMatch =
+  | { type: 'SOCCER'; fixture: MatchFixture }
+  | { type: 'NBA'; fixture: NBAMatchFixture };
+
+export async function resolveAuditMatchFixture(
+  pick: AuditPickItem
+): Promise<ResolvedAuditMatch | null> {
+  if (pick.sport === 'SOCCER') {
+    const cached = auditSoccerFixtureMap.get(pick.id);
+    if (cached) return { type: 'SOCCER', fixture: cached };
+  } else {
+    const cached = auditNBAFixtureMap.get(pick.id);
+    if (cached) return { type: 'NBA', fixture: cached };
+  }
+
+  // Si la vista se hidrató desde sessionStorage, cargar el paquete en memoria una sola vez bajo demanda
+  if (auditSoccerFixtureMap.size === 0 && auditNBAFixtureMap.size === 0) {
+    await syncLatestFinishedAudit(true);
+    if (pick.sport === 'SOCCER') {
+      const hydrated = auditSoccerFixtureMap.get(pick.id);
+      if (hydrated) return { type: 'SOCCER', fixture: hydrated };
+    } else {
+      const hydrated = auditNBAFixtureMap.get(pick.id);
+      if (hydrated) return { type: 'NBA', fixture: hydrated };
     }
+  }
 
-    const liveAuditedPicks: AuditPickItem[] = [];
+  return null;
+}
 
-    // 1. Evaluar partidos de fútbol finalizados reales usando estrictamente clones pre-partido
-    bundle.soccerFixtures.forEach((f) => {
-      if (!f.currentScore) return;
-      const hScore = f.currentScore.home;
-      const aScore = f.currentScore.away;
-      const preMatchClone: MatchFixture = {
-        ...f,
-        status: 'SCHEDULED',
-        currentScore: undefined,
-        liveStats: undefined,
-        liveEvents: undefined,
-        liveRosters: undefined
-      };
-      const preAnalysis = calculateMatchAnalysis(preMatchClone);
-      const evaluated = evaluateSoccerPreMatchPickForAudit(f, preAnalysis);
+function yieldToBrowserFrame(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
 
-      liveAuditedPicks.push({
-        id: `live-f-${f.id}`,
-        sport: 'SOCCER',
-        league: f.league.name,
-        match: `${f.homeTeam.name} vs ${f.awayTeam.name}`,
-        homeLogo: f.homeTeam.logo,
-        awayLogo: f.awayTeam.logo,
-        date: f.date ? f.date.slice(5, 10) : 'Reciente',
-        market: evaluated.market,
-        pick: evaluated.pick,
-        odd: evaluated.odd,
-        certainty: evaluated.certainty,
-        status: evaluated.isWon ? 'WON' : 'LOST',
-        officialResult: `${hScore} - ${aScore} (Final)`,
-        detailScore: evaluated.detailScore,
-        hash: `GM-ESPN-${f.id}`
-      });
-    });
-
-    // 2. Evaluar partidos NBA finalizados reales usando clones pre-partido + snapshot oficial
-    bundle.nbaEvents.forEach((bev) => {
-      const dStr = bev?._auditDateStr || (bev?.date ? String(bev.date).slice(0, 10) : '2026-11-18');
-      const nbaFix = convertESPNEventToNBAMatch(bev, dStr);
-      if (!nbaFix || !nbaFix.currentScore) return;
-
-      const hScore = nbaFix.currentScore.home;
-      const aScore = nbaFix.currentScore.away;
-      const totalPts = hScore + aScore;
-      if (totalPts < 100) return;
-
-      const preMatchNbaClone: NBAMatchFixture = {
-        ...nbaFix,
-        status: 'SCHEDULED',
-        currentScore: undefined,
-        quarters: undefined
-      };
-      const preNbaAnalysis = calculateNBAAnalysis(preMatchNbaClone);
-
-      const pHome = preNbaAnalysis.pHomeWin;
-      const pAway = preNbaAnalysis.pAwayWin;
-      const maxWinProb = Math.max(pHome, pAway);
-
-      let market = 'Moneyline NBA';
-      let pickLabel = '';
-      let odd = 1.85;
-      let cert = maxWinProb;
-      let isWon = false;
-
-      if (maxWinProb >= 58) {
-        const homeFav = pHome >= pAway;
-        const favTeamName = homeFav ? nbaFix.homeTeam.name : nbaFix.awayTeam.name;
-        const modelFair = Number((100 / Math.max(15, maxWinProb)).toFixed(2));
-        const bookOdd = homeFav
-          ? preNbaAnalysis.marketOdds?.bookmakerHomeOdds
-          : preNbaAnalysis.marketOdds?.bookmakerAwayOdds;
-        odd = bookOdd && isFinite(bookOdd) && bookOdd >= 1.04 && bookOdd <= Math.max(2.6, modelFair * 1.45)
-          ? bookOdd
-          : modelFair;
-        pickLabel = `Gana ${favTeamName} (ML)`;
-        isWon = homeFav ? hScore > aScore : aScore > hScore;
-      } else {
-        const isOver = preNbaAnalysis.overTotalProb >= preNbaAnalysis.underTotalProb;
-        const line = preNbaAnalysis.fairTotalLine;
-        market = 'Total Puntos';
-        pickLabel = `${isOver ? 'Más de' : 'Menos de'} ${line} Puntos Totales`;
-        cert = Math.max(preNbaAnalysis.overTotalProb, preNbaAnalysis.underTotalProb);
-        odd =
-          (isOver
-            ? preNbaAnalysis.marketOdds?.bookmakerOverOdds
-            : preNbaAnalysis.marketOdds?.bookmakerUnderOdds) || 1.91;
-        isWon = isOver ? totalPts > line : totalPts < line;
-      }
-
-      liveAuditedPicks.push({
-        id: `live-nba-${bev.id}`,
-        sport: 'NBA',
-        league: 'NBA Oficial',
-        match: `${nbaFix.homeTeam.name} vs ${nbaFix.awayTeam.name}`,
-        homeLogo: nbaFix.homeTeam.logo,
-        awayLogo: nbaFix.awayTeam.logo,
-        date: bev.date ? String(bev.date).slice(5, 10) : dStr.slice(5, 10),
-        market,
-        pick: pickLabel,
-        odd,
-        certainty: Number(cert.toFixed(1)),
-        status: isWon ? 'WON' : 'LOST',
-        officialResult: `${hScore} - ${aScore} (Final · ${totalPts} pts)`,
-        detailScore: `Pre-partido ${preNbaAnalysis.preMatchTotalPoints ?? preNbaAnalysis.projectedTotalPoints} pts (Línea ${preNbaAnalysis.fairTotalLine})`,
-        hash: `GM-NBA-${bev.id}`
-      });
-    });
-
-    if (liveAuditedPicks.length > 0) {
-      // 100% honestidad: calcular exclusivamente sobre partidos reales finalizados (sin mezclar pool fijo histórico)
-      cachedAuditOverview = computeAuditOverviewFromPicks(liveAuditedPicks);
-      notifyAuditListeners();
+function hydrateAuditFromSessionCache(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.sessionStorage.getItem(AUDIT_SESSION_CACHE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { savedAt?: number; overview?: HistoricalAuditOverview };
+    if (
+      parsed?.savedAt &&
+      parsed?.overview?.weeks?.length &&
+      Date.now() - parsed.savedAt < AUDIT_CACHE_TTL_MS
+    ) {
+      cachedAuditOverview = parsed.overview;
+      lastAuditSyncAt = parsed.savedAt;
+      return true;
     }
   } catch {
-    // Preservar estado en caso de desconexión momentánea
+    // ignore storage errors
   }
-  return cachedAuditOverview;
+  return false;
+}
+
+function saveAuditToSessionCache(overview: HistoricalAuditOverview): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(
+      AUDIT_SESSION_CACHE_KEY,
+      JSON.stringify({ savedAt: Date.now(), overview })
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
+// Hidratación instantánea (0ms) si ya se calculó en esta sesión
+hydrateAuditFromSessionCache();
+
+// Sincronización optimizada por lotes asíncronos (sin congelar el hilo principal)
+export const syncLatestFinishedAudit = async (force = false): Promise<HistoricalAuditOverview> => {
+  if (!force && lastAuditSyncAt > 0 && Date.now() - lastAuditSyncAt < AUDIT_CACHE_TTL_MS) {
+    return cachedAuditOverview;
+  }
+
+  if (inFlightAuditSync) {
+    return inFlightAuditSync;
+  }
+
+  inFlightAuditSync = (async () => {
+    try {
+      const bundle = await fetchCompletedAuditBundle();
+      if (!bundle.soccerFixtures?.length && !bundle.nbaEvents?.length) {
+        return cachedAuditOverview;
+      }
+
+      const liveAuditedPicks: AuditPickItem[] = [];
+      const CHUNK_SIZE = 16;
+
+      // 1. Evaluar partidos de fútbol finalizados reales en lotes asíncronos (evita bloquear UI)
+      const soccerList = bundle.soccerFixtures || [];
+      for (let i = 0; i < soccerList.length; i++) {
+        const f = soccerList[i];
+        if (f.currentScore) {
+          const hScore = f.currentScore.home;
+          const aScore = f.currentScore.away;
+          const preMatchClone: MatchFixture = {
+            ...f,
+            status: 'SCHEDULED',
+            currentScore: undefined,
+            liveStats: undefined,
+            liveEvents: undefined,
+            liveRosters: undefined
+          };
+          const preAnalysis = calculateMatchAnalysis(preMatchClone);
+          const evaluated = evaluateSoccerPreMatchPickForAudit(f, preAnalysis);
+
+          const auditItemId = `live-f-${f.id}`;
+          auditSoccerFixtureMap.set(auditItemId, f);
+
+          liveAuditedPicks.push({
+            id: auditItemId,
+            sport: 'SOCCER',
+            league: f.league.name,
+            match: `${f.homeTeam.name} vs ${f.awayTeam.name}`,
+            homeLogo: f.homeTeam.logo,
+            awayLogo: f.awayTeam.logo,
+            date: f.date ? f.date.slice(5, 10) : 'Reciente',
+            market: evaluated.market,
+            pick: evaluated.pick,
+            odd: evaluated.odd,
+            certainty: evaluated.certainty,
+            status: evaluated.isWon ? 'WON' : 'LOST',
+            officialResult: `${hScore} - ${aScore} (Final)`,
+            detailScore: evaluated.detailScore,
+            hash: `GM-ESPN-${f.id}`
+          });
+        }
+
+        if ((i + 1) % CHUNK_SIZE === 0) {
+          await yieldToBrowserFrame();
+        }
+      }
+
+      // 2. Evaluar partidos NBA finalizados reales en lotes asíncronos
+      const nbaList = bundle.nbaEvents || [];
+      for (let i = 0; i < nbaList.length; i++) {
+        const bev = nbaList[i];
+        const dStr = bev?._auditDateStr || (bev?.date ? String(bev.date).slice(0, 10) : '2026-11-18');
+        const nbaFix = convertESPNEventToNBAMatch(bev, dStr);
+        if (nbaFix && nbaFix.currentScore) {
+          const hScore = nbaFix.currentScore.home;
+          const aScore = nbaFix.currentScore.away;
+          const totalPts = hScore + aScore;
+          if (totalPts >= 100) {
+            const preMatchNbaClone: NBAMatchFixture = {
+              ...nbaFix,
+              status: 'SCHEDULED',
+              currentScore: undefined,
+              quarters: undefined
+            };
+            const preNbaAnalysis = calculateNBAAnalysis(preMatchNbaClone);
+
+            const pHome = preNbaAnalysis.pHomeWin;
+            const pAway = preNbaAnalysis.pAwayWin;
+            const maxWinProb = Math.max(pHome, pAway);
+
+            let market = 'Moneyline NBA';
+            let pickLabel = '';
+            let odd = 1.85;
+            let cert = maxWinProb;
+            let isWon = false;
+
+            if (maxWinProb >= 58) {
+              const homeFav = pHome >= pAway;
+              const favTeamName = homeFav ? nbaFix.homeTeam.name : nbaFix.awayTeam.name;
+              const modelFair = Number((100 / Math.max(15, maxWinProb)).toFixed(2));
+              const bookOdd = homeFav
+                ? preNbaAnalysis.marketOdds?.bookmakerHomeOdds
+                : preNbaAnalysis.marketOdds?.bookmakerAwayOdds;
+              odd = bookOdd && isFinite(bookOdd) && bookOdd >= 1.04 && bookOdd <= Math.max(2.6, modelFair * 1.45)
+                ? bookOdd
+                : modelFair;
+              pickLabel = `Gana ${favTeamName} (ML)`;
+              isWon = homeFav ? hScore > aScore : aScore > hScore;
+            } else {
+              const isOver = preNbaAnalysis.overTotalProb >= preNbaAnalysis.underTotalProb;
+              const line = preNbaAnalysis.fairTotalLine;
+              market = 'Total Puntos';
+              pickLabel = `${isOver ? 'Más de' : 'Menos de'} ${line} Puntos Totales`;
+              cert = Math.max(preNbaAnalysis.overTotalProb, preNbaAnalysis.underTotalProb);
+              odd =
+                (isOver
+                  ? preNbaAnalysis.marketOdds?.bookmakerOverOdds
+                  : preNbaAnalysis.marketOdds?.bookmakerUnderOdds) || 1.91;
+              isWon = isOver ? totalPts > line : totalPts < line;
+            }
+
+            const nbaAuditItemId = `live-nba-${bev.id}`;
+            auditNBAFixtureMap.set(nbaAuditItemId, nbaFix);
+
+            liveAuditedPicks.push({
+              id: nbaAuditItemId,
+              sport: 'NBA',
+              league: 'NBA Oficial',
+              match: `${nbaFix.homeTeam.name} vs ${nbaFix.awayTeam.name}`,
+              homeLogo: nbaFix.homeTeam.logo,
+              awayLogo: nbaFix.awayTeam.logo,
+              date: bev.date ? String(bev.date).slice(5, 10) : dStr.slice(5, 10),
+              market,
+              pick: pickLabel,
+              odd,
+              certainty: Number(cert.toFixed(1)),
+              status: isWon ? 'WON' : 'LOST',
+              officialResult: `${hScore} - ${aScore} (Final · ${totalPts} pts)`,
+              detailScore: `Pre-partido ${preNbaAnalysis.preMatchTotalPoints ?? preNbaAnalysis.projectedTotalPoints} pts (Línea ${preNbaAnalysis.fairTotalLine})`,
+              hash: `GM-NBA-${bev.id}`
+            });
+          }
+        }
+
+        if ((i + 1) % CHUNK_SIZE === 0) {
+          await yieldToBrowserFrame();
+        }
+      }
+
+      if (liveAuditedPicks.length > 0) {
+        cachedAuditOverview = computeAuditOverviewFromPicks(liveAuditedPicks);
+        lastAuditSyncAt = Date.now();
+        saveAuditToSessionCache(cachedAuditOverview);
+        notifyAuditListeners();
+      }
+    } catch {
+      // Preservar estado en caso de desconexión momentánea
+    } finally {
+      inFlightAuditSync = null;
+    }
+    return cachedAuditOverview;
+  })();
+
+  return inFlightAuditSync;
 };
 
-// Heartbeat de sincronización en tiempo real con protección de cuota ($0 USD)
-let syncIntervalId: NodeJS.Timeout | null = null;
-
+// Sincronización perezosa con TTL de 20 min (cero recálculos innecesarios en partidos finalizados)
 export const startRealtimeAuditSync = (): void => {
   if (typeof window === 'undefined') return;
-  // Disparo inicial inmediato
-  syncLatestFinishedAudit();
-
-  if (!syncIntervalId) {
-    // Sincronización cada 2.5 minutos (150 segundos) aprovechando el proxy serverless con stale-while-revalidate
-    syncIntervalId = setInterval(() => {
-      syncLatestFinishedAudit();
-    }, 150000);
-
-    // Re-sincronizar cuando el usuario vuelve a enfocar la pestaña del navegador
-    window.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        syncLatestFinishedAudit();
-      }
-    });
-  }
+  syncLatestFinishedAudit(false);
 };
 
-// Hook Reactivo de Tiempo Real para Componentes
-export const useHistoricalAudit = (): HistoricalAuditOverview => {
+// Hook Reactivo para Componentes (autoSync=false evita disparar el cálculo pesado en componentes cerrados)
+export const useHistoricalAudit = (autoSync = true): HistoricalAuditOverview => {
   const [data, setData] = useState<HistoricalAuditOverview>(getHistoricalAuditSummary);
 
   useEffect(() => {
-    startRealtimeAuditSync();
-    return subscribeHistoricalAudit(setData);
-  }, []);
+    const unsubscribe = subscribeHistoricalAudit(setData);
+    if (autoSync) {
+      startRealtimeAuditSync();
+    }
+    return unsubscribe;
+  }, [autoSync]);
 
   return data;
 };

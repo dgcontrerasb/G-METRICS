@@ -250,7 +250,7 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
           {/* Backdrop Blur (fondo visible y difuminado cristalino) */}
           <div
             onClick={() => setIsOpen(false)}
-            className="fixed inset-0 bg-black/25 backdrop-blur-sm transition-opacity animate-in fade-in duration-200"
+            className="fixed inset-0 bg-black/75 modal-backdrop-dim transition-opacity animate-in fade-in duration-150"
           />
 
           {/* Modal / Sheet Container */}

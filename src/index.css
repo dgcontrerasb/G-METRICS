@@ -1,32 +1,77 @@
 @import "tailwindcss";
 
-:root {
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
   --bg-primary: #0b0e14;
-  --bg-secondary: #161b22;
+  --bg-secondary: #0f131b;
+  --bg-surface: #121721;
   --bg-card: #161b22;
   --bg-card-hover: #1c2129;
-  --bg-elevated: #1f242c;
+  --bg-elevated: #1a202c;
+  --border-hairline: rgba(255, 255, 255, 0.08);
   --border-subtle: #30363d;
   --border-subtle-dark: #21262d;
   --border-light: rgba(255, 255, 255, 0.08);
-  --text-primary: #ffffff;
+  --text-primary: #f0f4f8;
+  --text-secondary: #c9d1d9;
   --text-muted: #8b949e;
   --text-dim: #6e7681;
-  --accent-cyber: #00ff66;
-  --accent-cyber-glow: rgba(0, 255, 102, 0.22);
-  --accent-cyber-subtle: rgba(0, 255, 102, 0.08);
-  --accent-cyber-border: rgba(0, 255, 102, 0.35);
+  --accent-cyber: #00e676;
+  --accent-cyber-glow: rgba(0, 230, 118, 0.22);
+  --accent-cyber-subtle: rgba(0, 230, 118, 0.08);
+  --accent-cyber-border: rgba(0, 230, 118, 0.35);
   --brand-gold: #d9b114;
   --brand-gold-glow: rgba(217, 177, 20, 0.22);
   --brand-gold-subtle: rgba(217, 177, 20, 0.10);
   --brand-gold-border: rgba(217, 177, 20, 0.45);
+  --accent-live: #ff3b5c;
+  --row-zebra: rgba(255, 255, 255, 0.018);
+  --scrollbar-track: #0b0e14;
+  --scrollbar-thumb: #30363d;
+  --scrollbar-thumb-hover: #484f58;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-primary: #f7f8fa;
+  --bg-secondary: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-card: #ffffff;
+  --bg-card-hover: #f1f5f9;
+  --bg-elevated: #eef2f6;
+  --border-hairline: #e2e6ee;
+  --border-subtle: #d5dce6;
+  --border-subtle-dark: #cbd5e1;
+  --border-light: rgba(15, 23, 42, 0.08);
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #475569;
+  --text-dim: #64748b;
+  --accent-cyber: #047857;
+  --accent-cyber-glow: rgba(4, 120, 87, 0.14);
+  --accent-cyber-subtle: rgba(4, 120, 87, 0.08);
+  --accent-cyber-border: rgba(4, 120, 87, 0.32);
+  --brand-gold: #9a7700;
+  --brand-gold-glow: rgba(154, 119, 0, 0.14);
+  --brand-gold-subtle: rgba(154, 119, 0, 0.09);
+  --brand-gold-border: rgba(154, 119, 0, 0.35);
+  --accent-live: #e11d48;
+  --row-zebra: rgba(15, 23, 42, 0.024);
+  --scrollbar-track: #f1f5f9;
+  --scrollbar-thumb: #cbd5e1;
+  --scrollbar-thumb-hover: #94a3b8;
 }
 
 [data-palette="emerald"] {
-  --accent-cyber: #00ff66;
-  --accent-cyber-glow: rgba(0, 255, 102, 0.22);
-  --accent-cyber-subtle: rgba(0, 255, 102, 0.08);
-  --accent-cyber-border: rgba(0, 255, 102, 0.35);
+  --accent-cyber: #00e676;
+  --accent-cyber-glow: rgba(0, 230, 118, 0.22);
+  --accent-cyber-subtle: rgba(0, 230, 118, 0.08);
+  --accent-cyber-border: rgba(0, 230, 118, 0.35);
+}
+
+[data-theme="light"][data-palette="emerald"] {
+  --accent-cyber: #047857;
 }
 
 [data-palette="gold"] {
@@ -36,6 +81,10 @@
   --accent-cyber-border: rgba(217, 177, 20, 0.45);
 }
 
+[data-theme="light"][data-palette="gold"] {
+  --accent-cyber: #9a7700;
+}
+
 [data-palette="sapphire"] {
   --accent-cyber: #00e5ff;
   --accent-cyber-glow: rgba(0, 229, 255, 0.22);
@@ -43,11 +92,19 @@
   --accent-cyber-border: rgba(0, 229, 255, 0.35);
 }
 
+[data-theme="light"][data-palette="sapphire"] {
+  --accent-cyber: #0369a1;
+}
+
 [data-palette="crimson"] {
   --accent-cyber: #ff2a5f;
   --accent-cyber-glow: rgba(255, 42, 95, 0.22);
   --accent-cyber-subtle: rgba(255, 42, 95, 0.08);
   --accent-cyber-border: rgba(255, 42, 95, 0.35);
+}
+
+[data-theme="light"][data-palette="crimson"] {
+  --accent-cyber: #be123c;
 }
 
 html {
@@ -95,10 +152,10 @@ input[type="text"].font-mono {
   font-feature-settings: "tnum" 1, "zero" 1 !important;
 }
 
-/* 2. Cyber-Fintech Dark Deck Background Canvas with Wallpaper Support */
+/* 2. Background Canvas with Wallpaper Support (Dark & Light Adaptive) */
 .cr7-cinematic-bg {
   position: relative;
-  background-color: #0b0e14;
+  background-color: var(--bg-primary);
   min-height: 100vh;
   width: 100%;
   max-width: 100%;
@@ -123,62 +180,29 @@ input[type="text"].font-mono {
   content: '';
   position: fixed;
   inset: 0;
-  background: radial-gradient(circle at 50% 12%, rgba(11, 14, 20, 0.62) 0%, rgba(11, 14, 20, 0.92) 100%);
+  background: radial-gradient(circle at 50% 12%, rgba(11, 14, 20, 0.68) 0%, rgba(11, 14, 20, 0.94) 100%);
   pointer-events: none;
   z-index: 0;
 }
 
-/* 3. Cyber-Fintech Cards: Zero per-card backdrop-filter to guarantee 60fps scrolling on mobile & PC */
-.neon-running-card,
-.cyber-card {
-  position: relative;
-  border-radius: 0.875rem;
-  overflow: hidden;
-  background-color: rgba(11, 16, 28, 0.86);
-  border: 1px solid rgba(51, 65, 85, 0.4);
-  box-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.45);
-  transition: border-color 0.15s ease;
+[data-theme="light"] .cr7-cinematic-bg::before {
+  opacity: calc(var(--wallpaper-opacity, 0.28) * 1.1);
+  filter: brightness(1.02) contrast(1.02) saturate(0.88) blur(var(--wallpaper-blur, 0px));
 }
 
-.neon-running-card:hover,
-.cyber-card:hover {
-  border-color: rgba(148, 163, 184, 0.35);
+[data-theme="light"] .cr7-cinematic-bg::after {
+  background: radial-gradient(circle at 50% 15%, rgba(247, 248, 250, 0.45) 0%, rgba(247, 248, 250, 0.72) 100%);
 }
 
-.neon-running-card > .neon-card-inner,
-.cyber-card-inner {
-  position: relative;
-  z-index: 1;
-  background-color: transparent;
-  border-radius: 1rem;
-  height: 100%;
-}
-
-/* Standardize all rounded-2xl/3xl inside data dashboards to modern 8px radius */
+/* Standardize radius utility */
 .cyber-rounded {
   border-radius: 8px !important;
 }
 
-/* 4. Subtle Tactical Grid Watermark */
-.tactical-field-watermark {
-  position: relative;
-}
-
-.tactical-field-watermark::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image: 
-    radial-gradient(circle at 50% 50%, transparent 28px, rgba(0, 255, 102, 0.015) 29px, rgba(0, 255, 102, 0.015) 30px, transparent 31px),
-    linear-gradient(to bottom, transparent calc(50% - 0.5px), rgba(255, 255, 255, 0.01) calc(50% - 0.5px), rgba(255, 255, 255, 0.01) calc(50% + 0.5px), transparent calc(50% + 0.5px));
-  pointer-events: none;
-  z-index: 0;
-}
-
-/* 5. Alternating Horizontal Data Rows for High Legibility */
+/* 3. Alternating Horizontal Data Rows for High Legibility */
 table tbody tr:nth-child(even),
 .cyber-table tbody tr:nth-child(even) {
-  background-color: rgba(255, 255, 255, 0.018) !important;
+  background-color: var(--row-zebra) !important;
 }
 
 table tbody tr:nth-child(odd),
@@ -188,7 +212,7 @@ table tbody tr:nth-child(odd),
 
 table tbody tr:hover,
 .cyber-table tbody tr:hover {
-  background-color: var(--accent-cyber-subtle, rgba(0, 255, 102, 0.035)) !important;
+  background-color: var(--accent-cyber-subtle) !important;
 }
 
 /* Clear Visual Hierarchy: Final numbers have heavier weight than descriptive labels */
@@ -196,50 +220,50 @@ table tbody tr:hover,
 .metric-num,
 .odds-num {
   font-weight: 700 !important;
-  color: #ffffff !important;
+  color: var(--text-primary) !important;
   font-variant-numeric: tabular-nums !important;
 }
 
 .stat-label,
 .metric-lbl {
   font-weight: 500 !important;
-  color: #8b949e !important;
+  color: var(--text-muted) !important;
 }
 
-/* 6. Cyber Pulse for +EV & Live Metrics */
+/* 4. Subtle Pulse for Active Live Signals */
 @keyframes cyberNeonPulse {
   0%, 100% {
-    box-shadow: 0 0 6px var(--accent-cyber-glow, rgba(0, 255, 102, 0.2));
-    border-color: var(--accent-cyber-border, rgba(0, 255, 102, 0.4));
+    box-shadow: 0 0 6px var(--accent-cyber-glow);
+    border-color: var(--accent-cyber-border);
   }
   50% {
-    box-shadow: 0 0 14px var(--accent-cyber-glow, rgba(0, 255, 102, 0.38));
-    border-color: var(--accent-cyber, #00ff66);
+    box-shadow: 0 0 12px var(--accent-cyber-glow);
+    border-color: var(--accent-cyber);
   }
 }
 
-.value-bet-glow,
 .cyber-glow {
   animation: cyberNeonPulse 2.4s infinite ease-in-out;
 }
 
-/* 7. Glassmorphism Navigation (Isolated to top bar & floating menus) */
+/* 5. Top Navigation & Dropdowns (Zero heavy blur overhead on scroll) */
 .cyber-glass-nav {
-  background-color: rgba(11, 14, 20, 0.88) !important;
-  backdrop-filter: blur(12px) !important;
-  -webkit-backdrop-filter: blur(12px) !important;
-  border-bottom: 1px solid #30363d !important;
+  background-color: var(--bg-primary) !important;
+  border-bottom: 1px solid var(--border-hairline) !important;
 }
 
 .cyber-glass-dropdown {
-  background-color: rgba(22, 27, 34, 0.96) !important;
-  backdrop-filter: blur(14px) !important;
-  -webkit-backdrop-filter: blur(14px) !important;
-  border: 1px solid #30363d !important;
+  background-color: var(--bg-surface) !important;
+  border: 1px solid var(--border-subtle) !important;
   border-radius: 8px !important;
+  box-shadow: 0 12px 28px -8px rgba(0, 0, 0, 0.35);
 }
 
-/* 8. Global Form Controls (Inputs, Selects) in Fintech Light Styling */
+[data-theme="light"] .cyber-glass-dropdown {
+  box-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.14);
+}
+
+/* 6. Global Form Controls */
 input[type="text"],
 input[type="password"],
 input[type="number"],
@@ -256,26 +280,26 @@ select:focus {
   outline: none !important;
 }
 
-/* 9. Scrollbars in Cyber-Fintech Dark Style */
+/* 7. Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b0e14;
+  background: var(--scrollbar-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #30363d;
+  background: var(--scrollbar-thumb);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #484f58;
+  background: var(--scrollbar-thumb-hover);
 }
 
-/* 10. G METRICS Official Charcoal & Metallic Gold (#d9b114) Brand Typography */
+/* 8. G METRICS Official Brand Typography */
 .gmetrics-brand-title {
   font-family: 'Orbitron', 'Cinzel', 'Plus Jakarta Sans', sans-serif;
   font-weight: 900;
@@ -289,13 +313,19 @@ select:focus {
     0 2px 8px rgba(0, 0, 0, 0.75);
 }
 
-/* 11. G METRICS Unified Obsidian Dark Pulse Loader */
+[data-theme="light"] .gmetrics-brand-title {
+  color: #0f172a;
+  -webkit-text-stroke: 0.4px #9a7700;
+  text-shadow: 0 1px 0 rgba(154, 119, 0, 0.22);
+}
+
+/* 9. G METRICS Unified Loader */
 .gmetrics-dark-pulse {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-weight: 900;
   font-size: 1.15rem;
   letter-spacing: 0.16em;
-  color: #d9b114;
+  color: var(--brand-gold);
   text-transform: uppercase;
   animation: gmetricsBrandPulse 1s infinite alternate ease-in-out;
 }
@@ -304,75 +334,55 @@ select:focus {
   0% {
     opacity: 0.45;
     transform: scale(0.98);
-    text-shadow: 0 0 8px rgba(217, 177, 20, 0.2);
   }
   100% {
     opacity: 1;
     transform: scale(1.03);
-    text-shadow: 0 0 20px rgba(217, 177, 20, 0.55);
   }
 }
 
-/* ============================================================
-   12. Cyber-Fintech Dark Modular Grid Tokens (#0b0e14 / #161b22 / #d9b114)
-   ============================================================ */
-.bento-card-light {
-  background: rgba(22, 27, 34, 0.92);
-  border: 1px solid #30363d;
-  box-shadow:
-    0 14px 34px -10px rgba(0, 0, 0, 0.55),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.04);
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, background-color 0.2s ease;
-}
-
-.bento-card-light:hover {
-  background: rgba(28, 33, 41, 0.96);
-  border-color: rgba(217, 177, 20, 0.35);
-  box-shadow:
-    0 18px 40px -12px rgba(0, 0, 0, 0.65),
-    0 0 18px -6px rgba(217, 177, 20, 0.12);
-}
-
+/* 10. Editorial Surface Helpers (Theme-aware) */
 .bento-card-gold {
-  background: linear-gradient(135deg, rgba(22, 27, 34, 0.97) 0%, rgba(28, 33, 41, 0.96) 100%);
-  border: 1px solid rgba(217, 177, 20, 0.48);
-  box-shadow:
-    0 16px 38px -12px rgba(0, 0, 0, 0.65),
-    0 0 22px -6px rgba(217, 177, 20, 0.16),
-    inset 0 1px 0 0 rgba(217, 177, 20, 0.12);
+  background: var(--bg-surface);
+  border: 1px solid var(--brand-gold-border);
+  box-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme="light"] .bento-card-gold {
+  box-shadow: 0 8px 22px -12px rgba(15, 23, 42, 0.12);
 }
 
 .bento-floating-dock {
-  background: rgba(11, 14, 20, 0.94);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border: 1px solid #30363d;
-  box-shadow:
-    0 20px 45px -15px rgba(0, 0, 0, 0.72),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.04);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 14px 32px -14px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="light"] .bento-floating-dock {
+  box-shadow: 0 10px 28px -12px rgba(15, 23, 42, 0.12);
 }
 
 .bento-pill-gold {
-  background: rgba(217, 177, 20, 0.12);
-  border: 1px solid rgba(217, 177, 20, 0.45);
-  color: #d9b114;
+  background: var(--brand-gold-subtle);
+  border: 1px solid var(--brand-gold-border);
+  color: var(--brand-gold);
 }
 
 .bento-pill-emerald {
-  background: rgba(0, 255, 102, 0.10);
-  border: 1px solid rgba(0, 255, 102, 0.35);
-  color: #00ff66;
+  background: var(--accent-cyber-subtle);
+  border: 1px solid var(--accent-cyber-border);
+  color: var(--accent-cyber);
 }
 
-/* Unified Chrome Button / Chip System (Paso 2.5) */
+/* Unified Editorial Chip System */
 .cyber-chrome-chip {
   height: 2rem;
-  padding-left: 0.75rem;
-  padding-right: 0.75rem;
-  border-radius: 0.75rem;
-  background-color: #161b22;
-  border: 1px solid #30363d;
-  color: #8b949e;
+  padding-left: 0.65rem;
+  padding-right: 0.65rem;
+  border-radius: 0.45rem;
+  background-color: transparent;
+  border: 1px solid var(--border-hairline);
+  color: var(--text-muted);
   font-size: 0.75rem;
   font-weight: 600;
   display: inline-flex;
@@ -384,48 +394,224 @@ select:focus {
 }
 
 .cyber-chrome-chip:hover {
-  background-color: #1c2129;
-  border-color: #484f58;
-  color: #ffffff;
+  background-color: var(--bg-card-hover);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
 }
 
 .cyber-chrome-chip-active {
-  background-color: #1c2129;
-  border: 1px solid rgba(217, 177, 20, 0.65);
-  color: #ffffff;
-  box-shadow: 0 0 14px -4px rgba(217, 177, 20, 0.25);
+  background-color: var(--brand-gold-subtle);
+  border: 1px solid var(--brand-gold-border);
+  color: var(--text-primary);
 }
 
 .cyber-chrome-chip-gold {
-  background-color: #161b22;
-  border: 1px solid rgba(217, 177, 20, 0.55);
-  color: #d9b114;
+  background-color: transparent;
+  border: 1px solid var(--brand-gold-border);
+  color: var(--brand-gold);
 }
 
 .cyber-chrome-chip-gold:hover {
-  background-color: #1c2129;
-  border-color: #d9b114;
-  color: #ffffff;
+  background-color: var(--brand-gold-subtle);
+  border-color: var(--brand-gold);
+  color: var(--text-primary);
 }
 
 /* ============================================================
-   13. Native-App Micro-Animations & Fluidity (Zero Cost, GPU Accelerated)
+   11. Light Mode Contrast Safety Net (Anti-Invisible-Text Shield)
+   Ensures 100% of views — including Admin, Billing/ProGate, Guide,
+   NBA, Soccer & Modals — never render white/faint text on light surfaces.
+   Solid accent buttons & tactical pitches (.preserve-dark) keep high contrast.
    ============================================================ */
+[data-theme="light"] [class*="bg-[#0b0e14]"],
+[data-theme="light"] [class*="bg-[#0d1117]"],
+[data-theme="light"] [class*="bg-[#090c11]"],
+[data-theme="light"] [class*="bg-[#0a0d14]"],
+[data-theme="light"] [class*="bg-[#0f131b]"],
+[data-theme="light"] [class*="bg-[#080b10]"],
+[data-theme="light"] [class*="bg-[#06080d]"],
+[data-theme="light"] [class*="bg-[#0b0e14/"],
+[data-theme="light"] [class*="bg-[#0d1117/"] {
+  background-color: var(--bg-primary) !important;
+}
 
-/* A. Modals: Hardware accelerated cubic-bezier fade & zoom */
+[data-theme="light"] [class*="bg-[#161b22]"],
+[data-theme="light"] [class*="bg-[#11161f]"],
+[data-theme="light"] [class*="bg-[#121721]"],
+[data-theme="light"] [class*="bg-[#141923]"],
+[data-theme="light"] [class*="bg-slate-900"],
+[data-theme="light"] [class*="bg-slate-950"],
+[data-theme="light"] [class*="bg-zinc-900"],
+[data-theme="light"] [class*="bg-neutral-900"] {
+  background-color: var(--bg-surface) !important;
+}
+
+[data-theme="light"] [class*="bg-[#1c2129]"],
+[data-theme="light"] [class*="bg-[#1f242c]"],
+[data-theme="light"] [class*="bg-slate-800"],
+[data-theme="light"] [class*="bg-zinc-800"] {
+  background-color: var(--bg-elevated) !important;
+}
+
+/* Neutralize dark card/panel gradients in light mode */
+[data-theme="light"] [class*="from-[#161b22]"],
+[data-theme="light"] [class*="from-[#0b0e14]"],
+[data-theme="light"] [class*="from-[#0d1117]"],
+[data-theme="light"] [class*="from-slate-900"],
+[data-theme="light"] [class*="from-slate-950"],
+[data-theme="light"] [class*="to-[#0b0e14]"],
+[data-theme="light"] [class*="to-[#161b22]"] {
+  --tw-gradient-from: #ffffff !important;
+  --tw-gradient-via: #f8fafc !important;
+  --tw-gradient-to: #f1f5f9 !important;
+}
+
+/* Soft translucent containers in light mode (excluding modal backdrops) */
+[data-theme="light"] [class*="bg-black/40"]:not(.modal-backdrop-dim),
+[data-theme="light"] [class*="bg-black/50"]:not(.modal-backdrop-dim),
+[data-theme="light"] [class*="bg-black/60"]:not(.modal-backdrop-dim),
+[data-theme="light"] [class*="bg-black/30"]:not(.modal-backdrop-dim),
+[data-theme="light"] [class*="bg-black/20"]:not(.modal-backdrop-dim) {
+  background-color: #ffffff !important;
+}
+
+[data-theme="light"] [class*="bg-white/5"],
+[data-theme="light"] [class*="bg-white/10"] {
+  background-color: rgba(15, 23, 42, 0.05) !important;
+}
+
+/* Modal backdrops stay dimmed cleanly */
+[data-theme="light"] .modal-backdrop-dim {
+  background-color: rgba(15, 23, 42, 0.45) !important;
+}
+
+/* Dark borders -> Crisp editorial 1px light borders */
+[data-theme="light"] [class*="border-[#30363d]"],
+[data-theme="light"] [class*="border-[#21262d]"],
+[data-theme="light"] [class*="border-white/"],
+[data-theme="light"] [class*="border-slate-800"],
+[data-theme="light"] [class*="border-slate-700"],
+[data-theme="light"] [class*="divide-[#30363d]"],
+[data-theme="light"] [class*="divide-white/"],
+[data-theme="light"] [class*="divide-slate-800"] {
+  border-color: var(--border-hairline) !important;
+}
+
+/* White & light-gray text -> Deep slate ink on light surfaces */
+[data-theme="light"] .text-white:not(.on-accent):not(.bg-emerald-500):not(.bg-emerald-600):not(.bg-green-600):not(.bg-red-500):not(.bg-red-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-blue-500):not(.bg-blue-600):not(.bg-indigo-600):not(.bg-purple-600),
+[data-theme="light"] [class*="text-white/"],
+[data-theme="light"] [class*="text-[#c9d1d9]"],
+[data-theme="light"] [class*="text-slate-100"],
+[data-theme="light"] [class*="text-slate-200"],
+[data-theme="light"] [class*="text-zinc-100"],
+[data-theme="light"] [class*="text-zinc-200"],
+[data-theme="light"] [class*="text-gray-100"],
+[data-theme="light"] [class*="text-gray-200"],
+[data-theme="light"] [class*="text-[#f0f4f8]"],
+[data-theme="light"] [class*="text-[#e6edf3]"] {
+  color: var(--text-primary) !important;
+}
+
+/* Hover text-white must NEVER turn text invisible white in light mode */
+[data-theme="light"] [class*="hover:text-white"]:hover,
+[data-theme="light"] .group:hover [class*="group-hover:text-white"] {
+  color: var(--text-primary) !important;
+}
+
+[data-theme="light"] [class*="text-[#8b949e]"],
+[data-theme="light"] [class*="text-slate-300"],
+[data-theme="light"] [class*="text-slate-400"],
+[data-theme="light"] [class*="text-zinc-300"],
+[data-theme="light"] [class*="text-zinc-400"],
+[data-theme="light"] [class*="text-gray-300"],
+[data-theme="light"] [class*="text-gray-400"] {
+  color: var(--text-muted) !important;
+}
+
+[data-theme="light"] [class*="text-[#6e7681]"],
+[data-theme="light"] [class*="text-slate-500"],
+[data-theme="light"] [class*="text-zinc-500"],
+[data-theme="light"] [class*="text-gray-500"] {
+  color: var(--text-dim) !important;
+}
+
+/* Neon emerald / gold accents -> High-contrast dark emerald / dark gold on light */
+[data-theme="light"] [class*="text-[#00ff66]"],
+[data-theme="light"] [class*="text-[#00e676]"],
+[data-theme="light"] [class*="text-emerald-400"],
+[data-theme="light"] [class*="text-emerald-300"],
+[data-theme="light"] [class*="text-green-400"] {
+  color: #047857 !important;
+}
+
+[data-theme="light"] [class*="text-[#d9b114]"],
+[data-theme="light"] [class*="text-amber-400"],
+[data-theme="light"] [class*="text-amber-300"],
+[data-theme="light"] [class*="text-yellow-400"],
+[data-theme="light"] [class*="text-yellow-300"] {
+  color: #9a7700 !important;
+}
+
+[data-theme="light"] [class*="text-cyan-400"],
+[data-theme="light"] [class*="text-sky-400"] {
+  color: #0369a1 !important;
+}
+
+[data-theme="light"] [class*="text-rose-400"],
+[data-theme="light"] [class*="text-red-400"] {
+  color: #be123c !important;
+}
+
+/* Preserve white text ONLY on explicit solid accent buttons (never wildcard ancestors!) */
+[data-theme="light"] button.bg-emerald-500,
+[data-theme="light"] button.bg-emerald-600,
+[data-theme="light"] button.bg-red-600,
+[data-theme="light"] button.bg-rose-600,
+[data-theme="light"] button.bg-blue-600,
+[data-theme="light"] button.bg-indigo-600,
+[data-theme="light"] .on-accent,
+[data-theme="light"] .on-accent * {
+  color: #ffffff !important;
+}
+
+/* Preserve dark sports pitches & courts (2D/2.5D turf & hardwood) */
+[data-theme="light"] .preserve-dark {
+  background-color: #0b0e14 !important;
+  color: #ffffff !important;
+}
+[data-theme="light"] .preserve-dark .text-white {
+  color: #ffffff !important;
+}
+
+/* Subtle hover backgrounds in light mode */
+[data-theme="light"] [class*="hover:bg-white/"]:hover,
+[data-theme="light"] [class*="hover:bg-[#1c2129]"]:hover {
+  background-color: var(--bg-card-hover) !important;
+}
+
+/* Inputs & selects in light mode */
+[data-theme="light"] input,
+[data-theme="light"] select,
+[data-theme="light"] textarea {
+  color: var(--text-primary) !important;
+}
+[data-theme="light"] input::placeholder,
+[data-theme="light"] textarea::placeholder {
+  color: var(--text-dim) !important;
+}
+
+/* ============================================================
+   12. Native-App Micro-Animations & Fluidity (Zero Cost, GPU Accelerated)
+   ============================================================ */
 @keyframes modalBackdropFadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @keyframes modalContentZoomIn {
   0% {
     opacity: 0;
-    transform: scale(0.96) translateY(10px);
+    transform: scale(0.97) translateY(8px);
   }
   100% {
     opacity: 1;
@@ -435,21 +621,20 @@ select:focus {
 
 .animate-in.fade-in,
 .animate-modal-backdrop {
-  animation: modalBackdropFadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: modalBackdropFadeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: opacity;
 }
 
 .animate-in.zoom-in-95,
 .animate-modal-content {
-  animation: modalContentZoomIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: modalContentZoomIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
 }
 
-/* B. Tab Switches, League Filtering & View Transitions */
 @keyframes tabFadeSlideIn {
   0% {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(5px);
   }
   100% {
     opacity: 1;
@@ -458,15 +643,14 @@ select:focus {
 }
 
 .animate-tab-content {
-  animation: tabFadeSlideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: tabFadeSlideIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
 }
 
-/* C. Card & Accordion Smooth Reveal */
 @keyframes listRowFadeIn {
   0% {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(3px);
   }
   100% {
     opacity: 1;
@@ -475,33 +659,26 @@ select:focus {
 }
 
 .animate-row-enter {
-  animation: listRowFadeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: listRowFadeIn 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
 }
 
-/* D. Touch & Click Tactile Micro-Interactions */
 .tap-interactive {
-  transition: transform 0.12s ease-out, filter 0.12s ease-out, border-color 0.12s ease-out;
+  transition: transform 0.12s ease-out, border-color 0.12s ease-out;
 }
 
 .tap-interactive:active {
-  transform: scale(0.975);
+  transform: scale(0.98);
 }
 
-/* E. High-Performance Virtualization for Deep League Stacks */
 .content-visibility-auto {
   content-visibility: auto;
   contain-intrinsic-size: auto 120px;
 }
 
-/* F. Ticker Marquee Infinito 60fps (Landing Cockpit) */
 @keyframes infiniteMarqueeLeft {
-  0% {
-    transform: translate3d(0, 0, 0);
-  }
-  100% {
-    transform: translate3d(-50%, 0, 0);
-  }
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-50%, 0, 0); }
 }
 
 .animate-infinite-ticker {
@@ -515,7 +692,6 @@ select:focus {
   animation-play-state: paused;
 }
 
-/* G. Accessibility: Respect reduced motion preference strictly */
 @media (prefers-reduced-motion: reduce) {
   .animate-in.fade-in,
   .animate-modal-backdrop,
@@ -525,7 +701,6 @@ select:focus {
   .animate-row-enter,
   .animate-infinite-ticker,
   .gmetrics-dark-pulse,
-  .value-bet-glow,
   .cyber-glow,
   .tap-interactive {
     animation: none !important;
@@ -533,5 +708,3 @@ select:focus {
     transform: none !important;
   }
 }
-
-

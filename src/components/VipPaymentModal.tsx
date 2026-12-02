@@ -129,7 +129,7 @@ export const VipPaymentModal: React.FC<VipPaymentModalProps> = ({
       {/* Backdrop blur independiente (fondo visible y difuminado) */}
       <div
         onClick={onClose}
-        className="fixed inset-0 bg-black/40 backdrop-blur-md transition-opacity animate-in fade-in duration-200"
+        className="fixed inset-0 bg-black/75 modal-backdrop-dim transition-opacity animate-in fade-in duration-150"
       />
 
       <div className="relative z-10 w-full max-w-xl my-auto rounded-3xl bg-[#161b22] border border-[#30363d] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col text-white animate-in zoom-in-95 duration-200">

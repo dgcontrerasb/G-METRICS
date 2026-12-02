@@ -736,7 +736,7 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
 
       {/* 3. HORIZONTAL 2D COURT (Fits 100% in View, Zero Blur, Subtle Tactical Radar) */}
       <div className="p-2 bg-[#111927]">
-        <div className="relative w-full aspect-[16/8.2] max-h-[190px] mx-auto rounded-xl overflow-hidden border border-amber-500/30 shadow-inner bg-[#182234] select-none">
+        <div className="preserve-dark relative w-full aspect-[16/8.2] max-h-[190px] mx-auto rounded-xl overflow-hidden border border-amber-500/30 shadow-inner bg-[#182234] select-none">
           <svg
             viewBox="0 0 280 150"
             preserveAspectRatio="none"

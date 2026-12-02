@@ -135,8 +135,8 @@ export const SoccerWorkspaceView: React.FC<SoccerWorkspaceViewProps> = React.mem
         isSpotlightOpen ? 'xl:max-w-none' : 'max-w-5xl mx-auto'
       }`}
     >
-      {/* Contextual Toolbar: Unified Metrics, Active League Pill (Mobile) & Controls */}
-      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl bg-[#161b22] border border-[#30363d] shadow-md text-xs text-[#8b949e] backdrop-blur-md">
+      {/* Contextual Toolbar: Editorial hairline strip (sin caja flotante) */}
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 pb-2.5 pt-0.5 border-b border-[var(--border-hairline)] bg-transparent text-xs text-[#8b949e]">
         <div className="flex items-center justify-between gap-2 w-full sm:w-auto">
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
             <span className="font-mono tabular-nums tracking-tight font-bold text-white">
@@ -250,9 +250,9 @@ export const SoccerWorkspaceView: React.FC<SoccerWorkspaceViewProps> = React.mem
         </div>
       </div>
 
-      {/* Banner de Filtro Activo por Liga (PC: barra completa; Móvil: integrado como píldora arriba) */}
+      {/* Banner de Filtro Activo por Liga (Editorial inline, sin caja flotante) */}
       {selectedLeague !== 'ALL' && mainTab === 'ALL_LEAGUES' && (
-        <div className="hidden sm:flex items-center justify-between gap-3 px-3.5 py-2 rounded-xl bg-[#161b22] border border-[#d9b114]/40 text-slate-300 text-xs shadow-md">
+        <div className="hidden sm:flex items-center justify-between gap-3 py-2 border-b border-[var(--border-hairline)] bg-transparent text-slate-300 text-xs">
           <div className="flex items-center gap-2 min-w-0">
             <Filter className="w-4 h-4 text-[#d9b114] shrink-0" strokeWidth={2} />
             <span className="truncate">
@@ -272,7 +272,7 @@ export const SoccerWorkspaceView: React.FC<SoccerWorkspaceViewProps> = React.mem
 
       {/* Loading State Unificado G METRICS */}
       {isLoading && (
-        <div className="py-16 px-4 text-center flex flex-col items-center justify-center bg-[#0b0e14]/90 rounded-2xl border border-[#30363d] shadow-md select-none">
+        <div className="py-16 px-4 text-center flex flex-col items-center justify-center bg-transparent select-none">
           <img
             src="/icon.png?v=4"
             alt="G METRICS"
@@ -287,7 +287,7 @@ export const SoccerWorkspaceView: React.FC<SoccerWorkspaceViewProps> = React.mem
 
       {/* Empty State */}
       {!isLoading && filteredFixtures.length === 0 && crossDaySearchMatches.length === 0 && (
-        <div className="py-12 px-6 text-center bg-[#161b22] border border-[#30363d] rounded-2xl space-y-4 max-w-lg mx-auto shadow-md">
+        <div className="py-14 px-6 text-center bg-transparent space-y-4 max-w-lg mx-auto">
           <div className="w-12 h-12 rounded-full bg-[#0b0e14] text-[#d9b114] border border-[#30363d] flex items-center justify-center mx-auto">
             <Search className="w-6 h-6" strokeWidth={2} />
           </div>
@@ -341,7 +341,7 @@ export const SoccerWorkspaceView: React.FC<SoccerWorkspaceViewProps> = React.mem
       {/* TAB 1: 🔥 TOP PICKS / JOYAS DEL DÍA */}
       {mainTab === 'TOP_PICKS' && !isLoading && (
         <div key="tab-top-picks" className="space-y-3 animate-tab-content">
-          <div className="px-4 py-3.5 rounded-2xl bg-[#161b22] border border-[#30363d] shadow-md text-center space-y-1 backdrop-blur-md">
+          <div className="py-3 border-b border-[var(--border-hairline)] bg-transparent text-center space-y-1">
             <div className="inline-flex items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#d9b114]/15 border border-[#d9b114]/40 text-[#d9b114] text-[10px] font-mono uppercase tracking-wider font-bold">
               <Flame className="w-3.5 h-3.5 text-[#d9b114]" strokeWidth={2} />
               <span>Top Picks del Día · {soccerTopPicks.length} Oportunidades</span>
@@ -355,7 +355,7 @@ export const SoccerWorkspaceView: React.FC<SoccerWorkspaceViewProps> = React.mem
           </div>
 
           {soccerTopPicks.length === 0 ? (
-            <div className="py-12 px-4 text-center bg-[#161b22] rounded-2xl border border-[#30363d] space-y-2 shadow-md">
+            <div className="py-12 px-4 text-center bg-transparent space-y-2">
               <Sparkles className="w-8 h-8 text-[#8b949e] mx-auto mb-1" strokeWidth={2} />
               <p className="text-sm font-bold text-white">No hay apuestas con filtro verde (&ge;68%) en este momento</p>
               <p className="text-xs text-[#8b949e] max-w-md mx-auto">
@@ -372,72 +372,56 @@ export const SoccerWorkspaceView: React.FC<SoccerWorkspaceViewProps> = React.mem
             </div>
           ) : (
             <div className="space-y-3">
-              {/* Hero Card "Joya del Día": Partido #1 con Mayor Ventaja Probabilística */}
+              {/* Franja Editorial Compacta "Joya del Día" (sin caja grande ni texto saturado) */}
               {soccerTopPicks.length > 0 && soccerTopPicks[0].analysis && (
-                <div className="rounded-3xl p-4 sm:p-5 transition-all bg-[#161b22] border border-[#d9b114]/50 shadow-xl">
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-2">
-                      <span className="w-6 h-6 rounded-full bg-[#d9b114]/20 border border-[#d9b114]/50 text-[#d9b114] font-black text-xs flex items-center justify-center shadow-2xs">
-                        ⭐
-                      </span>
-                      <div>
-                        <span className="text-[10px] font-black uppercase tracking-wider text-[#d9b114] bg-[#d9b114]/15 px-2 py-0.5 rounded-full border border-[#d9b114]/40">
-                          Joya del Día · Algoritmo Dixon-Coles
-                        </span>
-                        <h3 className="text-sm sm:text-base font-black text-white tracking-tight mt-1">
-                          {soccerTopPicks[0].fixture.homeTeam?.name} vs {soccerTopPicks[0].fixture.awayTeam?.name}
-                        </h3>
-                      </div>
+                <div
+                  onClick={() => {
+                    if (typeof window !== 'undefined' && window.innerWidth >= 1280 && onSelectSpotlight) {
+                      onSelectSpotlight(soccerTopPicks[0].fixture, soccerTopPicks[0].analysis!);
+                    } else {
+                      onOpenSoccerDetail(soccerTopPicks[0].fixture, soccerTopPicks[0].analysis!);
+                    }
+                  }}
+                  className="pl-3.5 pr-2 py-2.5 border-l-2 border-[#d9b114] border-b border-[var(--border-hairline)] bg-[var(--brand-gold-subtle)] hover:bg-[var(--bg-card-hover)] transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap text-[10px] font-mono uppercase tracking-[0.12em]">
+                      <span className="font-extrabold text-[#d9b114]">★ Joya del Día</span>
+                      <span className="text-[var(--text-dim)]">·</span>
+                      <span className="font-bold text-[#00ff66]">+EV Estrella</span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="px-2.5 py-1 rounded-full bg-[#00ff66]/15 border border-[#00ff66]/40 text-[#00ff66] font-black text-[10.5px] uppercase tracking-wider shadow-xs">
-                        +EV Estrella
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                      <h3 className="text-sm sm:text-[15px] font-extrabold text-[var(--text-primary)] tracking-tight">
+                        {soccerTopPicks[0].fixture.homeTeam?.name} vs {soccerTopPicks[0].fixture.awayTeam?.name}
+                      </h3>
+                      <span className="text-xs font-semibold text-[#00ff66]">
+                        {soccerTopPicks[0].analysis.verdict?.topSafePick?.plainTitle || soccerTopPicks[0].analysis.verdict?.topSafePick?.label || 'Más de 1.5 Goles'}
+                      </span>
+                      <span className="font-mono tabular-nums text-xs font-bold text-[#d9b114]">
+                        @{soccerTopPicks[0].analysis.verdict?.topSafePick?.fairOdd?.toFixed(2) || '1.65'} · {soccerTopPicks[0].analysis.verdict?.topSafePick?.probability || 84}%
                       </span>
                     </div>
                   </div>
 
-                  {/* Fila Métrica Hero: xG Total + Probabilidad Radial + Botón Directo */}
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center pt-1 border-t border-[#21262d]">
-                    <div className="sm:col-span-8 flex flex-wrap items-center gap-3">
-                      <div className="px-3 py-1.5 rounded-xl bg-[#0b0e14] border border-[#30363d] shadow-2xs">
-                        <span className="text-[9.5px] text-[#8b949e] font-bold block uppercase">Pronóstico Principal</span>
-                        <span className="text-xs font-black text-white">
-                          {soccerTopPicks[0].analysis.verdict?.topSafePick?.plainTitle || soccerTopPicks[0].analysis.verdict?.topSafePick?.label || 'Más de 1.5 Goles'}
-                        </span>
-                      </div>
-                      <div className="px-3 py-1.5 rounded-xl bg-[#0b0e14] border border-[#30363d] shadow-2xs font-mono">
-                        <span className="text-[9.5px] text-[#8b949e] font-bold block uppercase">Cuota / Prob.</span>
-                        <span className="text-xs font-black font-mono tabular-nums text-[#00ff66]">
-                          @{soccerTopPicks[0].analysis.verdict?.topSafePick?.fairOdd?.toFixed(2) || '1.65'} ({soccerTopPicks[0].analysis.verdict?.topSafePick?.probability || 84}%)
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-300 font-medium">
-                        {soccerTopPicks[0].analysis.verdict?.technicalVerdict || 'Proyección de alta solidez basada en métricas Dixon-Coles y simulación Poisson.'}
-                      </div>
-                    </div>
-
-                    <div className="sm:col-span-4 flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (typeof window !== 'undefined' && window.innerWidth >= 1280 && onSelectSpotlight) {
-                            onSelectSpotlight(soccerTopPicks[0].fixture, soccerTopPicks[0].analysis!);
-                          } else {
-                            onOpenSoccerDetail(soccerTopPicks[0].fixture, soccerTopPicks[0].analysis!);
-                          }
-                        }}
-                        className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#0b0e14] hover:bg-[#1c2129] border border-[#d9b114]/60 text-[#d9b114] font-bold text-xs tracking-tight shadow-sm transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                      >
-                        <span>Ver Radar Completo</span>
-                        <span className="text-xs">⚡</span>
-                      </button>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (typeof window !== 'undefined' && window.innerWidth >= 1280 && onSelectSpotlight) {
+                        onSelectSpotlight(soccerTopPicks[0].fixture, soccerTopPicks[0].analysis!);
+                      } else {
+                        onOpenSoccerDetail(soccerTopPicks[0].fixture, soccerTopPicks[0].analysis!);
+                      }
+                    }}
+                    className="shrink-0 self-start sm:self-center text-xs font-bold text-[#d9b114] hover:underline cursor-pointer whitespace-nowrap"
+                  >
+                    Ver análisis →
+                  </button>
                 </div>
               )}
 
-              {/* Grilla Bento 2 Columnas de Top Picks */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {/* Listado Editorial Continuo de Top Picks */}
+              <div className="divide-y divide-[var(--border-hairline)] border-b border-[var(--border-hairline)]">
                 {soccerTopPicks.slice(0, visibleMatchLimit).map(({ fixture, analysis }, idx, arr) => (
                   <CompactMatchRow
                     key={fixture.id}
@@ -509,7 +493,7 @@ export const SoccerWorkspaceView: React.FC<SoccerWorkspaceViewProps> = React.mem
           </div>
 
           {soccerLiveFixtures.length === 0 ? (
-            <div className="py-12 px-4 text-center bg-[#161b22] rounded-2xl border border-[#30363d] space-y-2 shadow-md">
+            <div className="py-12 px-4 text-center bg-transparent space-y-2">
               <Clock className="w-8 h-8 text-[#8b949e] mx-auto mb-1" strokeWidth={2} />
               <p className="text-sm font-bold text-white">No hay partidos en juego en este instante</p>
               <p className="text-xs text-[#8b949e] max-w-md mx-auto">

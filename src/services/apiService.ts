@@ -719,7 +719,7 @@ function sortFixturesByPriority(list: MatchFixture[]): MatchFixture[] {
   });
 }
 
-const UPCOMING_CACHE_PREFIX = 'futbolstats_upcoming_v15_';
+const UPCOMING_CACHE_PREFIX = 'futbolstats_upcoming_v16_';
 const UPCOMING_CACHE_TTL_MS = 5 * 60 * 1000;
 const UPCOMING_LIVE_CACHE_TTL_MS = 20 * 1000; // 20 segundos cuando hay partidos en vivo o por iniciar
 
@@ -922,6 +922,7 @@ export async function fetchUpcomingFixtures(
   quotaShieldActive?: boolean;
 }> {
   const targetDate = dateStr || getColombiaDateString(0);
+  const isPastDate = targetDate < getColombiaDateString(0);
   const userTz = getUserTimeZone();
 
   // Si el usuario solicitó actualización manual (forceRefresh), limpiar cachés locales de esa fecha
@@ -982,7 +983,12 @@ export async function fetchUpcomingFixtures(
               ) {
                 return false;
               }
-              return fix.date === targetDate && BOARD_ACTIVE_STATUSES.has(fix.status);
+              return (
+                fix.date === targetDate &&
+                (isPastDate
+                  ? fix.status === 'FINISHED' || BOARD_ACTIVE_STATUSES.has(fix.status)
+                  : BOARD_ACTIVE_STATUSES.has(fix.status))
+              );
             })
         );
 

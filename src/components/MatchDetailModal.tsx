@@ -70,10 +70,10 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = React.memo(({
     };
   }, [isOpen, onClose]);
 
-  // Reset tab when fixture ID changes (auto-switch to Minuto a Minuto if match is IN_PLAY)
+  // Reset tab when fixture ID changes (auto-switch to Minuto a Minuto & Stats if match is IN_PLAY or FINISHED)
   useEffect(() => {
     if (payload?.type === 'SOCCER') {
-      if (payload.fixture.status === 'IN_PLAY') {
+      if (payload.fixture.status === 'IN_PLAY' || payload.fixture.status === 'FINISHED') {
         setActiveTabSoccer('TIMELINE');
       } else {
         setActiveTabSoccer('PICKS');
@@ -166,7 +166,7 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = React.memo(({
       {/* Backdrop blur independiente (fondo visible y difuminado cristalino) */}
       <div
         onClick={onClose}
-        className="fixed inset-0 bg-black/25 backdrop-blur-sm transition-opacity animate-in fade-in duration-200"
+        className="fixed inset-0 bg-black/75 modal-backdrop-dim transition-opacity animate-in fade-in duration-150"
       />
 
       {/* Floating Card Window (Modular Bento Quantitative Grid - Mobile & PC) */}
@@ -1053,66 +1053,153 @@ const SoccerTabContent: React.FC<{
   }
 
   if (tab === 'GOALS_CORNERS' || tab === 'REFEREE') {
-    return (
-      <div className="space-y-3">
-        {/* Mercado de Goles */}
-        <div className="p-3.5 rounded-2xl bg-[#161b22] border border-[#30363d] text-center shadow-md">
-          <div className="text-[10px] font-mono font-bold text-[#8b949e] mb-2.5 uppercase tracking-wider">
-            Mercado de Goles (Líneas Over / Under)
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <MetricBox label="Más de 1.5 Goles" value={`${goalsMarket.over15}%`} sub={`@${(100 / Math.max(goalsMarket.over15, 1)).toFixed(2)}`} highlight={goalsMarket.over15 >= 75} />
-            <MetricBox label="Más de 2.5 Goles" value={`${goalsMarket.over25}%`} sub={`@${(100 / Math.max(goalsMarket.over25, 1)).toFixed(2)}`} highlight={goalsMarket.over25 >= 60} />
-            <MetricBox label="Menos de 3.5 Goles" value={`${goalsMarket.under35}%`} sub={`@${(100 / Math.max(goalsMarket.under35, 1)).toFixed(2)}`} highlight={goalsMarket.under35 >= 75} />
-            <MetricBox label="Ambos Marcan (Sí)" value={`${goalsMarket.bttsYes}%`} sub={`@${(100 / Math.max(goalsMarket.bttsYes, 1)).toFixed(2)}`} highlight={goalsMarket.bttsYes >= 60} />
-          </div>
-        </div>
+    const goalLines = [
+      { label: 'Más de 1.5 Goles', prob: goalsMarket.over15, strong: goalsMarket.over15 >= 75 },
+      { label: 'Más de 2.5 Goles', prob: goalsMarket.over25, strong: goalsMarket.over25 >= 60 },
+      { label: 'Menos de 3.5 Goles', prob: goalsMarket.under35, strong: goalsMarket.under35 >= 75 },
+      { label: 'Ambos Equipos Marcan (Sí)', prob: goalsMarket.bttsYes, strong: goalsMarket.bttsYes >= 60 }
+    ];
+    const totalCornersLambda = Math.max(0.1, cornersMarket.lambdaHomeCorners + cornersMarket.lambdaAwayCorners);
+    const homeCornersPct = Math.round((cornersMarket.lambdaHomeCorners / totalCornersLambda) * 100);
+    const awayCornersPct = 100 - homeCornersPct;
 
-        {/* Mercado de Córners */}
-        <div className="p-3.5 rounded-2xl bg-[#161b22] border border-[#30363d] text-center shadow-md">
-          <div className="text-[10px] font-mono font-bold text-[#8b949e] mb-2.5 uppercase tracking-wider flex items-center justify-between px-1">
-            <span>Mercado de Córners</span>
-            <span className="bg-[#0b0e14] text-[#00ff66] border border-[#00ff66]/30 font-mono text-[10px] px-2 py-0.5 rounded-full">
+    return (
+      <div className="space-y-6 py-1">
+        {/* 1. Mercado de Goles — Tabla editorial 1px sin cajas anidadas */}
+        <section>
+          <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
+            <h4 className="text-[11px] font-mono font-extrabold uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              Mercado de Goles (Líneas Over / Under)
+            </h4>
+            <span className="text-[10.5px] font-mono text-[var(--text-dim)] uppercase tracking-wider">
+              Probabilidad · Cuota Justa
+            </span>
+          </div>
+          <div className="divide-y divide-[var(--border-hairline)]">
+            {goalLines.map((row) => (
+              <div
+                key={row.label}
+                className="py-2.5 flex items-center justify-between gap-3 text-xs sm:text-[13px]"
+              >
+                <span className="font-semibold text-[var(--text-primary)] truncate">
+                  {row.label}
+                </span>
+                <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+                  <div className="hidden sm:block w-24 h-1.5 rounded-full bg-[var(--border-hairline)] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${row.strong ? 'bg-[#00e676]' : 'bg-[#d9b114]'}`}
+                      style={{ width: `${Math.min(100, Math.max(8, row.prob))}%` }}
+                    />
+                  </div>
+                  <span
+                    className={`font-mono tabular-nums font-extrabold w-12 text-right ${
+                      row.strong ? 'text-[#00ff66]' : 'text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {row.prob}%
+                  </span>
+                  <span className="font-mono tabular-nums text-[11.5px] text-[#d9b114] font-semibold w-12 text-right">
+                    @{(100 / Math.max(row.prob, 1)).toFixed(2)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* 2. Mercado de Córners — Barra comparativa abierta + recomendación editorial */}
+        <section>
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
+            <h4 className="text-[11px] font-mono font-extrabold uppercase tracking-[0.12em] text-[var(--text-muted)]">
+              Mercado de Córners
+            </h4>
+            <span className="font-mono tabular-nums text-xs font-bold text-[#00ff66]">
               Proyección: ~{cornersMarket.expectedTotalCorners} córners
             </span>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            <MetricBox label="Local Proyectado" value={`~${cornersMarket.lambdaHomeCorners}`} sub="córners" />
-            <MetricBox label="Visita Proyectado" value={`~${cornersMarket.lambdaAwayCorners}`} sub="córners" />
-            <MetricBox
-              label={cornersMarket.recommendedLine.replace('Tiros de Esquina en el partido', 'Córners').replace('en el partido', '')}
-              value={`${cornersMarket.recommendedProb}%`}
-              sub="Recomendación"
-              highlight
-            />
-          </div>
-        </div>
 
-        {/* Rigor Arbitral & Tarjetas Combinado */}
-        <div className="p-3.5 rounded-2xl bg-[#161b22] border border-[#30363d] text-center shadow-md">
-          <div className="flex items-center justify-between gap-2 mb-2.5 px-1">
-            <div className="text-left">
-              <div className="text-[9px] font-mono font-semibold text-[#8b949e] uppercase tracking-wider">
-                Árbitro Principal
-              </div>
-              <div className="text-sm font-sans font-semibold text-white">{fixture.referee.name}</div>
+          <div className="py-3.5 space-y-2.5">
+            <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+              <span className="text-[var(--text-primary)] font-bold">
+                Local ~{cornersMarket.lambdaHomeCorners}
+              </span>
+              <span className="text-[10px] uppercase tracking-wider text-[var(--text-dim)]">
+                Distribución Proyectada
+              </span>
+              <span className="text-[var(--text-primary)] font-bold">
+                Visita ~{cornersMarket.lambdaAwayCorners}
+              </span>
             </div>
-            <span className="bg-[#0b0e14] text-[#d9b114] border border-[#d9b114]/30 font-mono text-[10px] px-2.5 py-0.5 rounded-full">
+            <div className="h-1.5 w-full rounded-full bg-[var(--border-hairline)] overflow-hidden flex gap-0.5">
+              <div className="h-full bg-[#d9b114]" style={{ width: `${homeCornersPct}%` }} />
+              <div className="h-full bg-sky-500" style={{ width: `${awayCornersPct}%` }} />
+            </div>
+
+            <div className="mt-3 pl-3.5 py-1.5 border-l-2 border-[#00e676] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="block text-[10px] font-mono uppercase tracking-wider text-[#00ff66] font-bold">
+                  Recomendación de Córners
+                </span>
+                <span className="text-xs sm:text-sm font-bold text-[var(--text-primary)]">
+                  {cornersMarket.recommendedLine.replace('Tiros de Esquina en el partido', 'Tiros de Esquina').replace('en el partido', '')}
+                </span>
+              </div>
+              <span className="font-mono tabular-nums text-base sm:text-lg font-black text-[#00ff66] shrink-0">
+                {cornersMarket.recommendedProb}%
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* 3. Árbitro Principal & Tarjetas — Franja tipográfica 3 columnas sin cajas */}
+        <section>
+          <div className="flex items-baseline justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
+            <div className="min-w-0">
+              <span className="block text-[10px] font-mono font-extrabold uppercase tracking-[0.12em] text-[var(--text-muted)]">
+                Árbitro Principal
+              </span>
+              <span className="text-sm font-bold text-[var(--text-primary)] truncate block mt-0.5">
+                {fixture.referee.name}
+              </span>
+            </div>
+            <span className="font-mono text-xs font-bold text-[#d9b114] shrink-0">
               Rigor: {fixture.referee.rigor}
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
-            <MetricBox label="Amarillas" value={`${refereeCards.expectedYellowCards.toFixed(1)}`} sub="esperadas" />
-            <MetricBox label="Rojas" value={`${refereeCards.expectedRedCards.toFixed(2)}`} sub="esperadas" />
-            <MetricBox label="Faltas / Tarj." value={`${fixture.referee.foulsPerCard}`} sub="fricción" />
+          <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)] border-b border-[var(--border-hairline)] py-3 text-center">
+            <div className="px-2">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-dim)]">Amarillas</div>
+              <div className="text-base sm:text-lg font-mono tabular-nums font-extrabold text-[var(--text-primary)] mt-0.5">
+                {refereeCards.expectedYellowCards.toFixed(1)}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">esperadas</div>
+            </div>
+            <div className="px-2">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-dim)]">Rojas</div>
+              <div className="text-base sm:text-lg font-mono tabular-nums font-extrabold text-[var(--text-primary)] mt-0.5">
+                {refereeCards.expectedRedCards.toFixed(2)}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">esperadas</div>
+            </div>
+            <div className="px-2">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-dim)]">Faltas / Tarj.</div>
+              <div className="text-base sm:text-lg font-mono tabular-nums font-extrabold text-[var(--text-primary)] mt-0.5">
+                {fixture.referee.foulsPerCard}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">fricción</div>
+            </div>
           </div>
 
-          <div className="mt-2.5 p-2.5 rounded-xl bg-[#0b0e14] border border-[#30363d] flex items-center justify-between text-xs font-mono px-3">
-            <span className="text-white truncate">{refereeCards.recommendedCardPick}</span>
-            <span className="text-[#00ff66] font-bold shrink-0 ml-2">{refereeCards.recommendedCardProb}% Probabilidad</span>
+          <div className="pt-3 flex items-center justify-between gap-3 text-xs sm:text-[13px]">
+            <span className="font-semibold text-[var(--text-primary)] truncate">
+              {refereeCards.recommendedCardPick}
+            </span>
+            <span className="font-mono tabular-nums text-[#00ff66] font-extrabold shrink-0">
+              {refereeCards.recommendedCardProb}% Probabilidad
+            </span>
           </div>
-        </div>
+        </section>
       </div>
     );
   }
@@ -2082,19 +2169,17 @@ const MetricBox: React.FC<{
   highlight?: boolean;
 }> = ({ label, value, sub, highlight = false }) => (
   <div
-    className={`p-2 rounded-xl border transition-all text-center flex flex-col items-center justify-center ${
-      highlight
-        ? 'bg-[#0b0e14] border-[#00ff66]/40 ring-1 ring-[#00ff66]/20'
-        : 'bg-[#0b0e14] border-[#30363d]'
+    className={`py-2 px-2 text-center flex flex-col items-center justify-center border-b border-[var(--border-hairline)] ${
+      highlight ? 'border-l-2 border-l-[#00e676]' : ''
     }`}
   >
-    <div className="text-[9px] font-mono text-[#8b949e] uppercase leading-tight line-clamp-1 max-w-full" title={label}>
+    <div className="text-[9.5px] font-mono text-[var(--text-muted)] uppercase leading-tight line-clamp-1 max-w-full" title={label}>
       {label}
     </div>
-    <div className={`text-xs sm:text-sm font-mono tabular-nums font-bold mt-0.5 ${highlight ? 'text-[#00ff66]' : 'text-white'}`}>
+    <div className={`text-sm font-mono tabular-nums font-extrabold mt-0.5 ${highlight ? 'text-[#00ff66]' : 'text-[var(--text-primary)]'}`}>
       {value}
     </div>
-    {sub && <div className="text-[8px] font-mono text-[#8b949e] truncate max-w-full mt-0.5">{sub}</div>}
+    {sub && <div className="text-[9px] font-mono text-[var(--text-dim)] truncate max-w-full mt-0.5">{sub}</div>}
   </div>
 );
 

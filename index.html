@@ -44,6 +44,16 @@
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@800;900&family=Orbitron:wght@800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <script>
       (() => {
+        try {
+          var t = localStorage.getItem('gmetrics_theme_mode');
+          document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+        } catch (e) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      })();
+    </script>
+    <script>
+      (() => {
         const origConsoleError = console.error;
         console.error = function(...args) {
           const fullText = args.map(arg => {

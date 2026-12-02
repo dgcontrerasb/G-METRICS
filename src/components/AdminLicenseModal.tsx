@@ -342,7 +342,7 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
         <div
           onClick={handleCloseModal}
-          className="fixed inset-0 bg-black/25 backdrop-blur-sm transition-opacity animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/75 modal-backdrop-dim transition-opacity animate-in fade-in duration-150"
         />
         <div
           onClick={(e) => e.stopPropagation()}
@@ -386,7 +386,7 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
       {/* Backdrop blur independiente (fondo visible y difuminado cristalino) */}
       <div
         onClick={handleCloseModal}
-        className="fixed inset-0 bg-black/25 backdrop-blur-sm transition-opacity animate-in fade-in duration-200"
+        className="fixed inset-0 bg-black/75 modal-backdrop-dim transition-opacity animate-in fade-in duration-150"
       />
       <div className="relative z-10 bg-[#161b22] border border-[#30363d] rounded-2xl sm:rounded-3xl w-full max-w-4xl lg:max-w-5xl max-h-[95vh] sm:max-h-[92vh] flex flex-col shadow-2xl overflow-hidden text-white animate-in zoom-in-95 duration-200">
         {/* Top Header */}

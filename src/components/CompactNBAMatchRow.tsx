@@ -55,18 +55,14 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
   const inParlay = isPickInParlay(fixture.id, 'NBA_ML');
 
   return (
-    <div data-tour="tour-match-card" className={`transition-all duration-200 rounded-2xl overflow-hidden bg-[#161b22] border ${
-      isFullWidthDesktop ? 'md:col-span-2' : ''
-    } ${
+    <div data-tour="tour-match-card" className={`transition-colors duration-150 ${
       isRecentlyUpdated
-        ? 'border-[#00ff66] ring-2 ring-[#00ff66]/60 shadow-lg'
+        ? 'border-l-2 border-[#00ff66] bg-[var(--accent-cyber-subtle)]'
         : isSpotlightActive
-        ? 'border-[#d9b114] ring-2 ring-[#d9b114]/50 shadow-md bg-[#161b22]'
+        ? 'border-l-2 border-[#d9b114] bg-[var(--brand-gold-subtle)]'
         : isSelected
-        ? 'border-[#d9b114] ring-1 ring-[#d9b114]/40 bg-[#161b22]'
-        : isValueBet
-        ? 'border-[#00ff66]/50 hover:border-[#00ff66]'
-        : 'border-[#30363d] hover:border-[#8b949e]/50 hover:bg-[#1c2129]'
+        ? 'border-l-2 border-[#d9b114] bg-[var(--brand-gold-subtle)]'
+        : 'border-l-2 border-transparent hover:bg-[var(--bg-card-hover)]'
     }`}>
       <div
         onClick={() => {
@@ -107,8 +103,8 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
               ) : null}
             </div>
 
-            {/* Columna 2: Marcador Central Simétrico (100% centrado respecto a la tarjeta) */}
-            <div className="px-2 py-0.5 rounded-md bg-[#0b0e14] border border-[#30363d] font-mono tabular-nums font-semibold text-[11px] sm:text-xs shrink-0 whitespace-nowrap text-center min-w-[44px] flex items-center justify-center">
+            {/* Columna 2: Marcador Central Simétrico (editorial tabular sin caja) */}
+            <div className="px-2 py-0.5 font-mono tabular-nums font-bold text-xs sm:text-sm shrink-0 whitespace-nowrap text-center min-w-[44px] flex items-center justify-center">
               {isLive || isFinished ? (
                 <span className={isLive ? 'text-rose-400 font-bold' : 'text-white'}>
                   {fixture.currentScore ? `${fixture.currentScore.home} - ${fixture.currentScore.away}` : '0 - 0'}
@@ -206,7 +202,7 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
                   if (onOpenDetail) onOpenDetail(fixture, analysis);
                   else onToggleExpand();
                 }}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#0b0e14] hover:bg-[#1c2129] text-slate-300 hover:text-white border border-[#30363d] text-[10.5px] font-medium transition-colors shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md hover:bg-[var(--bg-card-hover)] text-slate-300 hover:text-white text-[10.5px] font-semibold transition-colors shrink-0 cursor-pointer"
               >
                 <BarChart2 className="w-3 h-3 text-[#d9b114]" strokeWidth={2} />
                 <span className="hidden @min-[435px]:inline">Ver Cuotas y Datos</span>

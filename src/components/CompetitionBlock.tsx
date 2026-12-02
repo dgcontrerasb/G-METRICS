@@ -135,21 +135,21 @@ export const CompetitionBlock: React.FC<CompetitionBlockProps> = ({
   };
 
   return (
-    <div className="border border-[#30363d] rounded-2xl overflow-hidden shadow-md bg-[#161b22]/90 backdrop-blur-md transition-all content-visibility-auto">
-      {/* Header Bar (1 sola línea compacta en móvil y PC) */}
+    <section className="bg-transparent transition-colors content-visibility-auto">
+      {/* Editorial League Header (línea fina 1px, cero caja contenedora) */}
       <div
         onClick={() => onToggleGroupCollapse(group.key)}
-        className="w-full px-3 sm:px-4 py-2 sm:py-2.5 bg-[#161b22] hover:bg-[#1c2129] flex flex-nowrap items-center justify-between gap-2 cursor-pointer select-none border-b border-[#21262d] transition-colors"
+        className="w-full px-1.5 sm:px-2 py-2.5 bg-transparent hover:bg-[var(--bg-card-hover)] flex flex-nowrap items-center justify-between gap-2 cursor-pointer select-none border-b border-[var(--border-subtle)] transition-colors"
       >
-        {/* Left: Flag/Icon + Title + Metadata */}
+        {/* Left: Flag inline + Title + Metadata */}
         <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-[#0b0e14] border border-[#30363d] flex items-center justify-center shrink-0 shadow-2xs p-1">
+          <div className="w-5 h-5 flex items-center justify-center shrink-0">
             <CountryFlag country={group.key} fallbackEmoji={group.flag} size="md" />
           </div>
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 min-w-0 flex-nowrap">
-              <h3 className="text-xs sm:text-sm font-sans font-bold text-white tracking-tight truncate">
+              <h3 className="text-[11px] sm:text-xs font-sans font-extrabold uppercase tracking-[0.09em] text-[var(--text-primary)] truncate">
                 {displayTitle}
               </h3>
               <span className="text-[#30363d] shrink-0" aria-hidden="true">·</span>
@@ -194,12 +194,12 @@ export const CompetitionBlock: React.FC<CompetitionBlockProps> = ({
           <button
             type="button"
             onClick={handleToggleSelectAllInGroup}
-            className={`min-h-[28px] sm:min-h-[32px] px-2 sm:px-3 py-0.5 sm:py-1 rounded-lg text-xs font-mono tabular-nums tracking-tight font-semibold flex items-center gap-1.5 transition-all border cursor-pointer ${
+            className={`min-h-[26px] px-2 py-0.5 rounded-md text-[11px] font-mono tabular-nums tracking-tight font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
               allSelectedInGroup
-                ? 'bg-[#d9b114] text-slate-950 border-[#d9b114] shadow-2xs font-bold'
+                ? 'bg-[#d9b114] text-slate-950 font-bold'
                 : someSelectedInGroup
-                ? 'bg-[#d9b114]/15 text-[#d9b114] border-[#d9b114]/40'
-                : 'bg-[#0b0e14] text-[#8b949e] border-[#30363d] hover:text-white hover:bg-[#1c2129]'
+                ? 'text-[#d9b114] hover:bg-[var(--brand-gold-subtle)]'
+                : 'text-[#8b949e] hover:text-white hover:bg-[var(--bg-card-hover)]'
             }`}
             title={allSelectedInGroup ? 'Deseleccionar todos en esta liga' : 'Seleccionar todos en esta liga'}
           >
@@ -217,7 +217,7 @@ export const CompetitionBlock: React.FC<CompetitionBlockProps> = ({
 
           <button
             type="button"
-            className="min-h-[28px] min-w-[28px] sm:min-h-[32px] sm:min-w-[32px] p-1 sm:p-1.5 rounded-lg bg-[#0b0e14] hover:bg-[#1c2129] text-[#8b949e] hover:text-white transition-all border border-[#30363d] flex items-center justify-center cursor-pointer"
+            className="w-7 h-7 rounded-md hover:bg-[var(--bg-card-hover)] text-[#8b949e] hover:text-white transition-colors flex items-center justify-center cursor-pointer"
             aria-label={isGroupCollapsed ? 'Expandir grupo' : 'Colapsar grupo'}
           >
             {isGroupCollapsed ? (
@@ -229,14 +229,14 @@ export const CompetitionBlock: React.FC<CompetitionBlockProps> = ({
         </div>
       </div>
 
-      {/* Fixtures Container (Collapsible) */}
+      {/* Fixtures Container (Collapsible — Continuous Editorial Hairline List) */}
       {!isGroupCollapsed && (
-        <div className={`p-2 sm:p-3 bg-[#0b0e14]/60 ${densityView === 'COMPACT' ? 'space-y-2' : 'space-y-2.5'}`}>
+        <div className="bg-transparent">
           {group.category === 'INTERNATIONAL'
             ? internationalSubgroups.map((subgroup) => {
                 const isExpanded = expandedInternationalGroups.has(subgroup.key);
                 return (
-                  <section key={subgroup.key} className="border-b border-[#21262d] last:border-b-0 pb-1.5 mb-1.5 last:mb-0 last:pb-0">
+                  <section key={subgroup.key} className="border-b border-[var(--border-hairline)] last:border-b-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -248,9 +248,9 @@ export const CompetitionBlock: React.FC<CompetitionBlockProps> = ({
                         });
                       }}
                       aria-expanded={isExpanded}
-                      className="w-full min-h-8 px-2 py-1 flex items-center justify-between gap-3 text-left text-xs font-semibold text-slate-200 hover:bg-[#161b22] cursor-pointer rounded-xl transition-colors"
+                      className="w-full min-h-9 px-2.5 py-1.5 flex items-center justify-between gap-3 text-left text-xs font-semibold text-slate-200 hover:bg-[var(--bg-card-hover)] cursor-pointer transition-colors"
                     >
-                      <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                      <span className="inline-flex items-center gap-2 min-w-0 truncate">
                         <CountryFlag country={subgroup.key} fallbackEmoji={subgroup.flag} size="xs" />
                         <span className="truncate">{subgroup.name}</span>
                       </span>
@@ -260,7 +260,7 @@ export const CompetitionBlock: React.FC<CompetitionBlockProps> = ({
                       </span>
                     </button>
                     {isExpanded && (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
+                      <div className="pl-2 sm:pl-3 border-l border-[var(--border-hairline)] ml-2 divide-y divide-[var(--border-hairline)]">
                         {subgroup.fixtures.map((f, idx) => renderFixture(f, idx, subgroup.fixtures.length))}
                       </div>
                     )}
@@ -268,12 +268,12 @@ export const CompetitionBlock: React.FC<CompetitionBlockProps> = ({
                 );
               })
             : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <div className="divide-y divide-[var(--border-hairline)]">
                 {group.fixtures.map((f, idx) => renderFixture(f, idx, group.fixtures.length))}
               </div>
             )}
         </div>
       )}
-    </div>
+    </section>
   );
 };

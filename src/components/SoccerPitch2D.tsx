@@ -749,7 +749,7 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
 
       {/* 3. HORIZONTAL 2D SOCCER PITCH (Fits 100% in View, Zero Blur, Subtle Tactical Vector) */}
       <div className="p-2 bg-[#0c1614]">
-        <div className="relative w-full aspect-[16/8.2] max-h-[190px] mx-auto rounded-xl overflow-hidden border border-emerald-500/30 shadow-inner bg-[#0f241c] select-none">
+        <div className="preserve-dark relative w-full aspect-[16/8.2] max-h-[190px] mx-auto rounded-xl overflow-hidden border border-emerald-500/30 shadow-inner bg-[#0f241c] select-none">
           {/* Pure 2D Horizontal Soccer Pitch SVG */}
           <svg
             viewBox="0 0 280 145"

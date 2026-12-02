@@ -107,7 +107,7 @@ export const WallpaperSelectorModal: React.FC<WallpaperSelectorModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5">
       <div
         onClick={onClose}
-        className="fixed inset-0 bg-black/55 backdrop-blur-md transition-opacity animate-in fade-in duration-200"
+        className="fixed inset-0 bg-black/75 modal-backdrop-dim transition-opacity animate-in fade-in duration-150"
       />
 
       <div

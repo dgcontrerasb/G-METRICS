@@ -14,11 +14,8 @@ import {
   Calculator,
   BookMarked,
   ShieldCheck,
-  Lock,
-  TrendingUp
+  Lock
 } from 'lucide-react';
-import { HistoricalAuditView } from './HistoricalAuditView';
-import { useHistoricalAudit } from '../services/historicalAuditService';
 
 export type GuideModalTab = 'GUIDE' | 'GLOSSARY' | 'LEGAL' | 'AUDIT';
 
@@ -225,8 +222,7 @@ export const DidacticGuideModal: React.FC<DidacticGuideModalProps> = ({
   onClose,
   initialTab = 'GUIDE'
 }) => {
-  const [activeTab, setActiveTab] = useState<GuideModalTab>(initialTab);
-  const auditSummary = useHistoricalAudit();
+  const [activeTab, setActiveTab] = useState<GuideModalTab>(initialTab === 'AUDIT' ? 'GUIDE' : initialTab);
   const [calcStake, setCalcStake] = useState<number>(10);
   const [calcOdd, setCalcOdd] = useState<number>(1.85);
 
@@ -236,7 +232,7 @@ export const DidacticGuideModal: React.FC<DidacticGuideModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setActiveTab(initialTab);
+      setActiveTab(initialTab === 'AUDIT' ? 'GUIDE' : initialTab);
     }
   }, [isOpen, initialTab]);
 
@@ -265,7 +261,7 @@ export const DidacticGuideModal: React.FC<DidacticGuideModalProps> = ({
       {/* Backdrop Blur independiente (fondo visible y difuminado cristalino) */}
       <div
         onClick={onClose}
-        className="fixed inset-0 bg-black/25 backdrop-blur-sm transition-opacity animate-in fade-in duration-200"
+        className="fixed inset-0 bg-black/75 modal-backdrop-dim transition-opacity animate-in fade-in duration-150"
       />
 
       <div
@@ -276,9 +272,7 @@ export const DidacticGuideModal: React.FC<DidacticGuideModalProps> = ({
         <div className="px-4 sm:px-5 py-3.5 border-b border-[#30363d] bg-[#0b0e14] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#161b22] border border-[#30363d] shadow-2xs flex items-center justify-center shrink-0">
-              {activeTab === 'AUDIT' ? (
-                <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-400" />
-              ) : activeTab === 'LEGAL' ? (
+              {activeTab === 'LEGAL' ? (
                 <Scale className="w-4 h-4 sm:w-5 sm:h-5 text-amber-500" />
               ) : activeTab === 'GLOSSARY' ? (
                 <BookMarked className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-400" />
@@ -289,9 +283,7 @@ export const DidacticGuideModal: React.FC<DidacticGuideModalProps> = ({
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-1.5 flex-wrap">
                 <span>
-                  {activeTab === 'AUDIT'
-                    ? 'Auditoría Histórica de Certeza'
-                    : activeTab === 'GLOSSARY'
+                  {activeTab === 'GLOSSARY'
                     ? 'Glosario Técnico A-Z'
                     : activeTab === 'LEGAL'
                     ? 'Marco Legal y Habeas Data'
@@ -302,10 +294,8 @@ export const DidacticGuideModal: React.FC<DidacticGuideModalProps> = ({
                 </span>
               </h2>
               <p className="text-[11px] text-[#8b949e] truncate">
-                {activeTab === 'AUDIT'
-                  ? 'Registro semanal verificado de aciertos, cuotas y modelos predictivos.'
-                  : activeTab === 'GLOSSARY'
-                  ? 'Diccionario completo de términos matemáticos, fútbol y NBA.'
+                {activeTab === 'GLOSSARY'
+                  ? 'Diccionario completo de términos de fútbol y NBA.'
                   : activeTab === 'LEGAL'
                   ? 'Cumplimiento normativo para mayores de edad y protección de datos.'
                   : 'Guía práctica para comprender cuotas, valor (+EV) y gestión de banca.'}
@@ -323,23 +313,7 @@ export const DidacticGuideModal: React.FC<DidacticGuideModalProps> = ({
 
         {/* Navigation Tabs: Segmented Bento Pill Dock */}
         <div className="px-3 sm:px-5 py-2 bg-[#0b0e14] border-b border-[#30363d]">
-          <div className="p-1 rounded-2xl bg-[#161b22] border border-[#30363d] grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-            <button
-              type="button"
-              onClick={() => setActiveTab('AUDIT')}
-              className={`py-1.5 px-2 rounded-xl text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer min-w-0 ${
-                activeTab === 'AUDIT'
-                  ? 'bg-[#0b0e14] text-white border border-emerald-500/70 shadow-xs font-bold'
-                  : 'bg-transparent text-[#8b949e] border border-transparent hover:text-white hover:bg-[#1c2129]'
-              }`}
-            >
-              <TrendingUp className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span className="truncate">Auditoría</span>
-              <span className="px-1.5 py-0.2 rounded-full text-[9px] bg-emerald-500/20 text-[#00ff66] font-mono font-bold shrink-0">
-                {auditSummary.globalAccuracy}%
-              </span>
-            </button>
-
+          <div className="p-1 rounded-2xl bg-[#161b22] border border-[#30363d] grid grid-cols-3 gap-1.5">
             <button
               type="button"
               onClick={() => setActiveTab('GUIDE')}
@@ -386,11 +360,6 @@ export const DidacticGuideModal: React.FC<DidacticGuideModalProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4 text-xs sm:text-sm bg-[#0b0e14]/70">
-          {/* =========================================================
-              TAB 0: AUDITORÍA HISTÓRICA DE EFICIENCIA CUANTITATIVA
-             ========================================================= */}
-          {activeTab === 'AUDIT' && <HistoricalAuditView />}
-
           {/* =========================================================
               TAB 1: GUÍA RÁPIDA PARA PRINCIPIANTES
              ========================================================= */}

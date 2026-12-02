@@ -87,78 +87,76 @@ export const LiveMatchTimeline: React.FC<LiveMatchTimelineProps> = ({
     ? liveStats.home.yellowCards + liveStats.away.yellowCards + liveStats.home.redCards + liveStats.away.redCards
     : events.filter((e) => e.type === 'YELLOW_CARD' || e.type === 'RED_CARD').length;
 
+  const statBars = liveStats
+    ? [
+        ...(liveStats.home.possessionPct !== 50 || liveStats.away.possessionPct !== 50
+          ? [{ label: 'Posesión', home: Math.round(liveStats.home.possessionPct), away: Math.round(liveStats.away.possessionPct), suffix: '%' }]
+          : []),
+        ...(liveStats.home.shots > 0 || liveStats.away.shots > 0
+          ? [{ label: 'Remates', home: liveStats.home.shots, away: liveStats.away.shots, suffix: '' }]
+          : []),
+        { label: 'A Puerta', home: liveStats.home.shotsOnTarget, away: liveStats.away.shotsOnTarget, suffix: '' },
+        { label: 'Córners', home: liveStats.home.corners, away: liveStats.away.corners, suffix: '' },
+        ...(liveStats.home.foulsCommitted > 0 || liveStats.away.foulsCommitted > 0
+          ? [{ label: 'Faltas', home: liveStats.home.foulsCommitted, away: liveStats.away.foulsCommitted, suffix: '' }]
+          : []),
+        { label: 'Tarjetas', home: liveStats.home.yellowCards + liveStats.home.redCards, away: liveStats.away.yellowCards + liveStats.away.redCards, suffix: '' }
+      ]
+    : [];
+
   return (
-    <div className="space-y-3">
-      {/* 1. Panel de Estadísticas Oficiales en Tiempo Real */}
+    <div className="space-y-4 py-1">
+      {/* 1. Estadísticas en Vivo — Barras comparativas limpias sin 6 cajas */}
       {liveStats && (
-        <div className="p-3 rounded-2xl bg-[#161b22] border border-[#30363d] space-y-2.5 shadow-2xs">
-          <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[#8b949e] border-b border-[#30363d] pb-1.5">
-            <span className="text-[#00ff66] font-bold truncate max-w-[115px]">
+        <section className="space-y-3 pb-4 border-b border-[var(--border-hairline)]">
+          <div className="flex items-center justify-between text-[10.5px] font-mono uppercase tracking-[0.1em] pb-1.5 border-b border-[var(--border-subtle)]">
+            <span className="text-[#00ff66] font-bold truncate max-w-[130px]">
               {fixture.homeTeam.shortName || fixture.homeTeam.name}
             </span>
-            <span className="text-white font-semibold">Estadísticas en Vivo</span>
-            <span className="text-sky-400 font-bold truncate max-w-[115px] text-right">
+            <span className="text-[var(--text-muted)] font-bold">Estadísticas en Vivo</span>
+            <span className="text-sky-400 font-bold truncate max-w-[130px] text-right">
               {fixture.awayTeam.shortName || fixture.awayTeam.name}
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 text-center">
-            <div className="p-2 rounded-xl bg-[#0b0e14] border border-[#30363d] shadow-2xs">
-              <div className="text-[10px] font-sans text-[#8b949e] font-medium">🚩 Córners ({totalRealCorners})</div>
-              <div className="font-mono tabular-nums font-bold text-xs text-white mt-0.5 whitespace-nowrap">
-                <span className="text-[#00ff66]">{liveStats.home.corners}</span>
-                <span className="text-[#30363d] mx-1.5">-</span>
-                <span className="text-sky-400">{liveStats.away.corners}</span>
-              </div>
-            </div>
-
-            <div className="p-2 rounded-xl bg-[#0b0e14] border border-[#30363d] shadow-2xs">
-              <div className="text-[10px] font-sans text-[#8b949e] font-medium">🟨 Tarjetas ({liveStats.home.yellowCards + liveStats.away.yellowCards})</div>
-              <div className="font-mono tabular-nums font-bold text-xs text-white mt-0.5 whitespace-nowrap">
-                <span className="text-[#d9b114]">{liveStats.home.yellowCards}</span>
-                <span className="text-[#30363d] mx-1.5">-</span>
-                <span className="text-[#d9b114]">{liveStats.away.yellowCards}</span>
-              </div>
-            </div>
-
-            <div className="p-2 rounded-xl bg-[#0b0e14] border border-[#30363d] shadow-2xs">
-              <div className="text-[10px] font-sans text-[#8b949e] font-medium">🎯 A Puerta</div>
-              <div className="font-mono tabular-nums font-bold text-xs text-white mt-0.5 whitespace-nowrap">
-                <span className="text-[#00ff66]">{liveStats.home.shotsOnTarget}</span>
-                <span className="text-[#30363d] mx-1.5">-</span>
-                <span className="text-sky-400">{liveStats.away.shotsOnTarget}</span>
-              </div>
-            </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
+            {statBars.map((st) => {
+              const total = Math.max(1, st.home + st.away);
+              const homePct = st.home === 0 && st.away === 0 ? 0 : Math.round((st.home / total) * 100);
+              const awayPct = st.home === 0 && st.away === 0 ? 0 : 100 - homePct;
+              return (
+                <div key={st.label} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+                    <span className="font-bold text-[#00ff66]">{st.home}{st.suffix}</span>
+                    <span className="text-[10px] font-sans uppercase tracking-wider text-[var(--text-muted)] font-semibold">
+                      {st.label}
+                    </span>
+                    <span className="font-bold text-sky-400">{st.away}{st.suffix}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 h-1">
+                    <div className="bg-[var(--border-hairline)] rounded-full overflow-hidden flex justify-end">
+                      <div className="bg-[#00e676] h-full rounded-full" style={{ width: `${homePct}%` }} />
+                    </div>
+                    <div className="bg-[var(--border-hairline)] rounded-full overflow-hidden">
+                      <div className="bg-sky-400 h-full rounded-full" style={{ width: `${awayPct}%` }} />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-
-          {(liveStats.home.shots > 0 || liveStats.away.shots > 0 || liveStats.home.possessionPct !== 50) && (
-            <div className="grid grid-cols-3 gap-1.5 text-center pt-0.5">
-              <div className="px-2 py-1.5 rounded-lg bg-[#0b0e14] border border-[#30363d] text-[10px] font-mono text-[#8b949e]">
-                <span className="block text-[9px] text-[#8b949e] uppercase">Posesión</span>
-                <strong className="text-white tabular-nums whitespace-nowrap">{Math.round(liveStats.home.possessionPct)}% - {Math.round(liveStats.away.possessionPct)}%</strong>
-              </div>
-              <div className="px-2 py-1.5 rounded-lg bg-[#0b0e14] border border-[#30363d] text-[10px] font-mono text-[#8b949e]">
-                <span className="block text-[9px] text-[#8b949e] uppercase">Remates</span>
-                <strong className="text-white tabular-nums whitespace-nowrap">{liveStats.home.shots} - {liveStats.away.shots}</strong>
-              </div>
-              <div className="px-2 py-1.5 rounded-lg bg-[#0b0e14] border border-[#30363d] text-[10px] font-mono text-[#8b949e]">
-                <span className="block text-[9px] text-[#8b949e] uppercase">Faltas</span>
-                <strong className="text-white tabular-nums whitespace-nowrap">{liveStats.home.foulsCommitted} - {liveStats.away.foulsCommitted}</strong>
-              </div>
-            </div>
-          )}
-        </div>
+        </section>
       )}
 
-      {/* 2. Filtros de Jugadas (Todos, Goles, Tarjetas, Córners) */}
-      <div className="grid grid-cols-4 gap-1.5">
+      {/* 2. Filtros de Jugadas — Pestañas editoriales planas */}
+      <div className="flex items-center gap-4 border-b border-[var(--border-hairline)] overflow-x-auto scrollbar-none">
         <button
           onClick={() => setFilter('ALL')}
           type="button"
-          className={`py-1.5 px-2 rounded-xl text-[11px] font-sans font-semibold transition-colors cursor-pointer border text-center truncate ${
+          className={`pb-2 text-xs font-sans transition-colors cursor-pointer whitespace-nowrap border-b-2 -mb-[1px] ${
             filter === 'ALL'
-              ? 'bg-[#161b22] text-white border-[#d9b114]/60 font-bold shadow-2xs'
-              : 'bg-[#0b0e14] text-[#8b949e] border-[#30363d] hover:bg-[#1c2129] hover:text-white'
+              ? 'border-[#d9b114] text-[var(--text-primary)] font-bold'
+              : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium'
           }`}
         >
           Todos ({events.length})
@@ -166,155 +164,139 @@ export const LiveMatchTimeline: React.FC<LiveMatchTimelineProps> = ({
         <button
           onClick={() => setFilter('GOALS')}
           type="button"
-          className={`py-1.5 px-2 rounded-xl text-[11px] font-sans font-semibold transition-colors cursor-pointer border text-center truncate ${
+          className={`pb-2 text-xs font-sans transition-colors cursor-pointer whitespace-nowrap border-b-2 -mb-[1px] ${
             filter === 'GOALS'
-              ? 'bg-[#161b22] text-[#00ff66] border-[#00ff66]/60 font-bold shadow-2xs'
-              : 'bg-[#0b0e14] text-[#8b949e] border-[#30363d] hover:bg-[#1c2129] hover:text-white'
+              ? 'border-[#00e676] text-[#00ff66] font-bold'
+              : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium'
           }`}
         >
-          ⚽ Goles ({events.filter((e) => e.type === 'GOAL').length})
+          Goles ({events.filter((e) => e.type === 'GOAL').length})
         </button>
         <button
           onClick={() => setFilter('CARDS')}
           type="button"
-          className={`py-1.5 px-2 rounded-xl text-[11px] font-sans font-semibold transition-colors cursor-pointer border text-center truncate ${
+          className={`pb-2 text-xs font-sans transition-colors cursor-pointer whitespace-nowrap border-b-2 -mb-[1px] ${
             filter === 'CARDS'
-              ? 'bg-[#161b22] text-[#d9b114] border-[#d9b114]/60 font-bold shadow-2xs'
-              : 'bg-[#0b0e14] text-[#8b949e] border-[#30363d] hover:bg-[#1c2129] hover:text-white'
+              ? 'border-[#d9b114] text-[#d9b114] font-bold'
+              : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium'
           }`}
         >
-          🟨 Tarj. ({totalRealCards})
+          Tarjetas ({totalRealCards})
         </button>
         <button
           onClick={() => setFilter('CORNERS')}
           type="button"
-          className={`py-1.5 px-2 rounded-xl text-[11px] font-sans font-semibold transition-colors cursor-pointer border text-center truncate ${
+          className={`pb-2 text-xs font-sans transition-colors cursor-pointer whitespace-nowrap border-b-2 -mb-[1px] ${
             filter === 'CORNERS'
-              ? 'bg-[#161b22] text-white border-[#30363d] font-bold shadow-2xs'
-              : 'bg-[#0b0e14] text-[#8b949e] border-[#30363d] hover:bg-[#1c2129] hover:text-white'
+              ? 'border-[#d9b114] text-[var(--text-primary)] font-bold'
+              : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium'
           }`}
         >
-          🚩 Córners ({totalRealCorners})
+          Córners ({totalRealCorners})
         </button>
       </div>
 
-      {/* 3. Línea de Tiempo Vertical Histórica */}
-      <div className="relative pl-6 space-y-2 pt-1">
-        {/* Línea vertical conectora */}
-        <div className="absolute left-2.5 top-2 bottom-2 w-0.5 bg-[#30363d]" />
+      {/* 3. Línea de Tiempo Vertical Editorial (sin cajas por evento) */}
+      <div className="relative pl-5 pt-1">
+        <div className="absolute left-2 top-2 bottom-2 w-px bg-[var(--border-subtle)]" />
 
         {filteredEvents.length === 0 ? (
-          <div className="py-6 text-center text-xs text-[#8b949e] bg-[#0b0e14] rounded-xl border border-[#30363d]">
+          <div className="py-8 text-center text-xs text-[var(--text-muted)]">
             No hay eventos registrados para este filtro.
           </div>
         ) : (
-          filteredEvents.map((ev) => {
-            const minLabel = ev.displayMinute || `${ev.minute}'`;
+          <div className="divide-y divide-[var(--border-hairline)]">
+            {filteredEvents.map((ev) => {
+              const minLabel = ev.displayMinute || `${ev.minute}'`;
 
-            // Inicio / Entretiempo / Final
-            if (ev.type === 'PERIOD_START' || ev.type === 'PERIOD_HALF' || ev.type === 'PERIOD_END') {
-              return (
-                <div key={ev.id} className="relative flex items-center gap-3 py-0.5">
-                  <div className="absolute -left-6 w-5 h-5 rounded-full bg-[#161b22] border border-[#30363d] flex items-center justify-center text-[#8b949e] text-[10px]">
-                    ⏱️
-                  </div>
-                  <div className="w-full py-1.5 px-3 rounded-xl bg-[#0b0e14] border border-[#30363d] text-center">
-                    <span className="text-[11px] font-sans font-semibold text-[#8b949e]">
+              if (ev.type === 'PERIOD_START' || ev.type === 'PERIOD_HALF' || ev.type === 'PERIOD_END') {
+                return (
+                  <div key={ev.id} className="relative py-2.5 flex items-center justify-between gap-2">
+                    <span className="absolute -left-[15px] w-2 h-2 rounded-full bg-[var(--text-dim)]" />
+                    <span className="text-[11px] font-mono uppercase tracking-wider font-semibold text-[var(--text-muted)]">
                       {ev.detail}
                     </span>
                   </div>
-                </div>
-              );
-            }
+                );
+              }
 
-            if (ev.type === 'GOAL') {
-              return (
-                <div key={ev.id} className="relative flex items-start gap-2.5 py-0.5">
-                  <div className="absolute -left-6 w-5 h-5 rounded-full bg-[#00ff66]/10 border border-[#00ff66]/40 flex items-center justify-center text-[#00ff66] font-bold text-[10px] shadow-2xs">
-                    ⚽
-                  </div>
-
-                  <div className="w-full p-2.5 sm:p-3 rounded-xl bg-[#161b22] border border-[#00ff66]/40 shadow-2xs space-y-1">
+              if (ev.type === 'GOAL') {
+                return (
+                  <div key={ev.id} className="relative py-2.5 pl-1 space-y-0.5">
+                    <span className="absolute -left-[16px] top-3.5 w-2.5 h-2.5 rounded-full bg-[#00e676]" />
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="px-1.5 py-0.5 rounded-md bg-[#00ff66] text-slate-950 font-mono font-bold text-[10px]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono tabular-nums font-extrabold text-xs text-[#00ff66] shrink-0 w-9">
                           {minLabel}
                         </span>
-                        <span className="font-sans font-bold text-xs text-white truncate">
-                          GOL · {ev.playerPrimary}
+                        <span className="font-sans font-bold text-xs sm:text-[13px] text-[var(--text-primary)] truncate">
+                          ⚽ GOL · {ev.playerPrimary}
                         </span>
                       </div>
-                      <span className="px-2 py-0.5 rounded-md bg-[#0b0e14] text-[#00ff66] font-mono text-[10px] font-bold shrink-0 border border-[#00ff66]/30">
+                      <span className="text-[10.5px] font-mono font-bold text-[#00ff66] shrink-0 uppercase">
                         {ev.teamSide === 'HOME' ? fixture.homeTeam.shortName : fixture.awayTeam.shortName}
                       </span>
                     </div>
-
-                    <p className="text-[11px] font-sans text-[#8b949e] leading-snug">
+                    <p className="text-[11.5px] font-sans text-[var(--text-muted)] pl-11 leading-snug">
                       {ev.detail}
                     </p>
                   </div>
-                </div>
-              );
-            }
+                );
+              }
 
-            if (ev.type === 'YELLOW_CARD' || ev.type === 'RED_CARD') {
-              const isRed = ev.type === 'RED_CARD';
-              return (
-                <div key={ev.id} className="relative flex items-start gap-2.5 py-0.5">
-                  <div className={`absolute -left-6 w-5 h-5 rounded-full border flex items-center justify-center text-[10px] shadow-2xs ${
-                    isRed ? 'bg-rose-500/10 border-rose-500/40 text-rose-400' : 'bg-[#d9b114]/10 border-[#d9b114]/40 text-[#d9b114]'
-                  }`}>
-                    {isRed ? '🟥' : '🟨'}
-                  </div>
-
-                  <div className="w-full p-2.5 rounded-xl bg-[#0b0e14] border border-[#30363d] shadow-2xs space-y-0.5">
+              if (ev.type === 'YELLOW_CARD' || ev.type === 'RED_CARD') {
+                const isRed = ev.type === 'RED_CARD';
+                return (
+                  <div key={ev.id} className="relative py-2.5 pl-1 space-y-0.5">
+                    <span
+                      className={`absolute -left-[15px] top-3.5 w-2 h-2 rounded-full ${
+                        isRed ? 'bg-rose-500' : 'bg-[#d9b114]'
+                      }`}
+                    />
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className={`px-1.5 py-0.5 rounded-md font-mono font-bold text-[10px] border ${
-                          isRed
-                            ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                            : 'bg-[#d9b114]/10 text-[#d9b114] border-[#d9b114]/30'
-                        }`}>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`font-mono tabular-nums font-bold text-xs shrink-0 w-9 ${
+                            isRed ? 'text-rose-400' : 'text-[#d9b114]'
+                          }`}
+                        >
                           {minLabel}
                         </span>
-                        <span className="font-sans font-semibold text-xs text-white truncate">
-                          {isRed ? 'Tarjeta Roja' : 'Tarjeta Amarilla'} · {ev.playerPrimary}
+                        <span className="font-sans font-semibold text-xs text-[var(--text-primary)] truncate">
+                          {isRed ? '🟥 Roja' : '🟨 Amarilla'} · {ev.playerPrimary}
                         </span>
                       </div>
-                      <span className="text-[10px] font-sans font-medium text-[#8b949e] shrink-0">
+                      <span className="text-[10.5px] font-mono text-[var(--text-muted)] shrink-0">
                         {ev.teamSide === 'HOME' ? fixture.homeTeam.shortName : fixture.awayTeam.shortName}
                       </span>
                     </div>
                     {ev.detail && (
-                      <p className="text-[11px] font-sans text-[#8b949e] leading-tight">
+                      <p className="text-[11px] font-sans text-[var(--text-muted)] pl-11 leading-tight">
                         {ev.detail}
                       </p>
                     )}
                   </div>
-                </div>
-              );
-            }
+                );
+              }
 
-            if (ev.type === 'SUBSTITUTION') {
-              return (
-                <div key={ev.id} className="relative flex items-start gap-2.5 py-0.5">
-                  <div className="absolute -left-6 w-5 h-5 rounded-full bg-[#161b22] border border-[#30363d] flex items-center justify-center text-[#8b949e] text-[10px]">
-                    🔄
-                  </div>
-
-                  <div className="w-full p-2.5 rounded-xl bg-[#0b0e14] border border-[#30363d] shadow-2xs space-y-1">
+              if (ev.type === 'SUBSTITUTION') {
+                return (
+                  <div key={ev.id} className="relative py-2.5 pl-1 space-y-1">
+                    <span className="absolute -left-[15px] top-3.5 w-2 h-2 rounded-full bg-[#d9b114]" />
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="px-1.5 py-0.5 rounded-md bg-[#161b22] text-[#8b949e] border border-[#30363d] font-mono font-bold text-[10px]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono tabular-nums font-bold text-xs text-[#d9b114] shrink-0 w-9">
                           {minLabel}
                         </span>
-                        <span className="font-sans font-semibold text-xs text-white truncate">
+                        <span className="font-sans font-semibold text-xs text-[var(--text-primary)] truncate">
                           Cambio en {ev.teamSide === 'HOME' ? fixture.homeTeam.shortName : fixture.awayTeam.shortName}
                         </span>
                       </div>
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-dim)] shrink-0">
+                        Cambio
+                      </span>
                     </div>
-
-                    <div className="flex items-center gap-3 text-xs">
+                    <div className="flex items-center gap-3 text-xs pl-11">
                       <div className="flex items-center gap-1 text-[#00ff66] font-medium min-w-0">
                         <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
                         <span className="truncate">{ev.playerPrimary}</span>
@@ -325,36 +307,31 @@ export const LiveMatchTimeline: React.FC<LiveMatchTimelineProps> = ({
                       </div>
                     </div>
                   </div>
-                </div>
-              );
-            }
+                );
+              }
 
-            if (ev.type === 'CORNER') {
-              return (
-                <div key={ev.id} className="relative flex items-start gap-2.5 py-0.5">
-                  <div className="absolute -left-6 w-5 h-5 rounded-full bg-[#161b22] border border-[#30363d] flex items-center justify-center text-[#d9b114] text-[10px]">
-                    🚩
-                  </div>
-
-                  <div className="w-full py-2 px-3 rounded-xl bg-[#0b0e14] border border-[#30363d] shadow-2xs flex items-center justify-between gap-2">
+              if (ev.type === 'CORNER') {
+                return (
+                  <div key={ev.id} className="relative py-2.5 pl-1 flex items-center justify-between gap-2">
+                    <span className="absolute -left-[15px] top-3.5 w-2 h-2 rounded-full bg-rose-500" />
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="px-1.5 py-0.5 rounded-md bg-[#161b22] text-white border border-[#30363d] font-mono font-bold text-[10px] shrink-0">
+                      <span className="font-mono tabular-nums font-bold text-xs text-[var(--text-muted)] shrink-0 w-9">
                         {minLabel}
                       </span>
-                      <span className="font-sans font-medium text-xs text-white truncate">
+                      <span className="font-sans font-medium text-xs text-[var(--text-primary)] truncate">
                         {ev.detail || `Tiro de esquina · ${ev.teamSide === 'HOME' ? fixture.homeTeam.shortName : fixture.awayTeam.shortName}`}
                       </span>
                     </div>
-                    <span className="px-1.5 py-0.5 rounded bg-[#161b22] border border-[#30363d] text-[10px] font-sans font-medium text-[#8b949e] shrink-0">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-dim)] shrink-0">
                       Córner
                     </span>
                   </div>
-                </div>
-              );
-            }
+                );
+              }
 
-            return null;
-          })
+              return null;
+            })}
+          </div>
         )}
       </div>
     </div>

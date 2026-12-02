@@ -1425,6 +1425,8 @@ async function fetchEspnSoccerFixtures(targetDate: string, clientTz = 'America/B
     );
     const mapped: any[] = [];
     const now = Date.now();
+    const todayLocal = getColombiaDateStr(0, clientTz);
+    const isPastDate = targetDate < todayLocal;
 
     for (const ev of events) {
       const comp = ev?.competitions?.[0];
@@ -1435,7 +1437,7 @@ async function fetchEspnSoccerFixtures(targetDate: string, clientTz = 'America/B
       if (!homeComp || !awayComp) continue;
 
       const state = String(ev?.status?.type?.state || 'pre').toLowerCase();
-      if (state === 'post' || ev?.status?.type?.completed === true) {
+      if (!isPastDate && (state === 'post' || ev?.status?.type?.completed === true)) {
         continue;
       }
 
@@ -1443,7 +1445,7 @@ async function fetchEspnSoccerFixtures(targetDate: string, clientTz = 'America/B
       const matchTimestampMs = matchDateObj.getTime();
       if (isNaN(matchTimestampMs)) continue;
 
-      if (state !== 'in' && matchTimestampMs < now - 120 * 60 * 1000) {
+      if (!isPastDate && state !== 'in' && matchTimestampMs < now - 120 * 60 * 1000) {
         continue;
       }
 
@@ -1526,8 +1528,17 @@ async function fetchEspnSoccerFixtures(targetDate: string, clientTz = 'America/B
         }
       }
 
-      const sbTelemetry = isLive
-        ? extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, homeName, awayName, elapsedMin || 45, false)
+      const sbTelemetry = isLive || clockParsed.isPost
+        ? extractEspnScoreboardTelemetry(
+            ev,
+            comp,
+            homeComp,
+            awayComp,
+            homeName,
+            awayName,
+            clockParsed.isPost ? 90 : elapsedMin || 45,
+            clockParsed.isPost
+          )
         : undefined;
 
       // Extraer forma real (L5), récord de temporada y cuotas reales de mercado que ESPN ya incluye ($0 USD)
@@ -1609,8 +1620,8 @@ async function fetchEspnSoccerFixtures(targetDate: string, clientTz = 'America/B
           }
         },
         goals: {
-          home: isLive ? parseInt(String(homeComp?.score || '0'), 10) || 0 : null,
-          away: isLive ? parseInt(String(awayComp?.score || '0'), 10) || 0 : null
+          home: isLive || clockParsed.isPost ? parseInt(String(homeComp?.score || '0'), 10) || 0 : null,
+          away: isLive || clockParsed.isPost ? parseInt(String(awayComp?.score || '0'), 10) || 0 : null
         },
         sourceProviders: ['ESPN']
       });
@@ -2092,7 +2103,11 @@ function isServerYouthOrLowTierMatch(leagueName: string, countryName: string, ho
 
 function filterActiveUpcomingFixtures(list: any[], targetDate: string, clientTz: string): any[] {
   const now = Date.now();
-  const activeFinishedShorts = ['FT', 'AET', 'PEN', 'PST', 'CANC', 'ABD', 'AWD', 'WO'];
+  const todayLocal = getColombiaDateStr(0, clientTz);
+  const isPastDate = targetDate < todayLocal;
+  const activeFinishedShorts = isPastDate
+    ? ['PST', 'CANC', 'ABD', 'AWD', 'WO']
+    : ['FT', 'AET', 'PEN', 'PST', 'CANC', 'ABD', 'AWD', 'WO'];
 
   return list.filter((f: any) => {
     const id = f?.fixture?.id;
@@ -2113,7 +2128,7 @@ function filterActiveUpcomingFixtures(list: any[], targetDate: string, clientTz:
       ? f.fixture.timestamp * 1000
       : new Date(f.fixture?.date || 0).getTime();
 
-    if (matchTime > 0 && (now - matchTime) / 60000 >= 120) {
+    if (!isPastDate && matchTime > 0 && (now - matchTime) / 60000 >= 120) {
       return false;
     }
 
@@ -2130,6 +2145,8 @@ function filterActiveUpcomingFixtures(list: any[], targetDate: string, clientTz:
         // ignore invalid timezone
       }
     }
+
+    if (isPastDate) return true;
 
     const isLive = ['1H', '2H', 'HT', 'ET', 'LIVE', 'BT', 'P', 'INT'].includes(statusShort);
     if (isLive) return true;
@@ -2173,7 +2190,7 @@ app.get(['/api/upcoming', '/api/matches'], dataRateLimitMiddleware, async (req, 
   const todayLocal = getColombiaDateStr(0, clientTz);
   const targetDate = requestedDate || todayLocal;
 
-  const cacheKey = `upcoming_v10_${targetDate}`;
+  const cacheKey = `upcoming_v13_${targetDate}`;
   const cached = getCacheItem<any[]>(cacheKey);
 
   // TTL inteligente: 20 segundos si hay partidos en vivo o cuya hora de inicio ya llegó;
@@ -2395,6 +2412,7 @@ app.get('/api/admin/pick-ledger/stats', async (req, res) => {
 });
 
 app.get('/api/audit-finished', dataRateLimitMiddleware, async (_req, res) => {
+  res.setHeader('Cache-Control', 'public, s-maxage=1800, stale-while-revalidate=3600');
   const yesterdayStr = getColombiaDateStr(-1);
   const auditCacheKey = `audit_finished_dia_vencido_v8_${yesterdayStr}`;
   const cachedAudit = getCacheItem<{ fixtures: any[]; nbaEvents: any[] }>(auditCacheKey);
@@ -2429,9 +2447,10 @@ app.get('/api/audit-finished', dataRateLimitMiddleware, async (_req, res) => {
         getColombiaDateStr(-5)
       ];
 
-      for (const dStr of datesToScan) {
+      await Promise.all(datesToScan.map(async (dStr) => {
         const espnDate = dStr.replace(/-/g, '');
-        // A. Fútbol (Principales + Secundarias vía ESPN Global Scoreboard a $0 costo)
+        // A y B en paralelo por fecha (Fútbol + NBA vía ESPN a $0 costo)
+        const fetchSoccerDay = async () => {
         try {
           const sbRes = await fetch(
             `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${espnDate}&limit=300`,
@@ -2537,8 +2556,10 @@ app.get('/api/audit-finished', dataRateLimitMiddleware, async (_req, res) => {
         } catch {
           // continue to next mature date
         }
+        };
 
         // B. Baloncesto NBA (Scoreboard finalizado oficial de ESPN a $0 costo)
+        const fetchNBADay = async () => {
         try {
           const nbaSnapMap = await loadNBAPreMatchSnapshotsForDate(espnDate);
           const nbaRes = await fetch(
@@ -2569,7 +2590,10 @@ app.get('/api/audit-finished', dataRateLimitMiddleware, async (_req, res) => {
         } catch {
           // ignore NBA date error
         }
-      }
+        };
+
+        await Promise.all([fetchSoccerDay(), fetchNBADay()]);
+      }));
 
       // Enriquecer en lotes paralelos los partidos finalizados que requieran telemetría de córners/tarjetas
       const toEnrich = results.filter((item) => {

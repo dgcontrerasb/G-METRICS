@@ -215,15 +215,12 @@ export const MatchSpotlightPanel: React.FC<MatchSpotlightPanelProps> = ({
           </div>
         )}
 
-        {/* TARJETA PRINCIPAL SPOTLIGHT + TACTICAL WIRE (CYBER-FINTECH DARK) */}
-        <div className="rounded-3xl bg-[#161b22] border border-[#30363d] shadow-[0_20px_50px_-15px_rgba(0,0,0,0.5)] overflow-hidden flex flex-col">
+        {/* PANEL EDITORIAL SPOTLIGHT + TACTICAL WIRE */}
+        <div className="rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-hairline)] overflow-hidden flex flex-col">
           {/* ===============================================================
-              1. SHOWCASE MATCH SPOTLIGHT HEADER (CYBER-FINTECH DEGRADÉ)
+              1. SHOWCASE MATCH SPOTLIGHT HEADER (EDITORIAL)
              =============================================================== */}
-          <div className="relative bg-gradient-to-br from-slate-950 via-emerald-950/80 to-slate-900 text-white p-4 border-b border-[#30363d] overflow-hidden">
-            {/* Resplandores ambientales cinéticos en degradé */}
-            <div className="absolute -right-8 -top-8 w-36 h-36 rounded-full bg-emerald-500/20 blur-2xl pointer-events-none" />
-            <div className="absolute -left-8 -bottom-8 w-36 h-36 rounded-full bg-[#d9b114]/15 blur-2xl pointer-events-none" />
+          <div className="relative bg-[var(--bg-primary)] text-[var(--text-primary)] p-4 border-b border-[var(--border-hairline)] overflow-hidden">
 
             {/* Top Bar: Liga + Botones Ayuda / Cerrar */}
             <div className="relative z-10 flex items-center justify-between gap-2 mb-3">
@@ -743,7 +740,7 @@ export const MatchSpotlightPanel: React.FC<MatchSpotlightPanelProps> = ({
         </div>
       )}
 
-      <div className="rounded-3xl bg-[#161b22] border border-[#30363d] shadow-[0_20px_50px_-15px_rgba(0,0,0,0.5)] overflow-hidden flex flex-col">
+      <div className="rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-hairline)] overflow-hidden flex flex-col">
         {/* Header NBA */}
         <div className="relative bg-gradient-to-br from-slate-950 via-amber-950 to-slate-900 text-white p-4 overflow-hidden">
           <div className="relative z-10 flex items-center justify-between gap-2 mb-3">

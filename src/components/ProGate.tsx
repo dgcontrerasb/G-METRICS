@@ -70,25 +70,25 @@ export const ProGate: React.FC<ProGateProps> = ({
   };
 
   return (
-    <div className={`relative overflow-hidden rounded-2xl border border-emerald-500/20 bg-slate-900/60 p-6 text-center ${className}`}>
+    <div className={`relative overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center ${className}`}>
       {/* Capa de bloqueo y botón de activación - Cero filtración en DOM */}
       <div className="flex flex-col items-center justify-center max-w-sm mx-auto">
-        <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shadow-lg shadow-emerald-500/10 mb-3">
-          <Lock className="w-6 h-6 stroke-[2.2]" />
+        <div className="w-11 h-11 rounded-xl bg-[var(--accent-cyber-subtle)] border border-[var(--accent-cyber-border)] text-[#00ff66] flex items-center justify-center mb-3">
+          <Lock className="w-5 h-5 stroke-[2]" />
         </div>
         
-        <h4 className="text-white font-extrabold text-sm tracking-tight mb-1">
+        <h4 className="text-[var(--text-primary)] font-extrabold text-sm tracking-tight mb-1">
           {featureName} Exclusivo VIP
         </h4>
         
-        <p className="text-slate-400 text-xs mb-4 leading-relaxed">
+        <p className="text-[var(--text-muted)] text-xs mb-4 leading-relaxed">
           Los análisis matemáticos avanzados y cuotas de valor se desbloquean en tu prueba gratuita o activando tu Plan VIP ($0 sobrecostos).
         </p>
 
         <button
           type="button"
           onClick={handleOpen}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 active:scale-95 transition-all cursor-pointer"
+          className="on-accent inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs shadow-sm active:scale-95 transition-all cursor-pointer"
         >
           <Sparkles className="w-4 h-4" />
           Desbloquear Acceso VIP

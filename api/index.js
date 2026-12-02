@@ -8344,6 +8344,8 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") 
     );
     const mapped = [];
     const now = Date.now();
+    const todayLocal = getColombiaDateStr(0, clientTz);
+    const isPastDate = targetDate < todayLocal;
     for (const ev of events) {
       const comp = ev?.competitions?.[0];
       if (!comp) continue;
@@ -8352,13 +8354,13 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") 
       const awayComp = competitors.find((c) => c.homeAway === "away") || competitors[1];
       if (!homeComp || !awayComp) continue;
       const state = String(ev?.status?.type?.state || "pre").toLowerCase();
-      if (state === "post" || ev?.status?.type?.completed === true) {
+      if (!isPastDate && (state === "post" || ev?.status?.type?.completed === true)) {
         continue;
       }
       const matchDateObj = new Date(ev.date);
       const matchTimestampMs = matchDateObj.getTime();
       if (isNaN(matchTimestampMs)) continue;
-      if (state !== "in" && matchTimestampMs < now - 120 * 60 * 1e3) {
+      if (!isPastDate && state !== "in" && matchTimestampMs < now - 120 * 60 * 1e3) {
         continue;
       }
       let eventLocalDate = targetDate;
@@ -8415,7 +8417,16 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") 
           leagueName = "Selecciones Nacionales (FIFA)";
         }
       }
-      const sbTelemetry = isLive ? extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, homeName, awayName, elapsedMin || 45, false) : void 0;
+      const sbTelemetry = isLive || clockParsed.isPost ? extractEspnScoreboardTelemetry(
+        ev,
+        comp,
+        homeComp,
+        awayComp,
+        homeName,
+        awayName,
+        clockParsed.isPost ? 90 : elapsedMin || 45,
+        clockParsed.isPost
+      ) : void 0;
       const americanToDecimal = (val) => {
         const n = typeof val === "number" ? val : parseFloat(String(val ?? ""));
         if (!isFinite(n) || n === 0) return void 0;
@@ -8483,8 +8494,8 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") 
           }
         },
         goals: {
-          home: isLive ? parseInt(String(homeComp?.score || "0"), 10) || 0 : null,
-          away: isLive ? parseInt(String(awayComp?.score || "0"), 10) || 0 : null
+          home: isLive || clockParsed.isPost ? parseInt(String(homeComp?.score || "0"), 10) || 0 : null,
+          away: isLive || clockParsed.isPost ? parseInt(String(awayComp?.score || "0"), 10) || 0 : null
         },
         sourceProviders: ["ESPN"]
       });
@@ -9063,7 +9074,9 @@ function isServerYouthOrLowTierMatch(leagueName, countryName, homeName, awayName
 }
 function filterActiveUpcomingFixtures(list, targetDate, clientTz) {
   const now = Date.now();
-  const activeFinishedShorts = ["FT", "AET", "PEN", "PST", "CANC", "ABD", "AWD", "WO"];
+  const todayLocal = getColombiaDateStr(0, clientTz);
+  const isPastDate = targetDate < todayLocal;
+  const activeFinishedShorts = isPastDate ? ["PST", "CANC", "ABD", "AWD", "WO"] : ["FT", "AET", "PEN", "PST", "CANC", "ABD", "AWD", "WO"];
   return list.filter((f) => {
     const id = f?.fixture?.id;
     if (id === 991001 || id === 991002 || id === 991003) return false;
@@ -9077,7 +9090,7 @@ function filterActiveUpcomingFixtures(list, targetDate, clientTz) {
     const statusShort = String(f.fixture?.status?.short || "").toUpperCase();
     if (activeFinishedShorts.includes(statusShort)) return false;
     const matchTime = f.fixture?.timestamp ? f.fixture.timestamp * 1e3 : new Date(f.fixture?.date || 0).getTime();
-    if (matchTime > 0 && (now - matchTime) / 6e4 >= 120) {
+    if (!isPastDate && matchTime > 0 && (now - matchTime) / 6e4 >= 120) {
       return false;
     }
     if (matchTime > 0) {
@@ -9092,6 +9105,7 @@ function filterActiveUpcomingFixtures(list, targetDate, clientTz) {
       } catch {
       }
     }
+    if (isPastDate) return true;
     const isLive = ["1H", "2H", "HT", "ET", "LIVE", "BT", "P", "INT"].includes(statusShort);
     if (isLive) return true;
     return matchTime > now - 115 * 60 * 1e3;
@@ -9127,7 +9141,7 @@ app.get(["/api/upcoming", "/api/matches"], dataRateLimitMiddleware, async (req, 
   const force = req.query.force === "true" && isValidAdminPin(extractAdminCredential(req), getAdminConfig());
   const todayLocal = getColombiaDateStr(0, clientTz);
   const targetDate = requestedDate || todayLocal;
-  const cacheKey = `upcoming_v10_${targetDate}`;
+  const cacheKey = `upcoming_v13_${targetDate}`;
   const cached = getCacheItem(cacheKey);
   const nowMs = Date.now();
   const hasLiveOrStartedInCache = cached && Array.isArray(cached.data) && cached.data.some((f) => {
@@ -9304,6 +9318,7 @@ app.get("/api/admin/pick-ledger/stats", async (req, res) => {
   }
 });
 app.get("/api/audit-finished", dataRateLimitMiddleware, async (_req, res) => {
+  res.setHeader("Cache-Control", "public, s-maxage=1800, stale-while-revalidate=3600");
   const yesterdayStr = getColombiaDateStr(-1);
   const auditCacheKey = `audit_finished_dia_vencido_v8_${yesterdayStr}`;
   const cachedAudit = getCacheItem(auditCacheKey);
@@ -9328,131 +9343,136 @@ app.get("/api/audit-finished", dataRateLimitMiddleware, async (_req, res) => {
         getColombiaDateStr(-4),
         getColombiaDateStr(-5)
       ];
-      for (const dStr of datesToScan) {
+      await Promise.all(datesToScan.map(async (dStr) => {
         const espnDate = dStr.replace(/-/g, "");
-        try {
-          const sbRes = await fetch(
-            `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${espnDate}&limit=300`,
-            {
-              headers: {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0"
-              }
-            }
-          );
-          if (sbRes.ok) {
-            const sbData = await sbRes.json();
-            const events = Array.isArray(sbData?.events) ? sbData.events : [];
-            for (const ev of events) {
-              const state = String(ev?.status?.type?.state || "").toLowerCase();
-              if (state !== "post" && ev?.status?.type?.completed !== true) continue;
-              const comp = ev?.competitions?.[0];
-              if (!comp) continue;
-              const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
-              const homeComp = competitors.find((c) => c.homeAway === "home") || competitors[0];
-              const awayComp = competitors.find((c) => c.homeAway === "away") || competitors[1];
-              if (!homeComp || !awayComp) continue;
-              const homeName = String(homeComp?.team?.displayName || homeComp?.team?.name || "Local");
-              const awayName = String(awayComp?.team?.displayName || awayComp?.team?.name || "Visitante");
-              const rawUid = String(ev?.uid || "");
-              const espnLeagueId = rawUid.match(/~l:(\d+)/)?.[1] || "0";
-              const catalogEntry = ESPN_LEAGUE_CATALOG[espnLeagueId];
-              const rawCountry = String(comp?.venue?.address?.country || "Internacional");
-              const countryTranslated = COUNTRY_TRANSLATION_MAP[rawCountry];
-              const resolvedCountry = catalogEntry?.country || countryTranslated?.country || rawCountry || "Internacional";
-              const resolvedFlag = catalogEntry?.flag || countryTranslated?.flag || "\u{1F30D}";
-              const rawSlug = String(ev?.season?.slug || "Liga Oficial").replace(/-/g, " ");
-              const resolvedLeagueName = catalogEntry?.name || String(ev?.league?.name || comp?.league?.name || `Torneo ${resolvedCountry}`);
-              const resolvedLeagueId = catalogEntry?.id || parseInt(espnLeagueId, 10) || 10500;
-              const combinedCheck = `${resolvedLeagueName} ${rawSlug} ${homeName} ${awayName}`.toLowerCase();
-              if (/\b(u-?1[1-6]|sub-?1[1-6]|primavera|premier league 2|youth|juvenil|reservas|reserve)\b/i.test(combinedCheck)) {
-                continue;
-              }
-              const espnEventId = String(ev.id || "");
-              const sbTelemetry = extractEspnScoreboardTelemetry(
-                ev,
-                comp,
-                homeComp,
-                awayComp,
-                homeName,
-                awayName,
-                90,
-                true
-              );
-              results.push({
-                espnEventId,
-                liveStats: sbTelemetry.liveStats,
-                liveEvents: sbTelemetry.liveEvents,
-                fixture: {
-                  id: parseInt(espnEventId || "0", 10) || Math.floor(Math.random() * 9e5 + 1e5),
-                  date: ev.date,
-                  timestamp: Math.floor(new Date(ev.date).getTime() / 1e3),
-                  venue: {
-                    name: comp?.venue?.fullName || "Estadio Oficial",
-                    city: comp?.venue?.address?.city || resolvedCountry
-                  },
-                  status: {
-                    short: "FT",
-                    elapsed: 90
-                  }
-                },
-                league: {
-                  id: resolvedLeagueId,
-                  name: resolvedLeagueName,
-                  country: resolvedCountry,
-                  flag: resolvedFlag,
-                  round: "Jornada Oficial"
-                },
-                teams: {
-                  home: {
-                    id: parseInt(String(homeComp?.team?.id || "1"), 10) || 1,
-                    name: homeName,
-                    logo: String(homeComp?.team?.logo || homeComp?.team?.logos?.[0]?.href || "").replace(/^http:\/\//i, "https://")
-                  },
-                  away: {
-                    id: parseInt(String(awayComp?.team?.id || "2"), 10) || 2,
-                    name: awayName,
-                    logo: String(awayComp?.team?.logo || awayComp?.team?.logos?.[0]?.href || "").replace(/^http:\/\//i, "https://")
-                  }
-                },
-                goals: {
-                  home: parseInt(String(homeComp?.score || "0"), 10) || 0,
-                  away: parseInt(String(awayComp?.score || "0"), 10) || 0
+        const fetchSoccerDay = async () => {
+          try {
+            const sbRes = await fetch(
+              `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${espnDate}&limit=300`,
+              {
+                headers: {
+                  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0"
                 }
-              });
-            }
-          }
-        } catch {
-        }
-        try {
-          const nbaSnapMap = await loadNBAPreMatchSnapshotsForDate(espnDate);
-          const nbaRes = await fetch(
-            `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${espnDate}`,
-            {
-              headers: {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) BasketStats/2.0"
               }
-            }
-          );
-          if (nbaRes.ok) {
-            const nbaData = await nbaRes.json();
-            const bEvents = Array.isArray(nbaData?.events) ? nbaData.events : [];
-            for (const bev of bEvents) {
-              const bState = String(bev?.status?.type?.state || "").toLowerCase();
-              const bDesc = String(bev?.status?.type?.description || "").toLowerCase();
-              if (bState === "post" || bev?.status?.type?.completed === true || bDesc.includes("final")) {
-                bev._sportstatsLeague = { name: "NBA", country: "Estados Unidos" };
-                bev._auditDateStr = dStr;
-                const snap = nbaSnapMap[String(bev?.id || "")];
-                if (snap) {
-                  bev._preMatchSnapshot = snap;
+            );
+            if (sbRes.ok) {
+              const sbData = await sbRes.json();
+              const events = Array.isArray(sbData?.events) ? sbData.events : [];
+              for (const ev of events) {
+                const state = String(ev?.status?.type?.state || "").toLowerCase();
+                if (state !== "post" && ev?.status?.type?.completed !== true) continue;
+                const comp = ev?.competitions?.[0];
+                if (!comp) continue;
+                const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
+                const homeComp = competitors.find((c) => c.homeAway === "home") || competitors[0];
+                const awayComp = competitors.find((c) => c.homeAway === "away") || competitors[1];
+                if (!homeComp || !awayComp) continue;
+                const homeName = String(homeComp?.team?.displayName || homeComp?.team?.name || "Local");
+                const awayName = String(awayComp?.team?.displayName || awayComp?.team?.name || "Visitante");
+                const rawUid = String(ev?.uid || "");
+                const espnLeagueId = rawUid.match(/~l:(\d+)/)?.[1] || "0";
+                const catalogEntry = ESPN_LEAGUE_CATALOG[espnLeagueId];
+                const rawCountry = String(comp?.venue?.address?.country || "Internacional");
+                const countryTranslated = COUNTRY_TRANSLATION_MAP[rawCountry];
+                const resolvedCountry = catalogEntry?.country || countryTranslated?.country || rawCountry || "Internacional";
+                const resolvedFlag = catalogEntry?.flag || countryTranslated?.flag || "\u{1F30D}";
+                const rawSlug = String(ev?.season?.slug || "Liga Oficial").replace(/-/g, " ");
+                const resolvedLeagueName = catalogEntry?.name || String(ev?.league?.name || comp?.league?.name || `Torneo ${resolvedCountry}`);
+                const resolvedLeagueId = catalogEntry?.id || parseInt(espnLeagueId, 10) || 10500;
+                const combinedCheck = `${resolvedLeagueName} ${rawSlug} ${homeName} ${awayName}`.toLowerCase();
+                if (/\b(u-?1[1-6]|sub-?1[1-6]|primavera|premier league 2|youth|juvenil|reservas|reserve)\b/i.test(combinedCheck)) {
+                  continue;
                 }
-                nbaFinishedEvents.push(bev);
+                const espnEventId = String(ev.id || "");
+                const sbTelemetry = extractEspnScoreboardTelemetry(
+                  ev,
+                  comp,
+                  homeComp,
+                  awayComp,
+                  homeName,
+                  awayName,
+                  90,
+                  true
+                );
+                results.push({
+                  espnEventId,
+                  liveStats: sbTelemetry.liveStats,
+                  liveEvents: sbTelemetry.liveEvents,
+                  fixture: {
+                    id: parseInt(espnEventId || "0", 10) || Math.floor(Math.random() * 9e5 + 1e5),
+                    date: ev.date,
+                    timestamp: Math.floor(new Date(ev.date).getTime() / 1e3),
+                    venue: {
+                      name: comp?.venue?.fullName || "Estadio Oficial",
+                      city: comp?.venue?.address?.city || resolvedCountry
+                    },
+                    status: {
+                      short: "FT",
+                      elapsed: 90
+                    }
+                  },
+                  league: {
+                    id: resolvedLeagueId,
+                    name: resolvedLeagueName,
+                    country: resolvedCountry,
+                    flag: resolvedFlag,
+                    round: "Jornada Oficial"
+                  },
+                  teams: {
+                    home: {
+                      id: parseInt(String(homeComp?.team?.id || "1"), 10) || 1,
+                      name: homeName,
+                      logo: String(homeComp?.team?.logo || homeComp?.team?.logos?.[0]?.href || "").replace(/^http:\/\//i, "https://")
+                    },
+                    away: {
+                      id: parseInt(String(awayComp?.team?.id || "2"), 10) || 2,
+                      name: awayName,
+                      logo: String(awayComp?.team?.logo || awayComp?.team?.logos?.[0]?.href || "").replace(/^http:\/\//i, "https://")
+                    }
+                  },
+                  goals: {
+                    home: parseInt(String(homeComp?.score || "0"), 10) || 0,
+                    away: parseInt(String(awayComp?.score || "0"), 10) || 0
+                  }
+                });
               }
             }
+          } catch {
           }
-        } catch {
-        }
-      }
+        };
+        const fetchNBADay = async () => {
+          try {
+            const nbaSnapMap = await loadNBAPreMatchSnapshotsForDate(espnDate);
+            const nbaRes = await fetch(
+              `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${espnDate}`,
+              {
+                headers: {
+                  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) BasketStats/2.0"
+                }
+              }
+            );
+            if (nbaRes.ok) {
+              const nbaData = await nbaRes.json();
+              const bEvents = Array.isArray(nbaData?.events) ? nbaData.events : [];
+              for (const bev of bEvents) {
+                const bState = String(bev?.status?.type?.state || "").toLowerCase();
+                const bDesc = String(bev?.status?.type?.description || "").toLowerCase();
+                if (bState === "post" || bev?.status?.type?.completed === true || bDesc.includes("final")) {
+                  bev._sportstatsLeague = { name: "NBA", country: "Estados Unidos" };
+                  bev._auditDateStr = dStr;
+                  const snap = nbaSnapMap[String(bev?.id || "")];
+                  if (snap) {
+                    bev._preMatchSnapshot = snap;
+                  }
+                  nbaFinishedEvents.push(bev);
+                }
+              }
+            }
+          } catch {
+          }
+        };
+        await Promise.all([fetchSoccerDay(), fetchNBADay()]);
+      }));
       const toEnrich = results.filter((item) => {
         if (!item.espnEventId) return false;
         const cHome = item.liveStats?.home?.corners ?? 0;

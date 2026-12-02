@@ -11,6 +11,8 @@ import type {
 } from './services/exportService';
 import { DetailMatchPayload } from './components/MatchDetailModal';
 import { GuideModalTab } from './components/DidacticGuideModal';
+import { WeeklyAuditModal } from './components/WeeklyAuditModal';
+import { AuditPickItem, resolveAuditMatchFixture } from './services/historicalAuditService';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { AccessLockScreen } from './components/AccessLockScreen';
 import { SubscriptionAlertBanner } from './components/SubscriptionAlertBanner';
@@ -697,12 +699,17 @@ export default function App() {
     }
   };
 
-  // Beginner Didactic Guide, Glossary & Legal Modal state
+  // Beginner Didactic Guide, Glossary & Legal Modal state + Dedicated Weekly Audit Modal
   const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);
   const [guideInitialTab, setGuideInitialTab] = useState<GuideModalTab>('GUIDE');
+  const [isWeeklyAuditOpen, setIsWeeklyAuditOpen] = useState<boolean>(false);
   const [isSavedSlipsOpen, setIsSavedSlipsOpen] = useState<boolean>(false);
 
   const handleOpenGuideModal = useCallback((tab: GuideModalTab = 'GUIDE') => {
+    if (tab === 'AUDIT') {
+      setIsWeeklyAuditOpen(true);
+      return;
+    }
     setGuideInitialTab(tab);
     setIsGuideOpen(true);
   }, []);
@@ -768,6 +775,25 @@ export default function App() {
   const handleOpenNBADetail = useCallback((fixture: NBAMatchFixture, analysis: NBAAnalysis) => {
     setDetailModalPayload({ type: 'NBA', fixture, analysis });
   }, []);
+
+  const [loadingAuditPickId, setLoadingAuditPickId] = useState<string | null>(null);
+
+  const handleSelectAuditPick = useCallback(async (pick: AuditPickItem) => {
+    setLoadingAuditPickId(pick.id);
+    try {
+      const resolved = await resolveAuditMatchFixture(pick);
+      if (!resolved) {
+        return;
+      }
+      if (resolved.type === 'SOCCER') {
+        await handleOpenSoccerDetail(resolved.fixture, calculateMatchAnalysis(resolved.fixture));
+      } else {
+        handleOpenNBADetail(resolved.fixture, calculateNBAAnalysis(resolved.fixture));
+      }
+    } finally {
+      setLoadingAuditPickId(null);
+    }
+  }, [handleOpenSoccerDetail, handleOpenNBADetail]);
 
   // Wallpaper state (defaults to Cloud HD Stadium or user's stored selection)
   const [selectedWallpaper, setSelectedWallpaper] = useState<string>(() => {
@@ -879,6 +905,7 @@ export default function App() {
     setIsLoading(true);
     try {
       const result = await fetchUpcomingFixtures(dateStr, { forceRefresh });
+      const isPastDate = dateStr < getColombiaDateString(0);
       const activeStatuses = new Set([
         'SCHEDULED',
         'TIMED',
@@ -886,7 +913,8 @@ export default function App() {
         'PAUSED',
         'HALFTIME',
         'EXTRA_TIME',
-        'PENALTY_SHOOTOUT'
+        'PENALTY_SHOOTOUT',
+        ...(isPastDate ? ['FINISHED'] : [])
       ]);
       const activeFixtures = result.fixtures.filter((f) => {
         const idStr = String(f.id);
@@ -911,8 +939,8 @@ export default function App() {
         };
       });
 
-      // Reconcile against shared live pulse cache so live scores are always up to date
-      if (activeFixtures.length > 0) {
+      // Reconcile against shared live pulse cache only for Today and future dates (never wipe yesterday's FINISHED matches)
+      if (activeFixtures.length > 0 && !isPastDate) {
         syncLivePulseFixtures(dateStr, activeFixtures, false)
           .then((pulseRes) => {
             if (pulseRes.changedIds.length > 0 || pulseRes.updatedFixtures.length !== activeFixtures.length) {
@@ -1004,7 +1032,7 @@ export default function App() {
   }, []);
 
   const runLivePulseCheck = useCallback(async () => {
-    if (activeSport === 'SOCCER' && fixtures.length > 0) {
+    if (activeSport === 'SOCCER' && fixtures.length > 0 && currentDate >= getColombiaDateString(0)) {
       const pulseRes = await syncLivePulseFixtures(currentDate, fixtures, false);
       if (pulseRes.changedIds.length > 0 || pulseRes.updatedFixtures.length !== fixtures.length) {
         pulseRes.changedIds.forEach((id) => clearAnalysisCacheForFixture(id));
@@ -2588,6 +2616,14 @@ export default function App() {
         </div>
       )}
 
+      {/* Modal Independiente: Histórico Semanal / Auditoría Verificada (accesible con o sin sesión; debajo de MatchDetailModal) */}
+      <WeeklyAuditModal
+        isOpen={isWeeklyAuditOpen}
+        onClose={() => setIsWeeklyAuditOpen(false)}
+        onSelectAuditPick={handleSelectAuditPick}
+        loadingPickId={loadingAuditPickId}
+      />
+
       {/* Floating Modals & Parlay Builder Container */}
       <AppModalsContainer
         isAdminModalOpen={isAdminModalOpen}
@@ -2633,6 +2669,8 @@ export default function App() {
         onCloseOnboardingTour={() => setIsOnboardingTourOpen(false)}
         onOpenGuideModal={handleOpenGuideModal}
         isPro={Boolean(
+          freeAccessMode ||
+          detailModalPayload?.fixture.status === 'FINISHED' ||
           (activeLicenseInfo?.isValid && !activeLicenseInfo?.isExpired) ||
           activeLicenseInfo?.isPermanent ||
           (typeof window !== 'undefined' && (

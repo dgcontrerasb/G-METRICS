@@ -78,6 +78,7 @@ export interface FintechSidebarProps {
 }
 
 function formatDayChipLabel(offset: number, dateStr: string): { shortLabel: string; dayNum: string } {
+  if (offset === -1) return { shortLabel: 'Ayer', dayNum: dateStr.slice(8, 10) };
   if (offset === 0) return { shortLabel: 'Hoy', dayNum: dateStr.slice(8, 10) };
   if (offset === 1) return { shortLabel: 'Mañ', dayNum: dateStr.slice(8, 10) };
   try {
@@ -136,7 +137,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
   const [expandedLeagueKey, setExpandedLeagueKey] = React.useState<string | null>(null);
 
   const fiveDayOptions = React.useMemo(() => {
-    return [0, 1, 2, 3, 4].map((offset) => {
+    return [-1, 0, 1, 2, 3].map((offset) => {
       const dateStr = getColombiaDateString(offset);
       const { shortLabel, dayNum } = formatDayChipLabel(offset, dateStr);
       return { offset, dateStr, shortLabel, dayNum };
@@ -269,7 +270,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                 }
                 onCloseMobileDrawer();
               }}
-              className="w-full px-2 py-1.5 rounded-xl bg-[#161b22] hover:bg-[#1c2129] border border-[#30363d] hover:border-[#d9b114]/55 transition-all flex items-center justify-between gap-1.5 text-left cursor-pointer group"
+              className="w-full px-2 py-1.5 rounded-md bg-transparent hover:bg-[var(--bg-card-hover)] transition-colors flex items-center justify-between gap-1.5 text-left cursor-pointer group"
               title="Haz clic para abrir probabilidades, goles, árbitro y alineaciones"
             >
               <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -336,7 +337,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                 }
                 onCloseMobileDrawer();
               }}
-              className="w-full px-2 py-1.5 rounded-xl bg-[#161b22] hover:bg-[#1c2129] border border-[#30363d] hover:border-[#d9b114]/55 transition-all flex items-center justify-between gap-1.5 text-left cursor-pointer group"
+              className="w-full px-2 py-1.5 rounded-md bg-transparent hover:bg-[var(--bg-card-hover)] transition-colors flex items-center justify-between gap-1.5 text-left cursor-pointer group"
               title="Haz clic para abrir probabilidades, cuartos, ritmo y quintetos"
             >
               <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -1333,20 +1334,20 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
 
   return (
     <>
-      {/* Desktop Floating Bento Sidebar (lg and up) */}
+      {/* Desktop Editorial Flush Sidebar (lg and up) */}
       <aside
-        className={`hidden lg:flex flex-col shrink-0 bento-floating-dock fixed top-2.5 left-2.5 bottom-2.5 h-[calc(100vh-20px)] rounded-3xl overflow-hidden z-30 transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`hidden lg:flex flex-col shrink-0 fixed top-0 left-0 bottom-0 h-screen bg-[var(--bg-primary)] border-r border-[var(--border-hairline)] overflow-hidden z-30 transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           isDesktopCollapsed ? 'w-[68px]' : 'w-72'
         }`}
       >
         {renderSidebarContent(isDesktopCollapsed)}
       </aside>
 
-      {/* Espaciador Desktop para reservar el ancho del Riel Flotante */}
+      {/* Espaciador Desktop exacto para el Riel Lateral */}
       <div
         aria-hidden="true"
         className={`hidden lg:block shrink-0 transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-          isDesktopCollapsed ? 'w-[82px]' : 'w-[302px]'
+          isDesktopCollapsed ? 'w-[68px]' : 'w-72'
         }`}
       />
 
@@ -1358,7 +1359,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
         aria-hidden={!isMobileDrawerOpen}
       >
         <div
-          className="fixed inset-0 bg-black/40 backdrop-blur-md transition-opacity duration-300"
+          className="fixed inset-0 bg-black/60 modal-backdrop-dim transition-opacity duration-300"
           onClick={onCloseMobileDrawer}
           aria-hidden="true"
         />

@@ -1,5 +1,20 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { AlertCircle, ArrowRight } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Radio,
+  Layers,
+  Percent,
+  Box,
+  BarChart3,
+  ShieldCheck,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Sun,
+  Moon
+} from 'lucide-react';
+import { useThemeMode } from '../services/themeService';
 import {
   getOrCreateDeviceId,
   saveActiveLicense,
@@ -35,6 +50,86 @@ const getISOWeekInfo = () => {
   return { weekNo, year: date.getUTCFullYear() };
 };
 
+// Revelado suave por desvanecido al hacer scroll en móvil (respetando prefers-reduced-motion)
+const ScrollFadeReveal: React.FC<{
+  children: React.ReactNode;
+  delayMs?: number;
+  className?: string;
+}> = ({ children, delayMs = 0, className = '' }) => {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || window.innerWidth >= 1024;
+  });
+
+  useEffect(() => {
+    if (visible) return;
+    const node = ref.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.12, rootMargin: '0px 0px -24px 0px' }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  return (
+    <div
+      ref={ref}
+      style={delayMs > 0 ? { transitionDelay: `${delayMs}ms` } : undefined}
+      className={`transition-[opacity,transform] duration-500 ease-out lg:transition-none lg:opacity-100 lg:translate-y-0 ${
+        visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
+      } ${className}`}
+    >
+      {children}
+    </div>
+  );
+};
+
+const LANDING_FEATURES = [
+  {
+    icon: Radio,
+    title: 'Seguimiento en Vivo',
+    desc: 'Marcadores, minuto real y alertas al instante.'
+  },
+  {
+    icon: Layers,
+    title: '6 Picks por Partido',
+    desc: 'Mercado principal, goles, córners, tarjetas y props.'
+  },
+  {
+    icon: Percent,
+    title: 'Probabilidades Reales',
+    desc: 'Porcentajes claros por juego frente a las cuotas del mercado.'
+  },
+  {
+    icon: Box,
+    title: 'Cancha 2.5D y Radar',
+    desc: 'Visualización táctica y ritmo en Fútbol y NBA.'
+  },
+  {
+    icon: BarChart3,
+    title: 'Estadísticas por Juego',
+    desc: 'Forma reciente, lesiones y rendimiento equipo por equipo.'
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Auditoría Inmutable',
+    desc: 'Cada pronóstico se sella antes del inicio del partido.'
+  }
+];
+
 // Duelo real para el dock inferior de la portada (nunca datos inventados)
 interface FeaturedMarqueeDuel {
   id: string;
@@ -43,8 +138,26 @@ interface FeaturedMarqueeDuel {
   statusText: string;
   isLive: boolean;
   pillLabel: string;
-  homeTeam: { name: string; shortName: string; logo: string; xg?: number; score?: number };
-  awayTeam: { name: string; shortName: string; logo: string; xg?: number; score?: number };
+  homeTeam: {
+    name: string;
+    shortName: string;
+    logo: string;
+    xg?: number;
+    score?: number;
+    formation?: string;
+    metaTag?: string;
+  };
+  awayTeam: {
+    name: string;
+    shortName: string;
+    logo: string;
+    xg?: number;
+    score?: number;
+    formation?: string;
+    metaTag?: string;
+  };
+  livePossession?: { home: number; away: number };
+  winSplit?: { home: number; away: number };
   topPick: { label: string; odd: number; certainty: number; market: string };
 }
 
@@ -61,9 +174,37 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
   const [authError, setAuthError] = useState<string | null>(null);
   const [acceptedLegal, setAcceptedLegal] = useState<boolean>(false);
 
+  // Control interactivo del Deck deslizable de ventajas (Opción 4)
+  const featureDeckRef = useRef<HTMLDivElement | null>(null);
+  const [activeFeatureIdx, setActiveFeatureIdx] = useState(0);
+
+  const handleFeatureDeckScroll = () => {
+    const el = featureDeckRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    if (maxScroll <= 0) {
+      setActiveFeatureIdx(0);
+      return;
+    }
+    const ratio = el.scrollLeft / maxScroll;
+    const idx = Math.min(
+      LANDING_FEATURES.length - 1,
+      Math.max(0, Math.round(ratio * (LANDING_FEATURES.length - 1)))
+    );
+    setActiveFeatureIdx(idx);
+  };
+
+  const scrollFeatureDeck = (direction: -1 | 1) => {
+    const el = featureDeckRef.current;
+    if (!el) return;
+    const step = Math.max(240, Math.round(el.clientWidth * 0.65));
+    el.scrollBy({ left: direction * step, behavior: 'smooth' });
+  };
+
   // Información semanal y eficiencia auditada calculada en tiempo real
   const weekInfo = getISOWeekInfo();
   const auditSummary = useHistoricalAudit();
+  const { isLight, toggleTheme } = useThemeMode();
 
   // Partidos reales cargados de forma proactiva (hoy, o mañana si hoy ya no quedan partidos)
   const [loadedSoccer, setLoadedSoccer] = useState<MatchFixture[]>([]);
@@ -211,6 +352,16 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
 
     const hShort = f.homeTeam.shortName || f.homeTeam.name.slice(0, 3).toUpperCase();
     const aShort = f.awayTeam.shortName || f.awayTeam.name.slice(0, 3).toUpperCase();
+    const homePoss = f.liveStats?.home?.possessionPct;
+    const awayPoss = f.liveStats?.away?.possessionPct;
+    const hasRealPossession =
+      typeof homePoss === 'number' &&
+      typeof awayPoss === 'number' &&
+      homePoss > 0 &&
+      awayPoss > 0;
+    const pH = Math.round(analysis.dixonColes?.pHomeWin ?? 50);
+    const pA = Math.round(analysis.dixonColes?.pAwayWin ?? 50);
+    const totalTwoWay = Math.max(1, pH + pA);
 
     return {
       id: `real-duel-${f.id}`,
@@ -224,20 +375,31 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
         shortName: hShort,
         logo: f.homeTeam.logo || '',
         xg: analysis.dixonColes?.lambdaHome,
-        score: isLive || isFT ? (f.currentScore?.home ?? f.score?.home ?? 0) : undefined
+        score: isLive || isFT ? (f.currentScore?.home ?? f.score?.home ?? 0) : undefined,
+        formation: f.liveRosters?.homeFormation || undefined,
+        metaTag: f.homeTeam.form?.length ? f.homeTeam.form.slice(0, 5).join('') : undefined
       },
       awayTeam: {
         name: f.awayTeam.name,
         shortName: aShort,
         logo: f.awayTeam.logo || '',
         xg: analysis.dixonColes?.lambdaAway,
-        score: isLive || isFT ? (f.currentScore?.away ?? f.score?.away ?? 0) : undefined
+        score: isLive || isFT ? (f.currentScore?.away ?? f.score?.away ?? 0) : undefined,
+        formation: f.liveRosters?.awayFormation || undefined,
+        metaTag: f.awayTeam.form?.length ? f.awayTeam.form.slice(0, 5).join('') : undefined
+      },
+      livePossession: hasRealPossession
+        ? { home: Math.round(homePoss), away: Math.round(awayPoss) }
+        : undefined,
+      winSplit: {
+        home: Math.round((pH / totalTwoWay) * 100),
+        away: 100 - Math.round((pH / totalTwoWay) * 100)
       },
       topPick: {
         label: pick?.plainTitle || advice?.topPick?.label || pick?.label || 'Más de 1.5 Goles',
         odd: advice?.topPick?.fairOdd || pick?.fairOdd || 1.55,
         certainty: prob,
-        market: 'Modelo Cuantitativo'
+        market: 'Pick Principal'
       }
     };
   }, [allSoccerFixtures, fixtures?.length, isSoccerTomorrow]);
@@ -285,6 +447,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
         ? realOdd
         : Math.max(1.18, Math.round((100 / Math.max(50, prob)) * 100) / 100));
 
+    const nbaHomePct = Math.round(nbaAnalysis.pHomeWin);
     return {
       id: `real-nba-${topNba.id}`,
       sport: 'NBA',
@@ -296,19 +459,31 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
         name: topNba.homeTeam.name,
         shortName: topNba.homeTeam.shortName,
         logo: topNba.homeTeam.logo || '',
-        score: isLive || isFT ? (topNba.currentScore?.home ?? 0) : undefined
+        score: isLive || isFT ? (topNba.currentScore?.home ?? 0) : undefined,
+        metaTag:
+          topNba.homeTeam.wins || topNba.homeTeam.losses
+            ? `${topNba.homeTeam.wins}-${topNba.homeTeam.losses}`
+            : topNba.homeTeam.conference || undefined
       },
       awayTeam: {
         name: topNba.awayTeam.name,
         shortName: topNba.awayTeam.shortName,
         logo: topNba.awayTeam.logo || '',
-        score: isLive || isFT ? (topNba.currentScore?.away ?? 0) : undefined
+        score: isLive || isFT ? (topNba.currentScore?.away ?? 0) : undefined,
+        metaTag:
+          topNba.awayTeam.wins || topNba.awayTeam.losses
+            ? `${topNba.awayTeam.wins}-${topNba.awayTeam.losses}`
+            : topNba.awayTeam.conference || undefined
+      },
+      winSplit: {
+        home: nbaHomePct,
+        away: Math.max(0, 100 - nbaHomePct)
       },
       topPick: {
         label: advice?.topPick?.label || `Gana ${favTeam} (ML)`,
         odd: pickOdd,
         certainty: Math.round(prob * 10) / 10,
-        market: 'Modelo NBA'
+        market: 'Pick NBA'
       }
     };
   }, [allNbaFixtures, nbaFixtures?.length, isNbaTomorrow]);
@@ -591,25 +766,25 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
     }
   };
 
-  // Columna estandarizada (3 filas fijas de idéntica altura) para las Joyas del Día en el dock inferior
+  // Matchup Spotlight Dual (Opción 4) para Joyas del Día con formación y posesión real en vivo
   const renderDockDuelColumn = (eyebrow: string, duel: FeaturedMarqueeDuel | null) => {
     if (!duel) {
       return (
-        <div className="px-6 lg:px-10 py-5 flex flex-col justify-between gap-2.5 min-w-0">
-          <div className="h-4 flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.18em]">
-            <span className="text-[#8b949e] truncate">{eyebrow}</span>
+        <div className="px-5 sm:px-8 lg:px-10 py-4 sm:py-5 flex flex-col justify-between gap-2.5 min-w-0">
+          <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.18em]">
+            <span className="text-[#d9b114] font-semibold truncate">{eyebrow}</span>
             <span className="shrink-0 text-[#8b949e]">
               {isLoadingDock ? 'SINCRONIZANDO' : 'EN ESPERA'}
             </span>
           </div>
-          <div className="h-7 flex items-center min-w-0">
+          <div className="py-2 flex items-center min-w-0">
             <span className="text-[13px] font-medium text-[#8b949e] truncate">
               {isLoadingDock
                 ? 'Cargando cartelera oficial en vivo...'
                 : 'Sin partidos oficiales activos en esta jornada'}
             </span>
           </div>
-          <div className="h-5 flex items-center justify-between gap-3 text-xs min-w-0">
+          <div className="flex items-center justify-between gap-3 text-xs min-w-0">
             <span className="text-[#8b949e]/80 truncate">
               {isLoadingDock
                 ? 'Consultando cuotas y proyecciones reales'
@@ -626,65 +801,133 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
       duel.statusText === 'FINAL' ||
       (duel.homeTeam.score !== undefined && duel.awayTeam.score !== undefined);
 
+    const barValues = duel.livePossession || duel.winSplit;
+    const barLabel = duel.livePossession ? 'Posesión en vivo' : 'Dominio proyectado';
+
     return (
-      <div className="px-6 lg:px-10 py-5 flex flex-col justify-between gap-2.5 min-w-0">
-        {/* Fila 1: Eyebrow + estado horario (altura fija h-4) */}
-        <div className="h-4 flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.18em]">
-          <span className="text-[#8b949e] truncate">{eyebrow}</span>
-          <span className={`shrink-0 font-semibold ${duel.isLive ? 'text-rose-400' : 'text-[#8b949e]'}`}>
-            {duel.statusText}
+      <div className="px-5 sm:px-8 lg:px-10 py-4 sm:py-5 flex flex-col justify-between gap-3 min-w-0 bg-gradient-to-b from-[#161b22]/35 to-transparent">
+        {/* Fila 1: Etiqueta deportiva + liga + estado */}
+        <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.16em]">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[#d9b114] font-bold shrink-0">{eyebrow}</span>
+            <span className="text-[#30363d]" aria-hidden="true">·</span>
+            <span className="text-[#8b949e] truncate">{duel.league}</span>
+          </div>
+          <span
+            className={`shrink-0 font-bold inline-flex items-center gap-1.5 ${
+              duel.isLive ? 'text-rose-400' : 'text-[#8b949e]'
+            }`}
+          >
+            {duel.isLive && <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />}
+            <span>{duel.statusText}</span>
           </span>
         </div>
 
-        {/* Fila 2: Escudos + Equipos perfectamente alineados en 1 sola línea (altura fija h-7) */}
-        <div className="h-7 flex items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+        {/* Fila 2: Face-off Spotlight (Escudos protagonistas + Formación / Récord real) */}
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 min-w-0">
+          {/* Local */}
+          <div className="flex items-center gap-2.5 min-w-0">
             {duel.homeTeam.logo ? (
               <img
                 src={duel.homeTeam.logo}
                 alt={duel.homeTeam.shortName}
-                className="w-5 h-5 object-contain shrink-0"
+                referrerPolicy="no-referrer"
+                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                className="w-8 h-8 sm:w-9 sm:h-9 object-contain shrink-0 drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
               />
             ) : (
-              <span className="w-5 h-5 rounded-full bg-[#161b22] border border-[#30363d] text-[9px] font-mono text-[#8b949e] flex items-center justify-center shrink-0">
+              <span className="w-8 h-8 rounded-full bg-[#161b22] border border-[#30363d] text-[10px] font-mono text-[#8b949e] flex items-center justify-center shrink-0">
                 {duel.homeTeam.shortName.slice(0, 2)}
               </span>
             )}
-            <span className="text-[13px] font-semibold text-white truncate">
-              {duel.homeTeam.name || duel.homeTeam.shortName}
-            </span>
+            <div className="min-w-0">
+              <span className="text-xs sm:text-sm font-bold text-white truncate block leading-tight">
+                {duel.homeTeam.name || duel.homeTeam.shortName}
+              </span>
+              {(duel.homeTeam.formation || duel.homeTeam.metaTag) && (
+                <span className="font-mono text-[10px] text-[#8b949e] tracking-wider block mt-0.5 truncate">
+                  {duel.homeTeam.formation
+                    ? `Form. ${duel.homeTeam.formation}`
+                    : duel.homeTeam.metaTag}
+                </span>
+              )}
+            </div>
           </div>
 
-          <span className="font-mono text-[11px] font-semibold text-[#8b949e] shrink-0 px-1 tabular-nums">
-            {showScore ? `${duel.homeTeam.score ?? 0} - ${duel.awayTeam.score ?? 0}` : 'vs'}
-          </span>
+          {/* Marcador Central / VS */}
+          <div className="px-2.5 py-1 rounded-lg bg-[#0b0e14] border border-[#30363d]/80 font-mono text-xs sm:text-sm font-black tracking-tight tabular-nums text-center shrink-0">
+            {showScore ? (
+              <span className={duel.isLive ? 'text-rose-400' : 'text-white'}>
+                {duel.homeTeam.score ?? 0} - {duel.awayTeam.score ?? 0}
+              </span>
+            ) : (
+              <span className="text-[#8b949e] text-[11px] font-semibold">VS</span>
+            )}
+          </div>
 
-          <div className="flex items-center justify-end gap-2 min-w-0 flex-1">
-            <span className="text-[13px] font-semibold text-white truncate text-right">
-              {duel.awayTeam.name || duel.awayTeam.shortName}
-            </span>
+          {/* Visitante */}
+          <div className="flex items-center justify-end gap-2.5 min-w-0 text-right">
+            <div className="min-w-0">
+              <span className="text-xs sm:text-sm font-bold text-white truncate block leading-tight">
+                {duel.awayTeam.name || duel.awayTeam.shortName}
+              </span>
+              {(duel.awayTeam.formation || duel.awayTeam.metaTag) && (
+                <span className="font-mono text-[10px] text-[#8b949e] tracking-wider block mt-0.5 truncate">
+                  {duel.awayTeam.formation
+                    ? `Form. ${duel.awayTeam.formation}`
+                    : duel.awayTeam.metaTag}
+                </span>
+              )}
+            </div>
             {duel.awayTeam.logo ? (
               <img
                 src={duel.awayTeam.logo}
                 alt={duel.awayTeam.shortName}
-                className="w-5 h-5 object-contain shrink-0"
+                referrerPolicy="no-referrer"
+                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                className="w-8 h-8 sm:w-9 sm:h-9 object-contain shrink-0 drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
               />
             ) : (
-              <span className="w-5 h-5 rounded-full bg-[#161b22] border border-[#30363d] text-[9px] font-mono text-[#8b949e] flex items-center justify-center shrink-0">
+              <span className="w-8 h-8 rounded-full bg-[#161b22] border border-[#30363d] text-[10px] font-mono text-[#8b949e] flex items-center justify-center shrink-0">
                 {duel.awayTeam.shortName.slice(0, 2)}
               </span>
             )}
           </div>
         </div>
 
-        {/* Fila 3: Pick + Cuota + Certeza en una sola línea (altura fija h-5) */}
-        <div className="h-5 flex items-center justify-between gap-3 text-xs min-w-0">
-          <span className="text-[#d9b114] font-medium truncate">
+        {/* Fila 3: Barra de Posesión Real en Vivo (o Dominio Proyectado si es pre-partido) */}
+        {barValues && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
+              <span className="text-white font-semibold">{barValues.home}%</span>
+              <span className="text-[#8b949e] uppercase tracking-[0.14em] text-[9.5px]">
+                {barLabel}
+              </span>
+              <span className="text-[#8b949e] font-semibold">{barValues.away}%</span>
+            </div>
+            <div className="h-1 w-full rounded-full bg-[#1e242e] overflow-hidden flex">
+              <div
+                className="h-full bg-[#d9b114] transition-all duration-300"
+                style={{ width: `${Math.max(8, Math.min(92, barValues.home))}%` }}
+              />
+              <div
+                className="h-full bg-[#484f58]"
+                style={{ width: `${Math.max(8, Math.min(92, barValues.away))}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Fila 4: Pick destacado + Cuota + Cápsula de Certeza */}
+        <div className="flex items-center justify-between gap-3 pt-0.5 text-xs min-w-0">
+          <span className="text-[#d9b114] font-semibold truncate">
             {duel.topPick.label}
           </span>
           <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
             <span className="text-[11px] text-[#8b949e]">@{duel.topPick.odd.toFixed(2)}</span>
-            <span className="text-[#00ff66] font-bold">{Math.round(duel.topPick.certainty)}%</span>
+            <span className="px-2 py-0.5 rounded-full bg-[#00ff66]/12 border border-[#00ff66]/35 text-[#00ff66] font-bold text-[11px]">
+              {Math.round(duel.topPick.certainty)}%
+            </span>
           </div>
         </div>
       </div>
@@ -693,14 +936,14 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
 
   return (
     <div
-      className="min-h-[100dvh] lg:h-[100dvh] lg:max-h-[100dvh] w-full bg-[#0b0e14] flex flex-col justify-between relative overflow-y-auto lg:overflow-hidden text-white font-sans select-none"
+      className="min-h-[100dvh] w-full bg-[#0b0e14] flex flex-col justify-between relative overflow-y-auto text-white font-sans select-none"
       style={{
         backgroundImage:
           'radial-gradient(640px 320px at 50% 42%, rgba(217, 177, 20, 0.085) 0%, rgba(11, 14, 20, 0) 72%)'
       }}
     >
       {/* ================= BARRA SUPERIOR LIMPIA (SIN CAJAS NI CÁPSULAS) ================= */}
-      <header className="relative z-20 w-full px-6 sm:px-10 lg:px-14 pt-5 pb-3 flex items-center justify-between gap-4 shrink-0">
+      <header className="relative z-20 w-full px-6 sm:px-10 lg:px-14 pt-4 pb-2 flex items-center justify-between gap-4 shrink-0">
         {/* Logo y Tipografía Original de G METRICS (con 3 clics secretos para Admin) */}
         <div
           onClick={handleSecretLogoClick}
@@ -719,20 +962,27 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
         </div>
 
         {/* Navegación limpia de texto plano */}
-        <nav className="flex items-center gap-5 sm:gap-8 text-xs font-medium text-[#8b949e]">
+        <nav className="flex items-center gap-4 sm:gap-6 text-xs font-medium text-[#8b949e]">
           <button
             type="button"
-            onClick={() => onOpenGuide?.('AUDIT')}
-            className="hover:text-white transition-colors cursor-pointer text-[#d9b114] font-semibold"
+            onClick={toggleTheme}
+            className="inline-flex items-center gap-1.5 hover:text-white transition-colors cursor-pointer"
+            title={isLight ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
+            aria-label={isLight ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
           >
-            Auditoría
+            {isLight ? (
+              <Moon className="w-3.5 h-3.5 text-[#475569]" strokeWidth={2} />
+            ) : (
+              <Sun className="w-3.5 h-3.5 text-[#d9b114]" strokeWidth={2} />
+            )}
+            <span className="hidden sm:inline">{isLight ? 'Oscuro' : 'Claro'}</span>
           </button>
           <button
             type="button"
             onClick={() => onOpenGuide?.('GUIDE')}
-            className="hidden sm:inline hover:text-white transition-colors cursor-pointer"
+            className="hover:text-white transition-colors cursor-pointer"
           >
-            Análisis
+            Guía Rápida
           </button>
           <button
             type="button"
@@ -740,13 +990,6 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
             className="hidden sm:inline hover:text-white transition-colors cursor-pointer"
           >
             Glosario
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenGuide?.('LEGAL')}
-            className="hidden md:inline hover:text-white transition-colors cursor-pointer"
-          >
-            Suscripción
           </button>
           <span className="hidden sm:inline text-[#21262d]" aria-hidden="true">|</span>
           <button
@@ -759,145 +1002,270 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
         </nav>
       </header>
 
-      {/* ================= MONOLITO CENTRAL (ENFOQUE ÚNICO, CERO RECUADROS) ================= */}
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-center text-center px-6 py-8 sm:py-10 min-h-0">
-        <p className="font-mono text-[10.5px] sm:text-[11px] uppercase tracking-[0.3em] text-[#d9b114]/90 mb-4 sm:mb-5">
-          Software Cuantitativo · Fútbol &amp; NBA
-        </p>
+      {/* ================= HERO 2 COLUMNAS (IZQ: ACCESO / DER: BENEFICIOS + HISTÓRICO PÚBLICO) ================= */}
+      <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-5 sm:px-8 lg:px-12 py-4 lg:py-5 flex items-center">
+        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+          {/* COLUMNA IZQUIERDA: Propuesta de Valor + Acceso Google (100% visible arriba en móvil) */}
+          <div className="lg:col-span-5 flex flex-col items-center lg:items-start text-center lg:text-left min-h-[76dvh] lg:min-h-0 justify-center">
+            <p className="font-mono text-[10.5px] sm:text-[11px] uppercase tracking-[0.28em] text-[#d9b114]/90 mb-3">
+              Software Cuantitativo · Fútbol &amp; NBA
+            </p>
 
-        <h1 className="text-4xl sm:text-5xl lg:text-[64px] font-semibold tracking-tighter leading-[1.04] text-white max-w-4xl">
-          La ventaja matemática
-          <span className="block text-[#d9b114] mt-1.5">antes del pitazo inicial.</span>
-        </h1>
+            <h1 className="text-4xl sm:text-5xl lg:text-[44px] xl:text-[50px] font-semibold tracking-tighter leading-[1.06] text-white">
+              La ventaja matemática
+              <span className="block text-[#d9b114] mt-1">antes del pitazo inicial.</span>
+            </h1>
 
-        <p className="mt-5 text-sm sm:text-base text-[#8b949e] max-w-lg leading-relaxed font-normal">
-          Proyecciones probabilísticas auditadas en tiempo real. Sin ruido, sin corazonadas y sin sesgo humano.
-        </p>
+            <p className="mt-3.5 text-sm sm:text-[15px] text-[#8b949e] max-w-md leading-relaxed font-normal">
+              Proyecciones probabilísticas auditadas en tiempo real. Sin ruido, sin corazonadas y sin sesgo humano.
+            </p>
 
-        {/* Acción principal refinada: Botón oficial de Google de alta precisión */}
-        <div className="mt-9 flex flex-col items-center gap-4 w-full max-w-md">
-          <button
-            type="button"
-            onClick={handleContinueWithGoogle}
-            disabled={googleLoading}
-            className="group relative inline-flex items-center justify-center gap-3.5 px-8 py-3.5 rounded-lg bg-white hover:bg-[#f4f5f7] active:scale-[0.99] text-[#0b0e14] font-semibold text-sm sm:text-[15px] tracking-tight transition-all duration-200 shadow-[0_10px_30px_-8px_rgba(0,0,0,0.65),0_0_0_1px_rgba(255,255,255,0.12)] hover:shadow-[0_14px_36px_-8px_rgba(217,177,20,0.28),0_0_0_1px_rgba(217,177,20,0.6)] cursor-pointer disabled:opacity-65 w-full sm:w-auto sm:min-w-[290px]"
-          >
-            <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="#4285F4"
-                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-              />
-              <path
-                fill="#EA4335"
-                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-              />
-            </svg>
-            <span>{googleLoading ? 'Conectando con Google...' : 'Continuar con Google'}</span>
-            <ArrowRight
-              className="w-4 h-4 text-[#6b7280] group-hover:text-[#0b0e14] group-hover:translate-x-0.5 transition-all shrink-0"
-              strokeWidth={2}
-            />
-          </button>
-
-          {/* Aceptación legal: SIEMPRE desmarcada por defecto, la marca el usuario */}
-          <label className="flex items-center justify-center gap-2.5 text-xs text-[#8b949e] cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={acceptedLegal}
-              onChange={(e) => {
-                const val = e.target.checked;
-                setAcceptedLegal(val);
-                if (val && authError) setAuthError(null);
-              }}
-              className="w-3.5 h-3.5 rounded border border-[#30363d] bg-[#0b0e14] accent-[#d9b114] cursor-pointer"
-            />
-            <span>
-              Acepto{' '}
+            {/* Acción principal: Botón oficial de Google */}
+            <div className="mt-6 flex flex-col items-center lg:items-start gap-3 w-full max-w-md">
               <button
                 type="button"
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onOpenGuide?.('LEGAL');
-                }}
-                className="text-white underline underline-offset-4 decoration-[#30363d] hover:decoration-[#d9b114] hover:text-[#d9b114] transition-colors cursor-pointer"
+                onClick={handleContinueWithGoogle}
+                disabled={googleLoading}
+                className="group relative inline-flex items-center justify-center gap-3.5 px-7 py-3.5 rounded-lg bg-white hover:bg-[#f4f5f7] active:scale-[0.99] text-[#0b0e14] font-semibold text-sm sm:text-[15px] tracking-tight transition-all duration-200 shadow-[0_10px_30px_-8px_rgba(0,0,0,0.65),0_0_0_1px_rgba(255,255,255,0.12)] hover:shadow-[0_14px_36px_-8px_rgba(217,177,20,0.28),0_0_0_1px_rgba(217,177,20,0.6)] cursor-pointer disabled:opacity-65 w-full sm:w-auto sm:min-w-[290px]"
               >
-                Términos, Cookies y +18
+                <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                  />
+                </svg>
+                <span>{googleLoading ? 'Conectando con Google...' : 'Continuar con Google'}</span>
+                <ArrowRight
+                  className="w-4 h-4 text-[#6b7280] group-hover:text-[#0b0e14] group-hover:translate-x-0.5 transition-all shrink-0"
+                  strokeWidth={2}
+                />
               </button>
-            </span>
-          </label>
 
-          {authError && (
-            <div className="text-rose-400 text-xs flex items-center justify-center gap-1.5 animate-fadeIn">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
-              <span>{authError}</span>
+              {/* Aceptación legal: SIEMPRE desmarcada por defecto */}
+              <label className="flex items-center justify-center lg:justify-start gap-2.5 text-xs text-[#8b949e] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={acceptedLegal}
+                  onChange={(e) => {
+                    const val = e.target.checked;
+                    setAcceptedLegal(val);
+                    if (val && authError) setAuthError(null);
+                  }}
+                  className="w-3.5 h-3.5 rounded border border-[#30363d] bg-[#0b0e14] accent-[#d9b114] cursor-pointer"
+                />
+                <span>
+                  Acepto{' '}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onOpenGuide?.('LEGAL');
+                    }}
+                    className="text-white underline underline-offset-4 decoration-[#30363d] hover:decoration-[#d9b114] hover:text-[#d9b114] transition-colors cursor-pointer"
+                  >
+                    Términos, Cookies y +18
+                  </button>
+                </span>
+              </label>
+
+              <div className="min-h-[20px] flex items-center justify-center lg:justify-start">
+                {authError && (
+                  <div className="text-rose-400 text-xs flex items-center justify-center lg:justify-start gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                    <span>{authError}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Acceso directo móvil al Histórico Semanal + indicador suave de scroll */}
+              <div className="lg:hidden pt-3 flex flex-col items-center gap-3 w-full">
+                <button
+                  type="button"
+                  onClick={() => onOpenGuide?.('AUDIT')}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#d9b114] hover:text-white transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" strokeWidth={2} />
+                  <span>Ver resultados y estadísticas de los últimos 7 días →</span>
+                </button>
+                <div className="flex items-center gap-1 text-[10px] font-mono uppercase tracking-[0.18em] text-[#6e7681]">
+                  <span>Desliza para conocer la plataforma</span>
+                  <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />
+                </div>
+              </div>
             </div>
-          )}
+          </div>
+
+          {/* COLUMNA DERECHA (OPCIÓN 4): Deck Deslizable Limpio sin cajas cerradas + Banda Abierta de Histórico Semanal */}
+          <div className="lg:col-span-7 flex flex-col gap-6 w-full min-w-0">
+            {/* 1. Deck Deslizable Horizontal con controles laterales e indicador de avance */}
+            <ScrollFadeReveal delayMs={40} className="w-full min-w-0">
+              <div className="flex items-center justify-between gap-3 mb-3.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="font-mono text-[10.5px] uppercase tracking-[0.22em] text-[#8b949e]">
+                    Ventajas de la plataforma
+                  </span>
+                  <span className="font-mono text-[10.5px] text-[#d9b114] tabular-nums">
+                    {String(activeFeatureIdx + 1).padStart(2, '0')} / {String(LANDING_FEATURES.length).padStart(2, '0')}
+                  </span>
+                </div>
+
+                {/* Controles explícitos para deslizar */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => scrollFeatureDeck(-1)}
+                    aria-label="Ventaja anterior"
+                    className="w-8 h-8 rounded-full border border-[#30363d] hover:border-[#d9b114]/70 text-[#8b949e] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" strokeWidth={2} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollFeatureDeck(1)}
+                    aria-label="Siguiente ventaja"
+                    className="w-8 h-8 rounded-full border border-[#30363d] hover:border-[#d9b114]/70 text-[#8b949e] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" strokeWidth={2} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Pista deslizable: tarjetas redondeadas limpias con padding generoso y sin cortes abruptos */}
+              <div className="relative">
+                <div
+                  ref={featureDeckRef}
+                  onScroll={handleFeatureDeckScroll}
+                  className="flex gap-3.5 overflow-x-auto snap-x snap-mandatory py-1.5 px-0.5 pr-6 scroll-smooth"
+                  style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                >
+                  {LANDING_FEATURES.map((feat) => {
+                    const Icon = feat.icon;
+                    return (
+                      <article
+                        key={feat.title}
+                        className="snap-start shrink-0 w-[82%] sm:w-[60%] xl:w-[48%] p-4 sm:p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--brand-gold-border)] shadow-xs transition-colors flex flex-col gap-3"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-8 h-8 rounded-xl bg-[var(--brand-gold-subtle)] border border-[var(--brand-gold-border)] flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4 text-[#d9b114]" strokeWidth={2} />
+                          </div>
+                          <h2 className="text-sm sm:text-[15px] font-bold text-[var(--text-primary)] tracking-tight leading-snug">
+                            {feat.title}
+                          </h2>
+                        </div>
+                        <p className="text-xs sm:text-[13px] text-[var(--text-muted)] leading-relaxed">
+                          {feat.desc}
+                        </p>
+                      </article>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Pista fina de progreso */}
+              <div className="mt-2 flex items-center gap-1.5">
+                {LANDING_FEATURES.map((feat, idx) => (
+                  <button
+                    key={feat.title}
+                    type="button"
+                    aria-label={`Ir a ${feat.title}`}
+                    onClick={() => {
+                      const el = featureDeckRef.current;
+                      if (!el) return;
+                      const maxScroll = el.scrollWidth - el.clientWidth;
+                      const target = (idx / Math.max(1, LANDING_FEATURES.length - 1)) * maxScroll;
+                      el.scrollTo({ left: target, behavior: 'smooth' });
+                    }}
+                    className={`h-1 rounded-full transition-all cursor-pointer ${
+                      idx === activeFeatureIdx
+                        ? 'w-7 bg-[#d9b114]'
+                        : 'w-2 bg-[#30363d] hover:bg-[#484f58]'
+                    }`}
+                  />
+                ))}
+              </div>
+            </ScrollFadeReveal>
+
+            {/* 2. Banda Abierta de Histórico Semanal (sin recuadro cerrado, accesible sin iniciar sesión) */}
+            <ScrollFadeReveal delayMs={100}>
+              <div className="pt-5 border-t border-[#1e242e] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-[0.2em] text-[#d9b114] font-semibold">
+                      <ShieldCheck className="w-3.5 h-3.5" strokeWidth={2} />
+                      <span>Histórico Semanal · SEM {weekInfo.weekNo}</span>
+                    </span>
+                    <span className="text-[10.5px] font-mono text-[#00ff66]">
+                      · Abierto sin registro
+                    </span>
+                  </div>
+
+                  <div className="flex items-baseline gap-3 flex-wrap">
+                    <span className="font-mono text-3xl sm:text-4xl font-black text-[#00ff66] leading-none tabular-nums">
+                      {auditSummary.totalPicksAudited > 0 ? `${auditSummary.globalAccuracy}%` : '—'}
+                    </span>
+                    <span className="text-xs sm:text-sm font-medium text-white">
+                      {auditSummary.totalPicksAudited > 0
+                        ? `${auditSummary.totalPicksWon} de ${auditSummary.totalPicksAudited} partidos verificados`
+                        : 'Resultados verificados de Fútbol y NBA'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] sm:text-xs text-[#8b949e]">
+                    Revisa marcadores, estadísticas reales y minuto a minuto de los últimos 7 días.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenGuide?.('AUDIT')}
+                  className="inline-flex items-center gap-2 text-xs sm:text-[13px] font-bold text-[#d9b114] hover:text-white transition-colors cursor-pointer shrink-0 group self-start sm:self-end pb-1 border-b border-[#d9b114]/50 hover:border-white"
+                >
+                  <span>Ver resultados y stats</span>
+                  <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" strokeWidth={2} />
+                </button>
+              </div>
+            </ScrollFadeReveal>
+          </div>
         </div>
       </main>
 
-      {/* ================= DOCK INFERIOR ARQUITECTÓNICO (3 COLUMNAS ABIERTAS Y ALINEADAS) ================= */}
-      <section
-        aria-label="Resumen en vivo de proyecciones y auditoría"
-        className="relative z-10 w-full border-t border-[#1e242e] shrink-0"
-      >
-        <div className="w-full grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#1e242e]">
-          {/* Columna 1: Joya Fútbol Hoy */}
-          {renderDockDuelColumn('Joya Fútbol Hoy', topSoccerDuel)}
+      {/* ================= DOCK INFERIOR: JOYAS DEL DÍA (FÚTBOL & NBA) ================= */}
+      <ScrollFadeReveal delayMs={80}>
+        <section
+          aria-label="Resumen en vivo de Joyas del Día"
+          className="relative z-10 w-full border-t border-[#1e242e] shrink-0"
+        >
+          <div className="w-full grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[#1e242e]">
+            {/* Columna 1: Joya Fútbol Hoy */}
+            {renderDockDuelColumn('Joya Fútbol Hoy', topSoccerDuel)}
 
-          {/* Columna 2: Joya NBA Hoy */}
-          {renderDockDuelColumn('Joya NBA Hoy', topNbaDuel)}
-
-          {/* Columna 3: Auditoría Verificada (idéntica estructura de 3 filas fijas h-4 / h-7 / h-5) */}
-          <div className="px-6 lg:px-10 py-5 flex flex-col justify-between gap-2.5 min-w-0">
-            <div className="h-4 flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.18em]">
-              <span className="text-[#8b949e] truncate">Auditoría Verificada</span>
-              <span className="shrink-0 text-[#8b949e]">SEM {weekInfo.weekNo}</span>
-            </div>
-
-            <div className="h-7 flex items-baseline gap-2 min-w-0">
-              <span className="font-mono text-2xl font-bold text-[#00ff66] leading-none tabular-nums">
-                {auditSummary.totalPicksAudited > 0 ? `${auditSummary.globalAccuracy}%` : '—'}
-              </span>
-              <span className="text-[13px] font-semibold text-white truncate">
-                {auditSummary.totalPicksAudited > 0 ? 'Acierto real auditado' : 'Sincronizando auditoría...'}
-              </span>
-            </div>
-
-            <div className="h-5 flex items-center justify-between gap-3 text-xs min-w-0">
-              <span className="text-[#8b949e] truncate">
-                {auditSummary.totalPicksAudited > 0
-                  ? `${auditSummary.totalPicksWon}/${auditSummary.totalPicksAudited} partidos oficiales verificados`
-                  : 'Evaluando resultados oficiales ESPN'}
-              </span>
-              <button
-                type="button"
-                onClick={() => onOpenGuide?.('AUDIT')}
-                className="font-mono text-[11px] text-[#d9b114] hover:underline shrink-0 cursor-pointer"
-              >
-                Ver historial →
-              </button>
-            </div>
+            {/* Columna 2: Joya NBA Hoy */}
+            {renderDockDuelColumn('Joya NBA Hoy', topNbaDuel)}
           </div>
-        </div>
 
-        {/* Pie legal ultra-discreto en 1 línea */}
-        <footer className="w-full border-t border-[#1e242e]/60 px-6 py-2 text-center">
-          <p className="text-[10px] text-[#8b949e] leading-none">
-            <span className="font-bold text-white">+18</span> ·{' '}
-            <span className="gmetrics-brand-title text-[10px] text-white">G METRICS</span> es software de
-            análisis estadístico cuantitativo. No somos casa de apuestas ni captamos fondos.
-          </p>
-        </footer>
-      </section>
+          {/* Pie legal ultra-discreto en 1 línea */}
+          <footer className="w-full border-t border-[#1e242e]/60 px-6 py-2 text-center">
+            <p className="text-[10px] text-[#8b949e] leading-none">
+              <span className="font-bold text-white">+18</span> ·{' '}
+              <span className="gmetrics-brand-title text-[10px] text-white">G METRICS</span> es software de
+              análisis estadístico deportivo. No somos casa de apuestas ni captamos fondos.
+            </p>
+          </footer>
+        </section>
+      </ScrollFadeReveal>
 
       {/* Overlay Unificado G METRICS durante conexión con Google OAuth */}
       {googleLoading && (

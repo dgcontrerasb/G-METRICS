@@ -19,8 +19,11 @@ import {
   Download,
   Clock,
   Crown,
-  Sparkles
+  Sparkles,
+  Sun,
+  Moon
 } from 'lucide-react';
+import { useThemeMode } from '../services/themeService';
 
 export interface MainAppHeaderProps {
   freeAccessMode?: boolean;
@@ -60,6 +63,7 @@ export interface MainAppHeaderProps {
 }
 
 function getShortDayLabel(offset: number, dateStr: string): string {
+  if (offset === -1) return 'Ayer';
   if (offset === 0) return 'Hoy';
   if (offset === 1) return 'Mañana';
   try {
@@ -100,6 +104,7 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
 }) => {
   const [isDownloadMenuOpen, setIsDownloadMenuOpen] = useState<boolean>(false);
   const downloadMenuRef = useRef<HTMLDivElement>(null);
+  const { isLight, toggleTheme } = useThemeMode();
 
   const hasSelection = selectedCount > 0;
 
@@ -202,7 +207,7 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
   }, [activeLicenseInfo]);
 
   const fiveDays = React.useMemo(() => {
-    return [0, 1, 2, 3, 4].map((offset) => {
+    return [-1, 0, 1, 2, 3].map((offset) => {
       const dStr = getColombiaDateString(offset);
       return { offset, dateStr: dStr, label: getShortDayLabel(offset, dStr) };
     });
@@ -287,25 +292,31 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
             )
           )}
 
-          {/* Refresh / Connection status button */}
+          {/* Histórico Semanal / Auditoría Verificada */}
           <button
             type="button"
-            onClick={onRefreshMatches}
-            disabled={isLoading || refreshCooldown > 0}
-            className="cyber-chrome-chip disabled:opacity-50 font-mono tabular-nums"
-            title={
-              refreshCooldown > 0
-                ? `Sincronizado hace poco. Espera ${refreshCooldown}s`
-                : 'Sincronizar marcadores y cuotas'
-            }
+            onClick={() => onOpenGuideModal('AUDIT')}
+            className="cyber-chrome-chip cyber-chrome-chip-gold"
+            title="Ver resultados, estadísticas y auditoría de los últimos 7 días"
           >
-            <RefreshCw
-              className={`w-3.5 h-3.5 text-[#d9b114] ${isLoading ? 'animate-spin' : ''}`}
-              strokeWidth={2}
-            />
-            <span className="hidden md:inline font-sans">
-              {refreshCooldown > 0 ? `${refreshCooldown}s` : 'Sincronizar'}
-            </span>
+            <ShieldCheck className="w-3.5 h-3.5 text-[#d9b114] shrink-0" strokeWidth={2} />
+            <span className="hidden md:inline font-sans font-semibold text-white">Histórico 7d</span>
+          </button>
+
+          {/* Modo Claro / Oscuro */}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="cyber-chrome-chip"
+            title={isLight ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
+            aria-label={isLight ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
+          >
+            {isLight ? (
+              <Moon className="w-3.5 h-3.5 text-[#475569] shrink-0" strokeWidth={2} />
+            ) : (
+              <Sun className="w-3.5 h-3.5 text-[#d9b114] shrink-0" strokeWidth={2} />
+            )}
+            <span className="hidden xl:inline">{isLight ? 'Oscuro' : 'Claro'}</span>
           </button>
 
           {/* Wallpaper / Appearance Quick Button */}
