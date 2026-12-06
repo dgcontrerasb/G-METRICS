@@ -21,6 +21,8 @@ import {
   SmartParlaySlip
 } from '../types';
 import { getSoccerLineupData, resolveTeamStarPlayerName } from './lineupService';
+import { recordModelPredictionFromAnalysis } from './backtesting';
+import { DEFAULT_DISPERSION_R, negativeBinomialCdf } from './negativeBinomial';
 import { getIsoWeekKey, UNVERIFIABLE_PARLAY_CATEGORIES } from './parlaySinglesLedger';
 import {
   extractNBABettingMarketSuggestions,
@@ -43,7 +45,9 @@ import {
   buildGMetricsSingleValueBetsWithAnalyzer,
   evaluateParlayStressAndFairOdds,
   computeEstimatedMatchEndTimestamp,
-  GMetricsParlaySuggestion
+  GMetricsParlaySuggestion,
+  removeOverround,
+  blendModelWithFairMarket
 } from './math';
 
 // Re-export all 6 modular math layers so all external callers maintain 100% backward compatibility
@@ -484,7 +488,7 @@ export function calculateMatchAnalysis(fixture: MatchFixture): MatchAnalysis {
   const expectedTotalCorners = cornersReg.expectedTotalCorners;
 
   const calcCornerOverProb = (lineFloor: number) => {
-    return Math.round((1 - poissonCdf(lineFloor, expectedTotalCorners)) * 1000) / 10;
+    return Math.round((1 - negativeBinomialCdf(lineFloor, expectedTotalCorners, DEFAULT_DISPERSION_R.corners)) * 1000) / 10;
   };
 
   const cornersOver75 = calcCornerOverProb(7);
@@ -539,7 +543,7 @@ export function calculateMatchAnalysis(fixture: MatchFixture): MatchAnalysis {
   const expectedAwayYellows = cardsReg.expectedAwayYellows;
 
   const calcCardsOverProb = (lineFloor: number) => {
-    return Math.round((1 - poissonCdf(lineFloor, expectedYellowCards)) * 1000) / 10;
+    return Math.round((1 - negativeBinomialCdf(lineFloor, expectedYellowCards, DEFAULT_DISPERSION_R.cards)) * 1000) / 10;
   };
 
   const over35CardsProb = calcCardsOverProb(3);
@@ -641,14 +645,23 @@ export function calculateMatchAnalysis(fixture: MatchFixture): MatchAnalysis {
   const impliedDrawProb = Math.round((1 / bookmakerDrawOdds) * 1000) / 10;
   const impliedAwayProb = Math.round((1 / bookmakerAwayOdds) * 1000) / 10;
 
+  const [fairMarketHomeProb, fairMarketDrawProb, fairMarketAwayProb] = removeOverround([
+    bookmakerHomeOdds,
+    bookmakerDrawOdds,
+    bookmakerAwayOdds
+  ]);
+  const blendedHomeProb = blendModelWithFairMarket(pHomeWin, fairMarketHomeProb);
+  const blendedDrawProb = blendModelWithFairMarket(pDraw, fairMarketDrawProb);
+  const blendedAwayProb = blendModelWithFairMarket(pAwayWin, fairMarketAwayProb);
+
   let valueBetDetected = false;
   let valueSide: '1' | 'X' | '2' | undefined;
   let valueEdgePercent: number | undefined;
   let valueExplanation: string | undefined;
 
-  const edgeHome = Math.round((pHomeWin - impliedHomeProb) * 10) / 10;
-  const edgeAway = Math.round((pAwayWin - impliedAwayProb) * 10) / 10;
-  const edgeDraw = Math.round((pDraw - impliedDrawProb) * 10) / 10;
+  const edgeHome = Math.round((blendedHomeProb - impliedHomeProb) * 10) / 10;
+  const edgeAway = Math.round((blendedAwayProb - impliedAwayProb) * 10) / 10;
+  const edgeDraw = Math.round((blendedDrawProb - impliedDrawProb) * 10) / 10;
 
   // Solo marcar +EV cuando existen cuotas reales de mercado (nunca sobre cuotas sintéticas)
   if (hasRealSoccerOdds) {
@@ -656,17 +669,17 @@ export function calculateMatchAnalysis(fixture: MatchFixture): MatchAnalysis {
       valueBetDetected = true;
       valueSide = '1';
       valueEdgePercent = edgeHome;
-      valueExplanation = `Ventaja en ${homeShort}: Nuestro modelo proyecta ${pHomeWin}% vs cuota real de ${bookmakerHomeOdds.toFixed(2)} (implica ${impliedHomeProb}%). Valor de +${edgeHome}%.`;
+      valueExplanation = `Ventaja en ${homeShort}: Probabilidad calibrada (65% modelo / 35% mercado justo) de ${blendedHomeProb}% vs cuota real ${bookmakerHomeOdds.toFixed(2)} (implica ${impliedHomeProb}%). Valor neto de +${edgeHome}%.`;
     } else if (edgeAway >= 4.0) {
       valueBetDetected = true;
       valueSide = '2';
       valueEdgePercent = edgeAway;
-      valueExplanation = `Ventaja en ${awayShort}: Nuestro modelo proyecta ${pAwayWin}% vs cuota real de ${bookmakerAwayOdds.toFixed(2)} (implica ${impliedAwayProb}%). Valor de +${edgeAway}%.`;
+      valueExplanation = `Ventaja en ${awayShort}: Probabilidad calibrada (65% modelo / 35% mercado justo) de ${blendedAwayProb}% vs cuota real ${bookmakerAwayOdds.toFixed(2)} (implica ${impliedAwayProb}%). Valor neto de +${edgeAway}%.`;
     } else if (edgeDraw >= 4.5) {
       valueBetDetected = true;
       valueSide = 'X';
       valueEdgePercent = edgeDraw;
-      valueExplanation = `Ventaja en Empate: Nuestro modelo proyecta ${pDraw}% vs cuota real de ${bookmakerDrawOdds.toFixed(2)} (implica ${impliedDrawProb}%). Valor de +${edgeDraw}%.`;
+      valueExplanation = `Ventaja en Empate: Probabilidad calibrada (65% modelo / 35% mercado justo) de ${blendedDrawProb}% vs cuota real ${bookmakerDrawOdds.toFixed(2)} (implica ${impliedDrawProb}%). Valor neto de +${edgeDraw}%.`;
     }
   }
 
@@ -876,7 +889,7 @@ export function calculateMatchAnalysis(fixture: MatchFixture): MatchAnalysis {
 
   // Candidate 6: Shots on Target Market
   const totalShotsOnTarget = Math.round((homeShotsOnTarget + awayShotsOnTarget) * 10) / 10;
-  const shotsProb = Math.min(82.5, Math.max(63.0, Math.round((1 - poissonCdf(7, totalShotsOnTarget)) * 1000) / 10));
+  const shotsProb = Math.min(82.5, Math.max(63.0, Math.round((1 - negativeBinomialCdf(7, totalShotsOnTarget, DEFAULT_DISPERSION_R.shots_on_target)) * 1000) / 10));
   if (totalShotsOnTarget >= 8.2) {
     candidatePicks.push({
       id: 'shots_on_target',
@@ -1048,6 +1061,7 @@ export function calculateMatchAnalysis(fixture: MatchFixture): MatchAnalysis {
     analysisCache.set(liveScoreKey, analysisResult);
   }
 
+  recordModelPredictionFromAnalysis(fixture, analysisResult);
   return analysisResult;
 }
 

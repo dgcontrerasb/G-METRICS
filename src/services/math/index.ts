@@ -16,3 +16,5 @@ export * from './regressionModels';
 export * from './bayesianUncertaintyModel';
 export * from './decisionTreePickSelector';
 export * from './parlayAndSinglesEngine';
+export * from './marketCalibration';
+export * from './parlayCorrelation';

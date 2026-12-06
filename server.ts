@@ -49,8 +49,17 @@ import {
   sealSinglesHistory,
   updateSinglesSettlement,
   purgeOldParlaysAndSingles,
-  buildCanonicalSingleId
+  buildCanonicalSingleId,
+  upsertModelPredictions,
+  fetchRecentModelPredictions,
+  fetchPendingModelPredictions,
+  updateModelPredictionResult
 } from './src/services/supabaseServer';
+import {
+  calculateBrierScore,
+  calculateCLV,
+  evaluateModelPredictionOutcome
+} from './src/services/backtesting';
 import { validateLedgerPickShape, settleLedgerPick, computeLedgerMarketStats, LEDGER_MAX_SOCCER_PICKS_PER_MATCH } from './src/services/pickLedger';
 import {
   NormalizedFinishedMatch,
@@ -2408,6 +2417,170 @@ app.get('/api/admin/pick-ledger/stats', async (req, res) => {
     return res.json({ success: true, cached: false, ...payload });
   } catch {
     return res.status(500).json({ success: false, error: 'Error al consultar el libro de picks' });
+  }
+});
+
+// =========================================================================
+// BACKTESTING & CALIBRACIÓN (Brier Score & CLV · model_predictions)
+// =========================================================================
+const backtestingRateMap = new Map<string, { count: number; resetAt: number }>();
+
+app.post('/api/backtesting/predictions', dataRateLimitMiddleware, async (req, res) => {
+  const session = (req as any).userSession;
+  if (!session) return res.status(401).json({ success: false, error: 'Sesión requerida' });
+  if (!isSupabaseConfigured()) return res.json({ success: true, saved: 0 });
+
+  const uKey = String(session.sub || session.username || 'anon');
+  const now = Date.now();
+  const bucket = backtestingRateMap.get(uKey);
+  if (bucket && bucket.resetAt > now) {
+    if (bucket.count >= 30) return res.status(429).json({ success: false, error: 'Límite de envíos alcanzado' });
+    bucket.count += 1;
+  } else {
+    backtestingRateMap.set(uKey, { count: 1, resetAt: now + 3600_000 });
+    if (backtestingRateMap.size > 2000) backtestingRateMap.clear();
+  }
+
+  const raw = Array.isArray(req.body?.predictions) ? req.body.predictions.slice(0, 50) : [];
+  const valid = raw
+    .map((item: any) => {
+      if (!item || typeof item !== 'object') return null;
+      const match_id = String(item.match_id || '').trim().slice(0, 64);
+      const market = String(item.market || '').trim().slice(0, 48);
+      const prob = Number(item.predicted_probability);
+      const odd = Number(item.odds_at_pick);
+      if (!match_id || !market) return null;
+      if (!Number.isFinite(prob) || prob < 0 || prob > 1) return null;
+      if (!Number.isFinite(odd) || odd <= 1.0 || odd > 100) return null;
+      return {
+        match_id,
+        market,
+        predicted_probability: Number(prob.toFixed(4)),
+        odds_at_pick: Number(odd.toFixed(2)),
+        odds_at_close: null,
+        actual_result: null
+      };
+    })
+    .filter((r: any): r is NonNullable<typeof r> => r !== null);
+
+  const saved = await upsertModelPredictions(valid);
+  return res.json({ success: true, saved });
+});
+
+app.get('/api/admin/backtesting/summary', async (req, res) => {
+  if (checkAuthLockout(req, res)) return;
+  const pin = extractAdminCredential(req);
+  const cfg = getAdminConfig();
+  if (!isValidAdminPin(pin, cfg)) {
+    await recordAuthFailure(req);
+    return res.status(403).json({ success: false, error: 'No autorizado' });
+  }
+  clearAuthFailures(req);
+
+  try {
+    const limit = Math.min(500, Math.max(10, parseInt(String(req.query.limit || '100'), 10) || 100));
+    const predictions = await fetchRecentModelPredictions(limit);
+    const brier = calculateBrierScore(predictions);
+    const clv = calculateCLV(predictions);
+    return res.json({
+      success: true,
+      total: predictions.length,
+      limit,
+      brier,
+      clv,
+      predictions
+    });
+  } catch {
+    return res.status(500).json({ success: false, error: 'Error al calcular métricas de backtesting' });
+  }
+});
+
+// Cron diario gratuito (Vercel Hobby) o disparo manual de Admin para liquidar `actual_result` en `model_predictions`
+app.get('/api/cron/settle-model-predictions', async (req, res) => {
+  const cronSecret = (process.env.CRON_SECRET || '').trim();
+  const authHeader = String(req.headers.authorization || '').trim();
+  const isVercelCron = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
+  const cfg = getAdminConfig();
+  const adminCred = extractAdminCredential(req);
+  const isAdminAuth = isValidAdminPin(adminCred, cfg);
+  const isVercelHeader = Boolean(process.env.VERCEL && req.headers['x-vercel-cron'] === '1' && !cronSecret);
+
+  if (!isVercelCron && !isAdminAuth && !isVercelHeader) {
+    return res.status(403).json({ success: false, error: 'No autorizado' });
+  }
+
+  if (!isSupabaseConfigured()) {
+    return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0 });
+  }
+
+  try {
+    const pending = await fetchPendingModelPredictions(5);
+    if (pending.length === 0) {
+      return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0 });
+    }
+
+    // Construir fechas objetivo (ayer, hoy y fechas de creación de picks pendientes, máx 6 días)
+    const dateSet = new Set<string>();
+    const nowMs = Date.now();
+    for (let offset = 0; offset <= 3; offset++) {
+      dateSet.add(new Date(nowMs - offset * 86_400_000).toISOString().slice(0, 10));
+    }
+    for (const row of pending) {
+      if (row.created_at) {
+        const baseMs = Date.parse(row.created_at);
+        if (Number.isFinite(baseMs)) {
+          dateSet.add(new Date(baseMs).toISOString().slice(0, 10));
+          dateSet.add(new Date(baseMs + 86_400_000).toISOString().slice(0, 10));
+        }
+      }
+    }
+    const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 6);
+
+    const telemetryTargets = pending
+      .filter((r) => r.market.startsWith('corners_') || r.market.startsWith('cards_'))
+      .map((r) => ({ espnEventId: normalizeMatchId(r.match_id), matchName: r.match_id }));
+
+    const finishedPool = await fetchFinishedMatchesForDates(targetDates, false, telemetryTargets);
+    const byNormId = new Map<string, NormalizedFinishedMatch>();
+    for (const fin of finishedPool) {
+      const idA = normalizeMatchId(fin.espnEventId);
+      const idB = normalizeMatchId(fin.id);
+      if (idA) byNormId.set(idA, fin);
+      if (idB) byNormId.set(idB, fin);
+    }
+
+    let matchedFinished = 0;
+    let settled = 0;
+    let skipped = 0;
+
+    for (const row of pending) {
+      const fin = byNormId.get(normalizeMatchId(row.match_id));
+      if (!fin) {
+        skipped += 1;
+        continue;
+      }
+      matchedFinished += 1;
+      const outcome = evaluateModelPredictionOutcome(row.market, fin);
+      if (outcome === null) {
+        skipped += 1;
+        continue;
+      }
+      const ok = await updateModelPredictionResult(row.id, outcome);
+      if (ok) settled += 1;
+      else skipped += 1;
+    }
+
+    return res.json({
+      success: true,
+      datesChecked: targetDates,
+      pendingChecked: pending.length,
+      matchedFinished,
+      settled,
+      skipped
+    });
+  } catch (err: any) {
+    console.error('[Cron settle-model-predictions] error:', err?.message || err);
+    return res.status(500).json({ success: false, error: 'Error al liquidar predicciones del modelo' });
   }
 });
 

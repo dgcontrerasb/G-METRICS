@@ -3257,3 +3257,119 @@ export async function purgeOldParlaysAndSingles(
 
   return { purgedParlays, purgedSingles };
 }
+
+// =========================================================================
+// MODEL PREDICTIONS (Backtesting: Brier Score & CLV · RLS service_role only)
+// =========================================================================
+
+export interface ModelPredictionDbInput {
+  match_id: string;
+  market: string;
+  predicted_probability: number;
+  odds_at_pick: number;
+  odds_at_close?: number | null;
+  actual_result?: 0 | 1 | null;
+}
+
+export async function upsertModelPredictions(rows: ModelPredictionDbInput[]): Promise<number> {
+  const client = getSupabaseClient();
+  if (!client || rows.length === 0) return 0;
+
+  const payload = rows.map((r) => ({
+    match_id: r.match_id,
+    market: r.market,
+    predicted_probability: r.predicted_probability,
+    odds_at_pick: r.odds_at_pick,
+    odds_at_close: r.odds_at_close ?? null,
+    actual_result: r.actual_result ?? null
+  }));
+
+  try {
+    const { error } = await client
+      .from('model_predictions')
+      .upsert(payload, { onConflict: 'match_id,market', ignoreDuplicates: true });
+    if (error) {
+      console.warn('[Backtesting] upsert error:', error.message);
+      return 0;
+    }
+
+    // Captura pasiva de odds_at_close (CLV a $0): si el partido ya existía (>15 min)
+    // y sigue pendiente (actual_result IS NULL), actualizar solo la cuota de cierre más reciente
+    // sin alterar predicted_probability ni odds_at_pick originales.
+    const clvCutoffIso = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    for (const r of payload) {
+      if (!Number.isFinite(r.odds_at_pick) || r.odds_at_pick <= 1.0) continue;
+      await client
+        .from('model_predictions')
+        .update({ odds_at_close: r.odds_at_pick })
+        .eq('match_id', r.match_id)
+        .eq('market', r.market)
+        .is('actual_result', null)
+        .lte('created_at', clvCutoffIso);
+    }
+
+    return payload.length;
+  } catch (err) {
+    console.warn('[Backtesting] upsert exception:', err);
+    return 0;
+  }
+}
+
+export async function fetchRecentModelPredictions(limit = 100): Promise<any[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+  const safeLimit = Math.min(500, Math.max(10, Math.round(limit)));
+  try {
+    const { data, error } = await client
+      .from('model_predictions')
+      .select('id, match_id, market, predicted_probability, odds_at_pick, odds_at_close, actual_result, created_at')
+      .order('created_at', { ascending: false })
+      .limit(safeLimit);
+    if (error || !data) return [];
+    return data;
+  } catch {
+    return [];
+  }
+}
+
+export interface PendingModelPredictionRow {
+  id: number;
+  match_id: string;
+  market: string;
+  created_at: string;
+}
+
+export async function fetchPendingModelPredictions(daysBack = 5): Promise<PendingModelPredictionRow[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+  const safeDays = Math.min(14, Math.max(1, Math.round(daysBack)));
+  const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000).toISOString();
+  try {
+    const { data, error } = await client
+      .from('model_predictions')
+      .select('id, match_id, market, created_at')
+      .is('actual_result', null)
+      .gte('created_at', cutoffIso)
+      .order('created_at', { ascending: true })
+      .limit(500);
+    if (error || !data) return [];
+    return data as PendingModelPredictionRow[];
+  } catch {
+    return [];
+  }
+}
+
+export async function updateModelPredictionResult(id: number, actualResult: 0 | 1): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client || !Number.isFinite(id)) return false;
+  try {
+    const { error } = await client
+      .from('model_predictions')
+      .update({ actual_result: actualResult })
+      .eq('id', id)
+      .is('actual_result', null);
+    return !error;
+  } catch {
+    return false;
+  }
+}

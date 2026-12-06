@@ -1,0 +1,232 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { RefreshCw, Activity, TrendingUp, Target, Database } from 'lucide-react';
+import {
+  ModelPredictionRecord,
+  BrierScoreSummary,
+  CLVSummary
+} from '../../services/backtesting';
+
+interface AdminBacktestingTabProps {
+  buildAdminHeaders: (pin?: string, includeJson?: boolean, idempotent?: boolean) => Record<string, string>;
+}
+
+interface BacktestingApiResponse {
+  success: boolean;
+  total: number;
+  limit: number;
+  brier: BrierScoreSummary;
+  clv: CLVSummary;
+  predictions: ModelPredictionRecord[];
+  error?: string;
+}
+
+export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildAdminHeaders }) => {
+  const [limit, setLimit] = useState<number>(100);
+  const [data, setData] = useState<BacktestingApiResponse | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadSummary = useCallback(async (n: number) => {
+    setIsLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/admin/backtesting/summary?limit=${n}`, {
+        credentials: 'include',
+        headers: buildAdminHeaders()
+      });
+      const json = (await res.json()) as BacktestingApiResponse;
+      if (!res.ok || !json.success) {
+        setErrorMsg(json.error || 'No se pudo cargar el módulo de backtesting.');
+      } else {
+        setData(json);
+      }
+    } catch {
+      setErrorMsg('Error de red al consultar /api/admin/backtesting/summary.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [buildAdminHeaders]);
+
+  useEffect(() => {
+    void loadSummary(limit);
+  }, [limit, loadSummary]);
+
+  const brier = data?.brier;
+  const clv = data?.clv;
+  const rows = data?.predictions || [];
+
+  const brierColor =
+    brier?.brierScore === null || brier?.brierScore === undefined
+      ? 'text-[#8b949e]'
+      : brier.brierScore <= 0.2
+      ? 'text-[#00ff66]'
+      : brier.brierScore <= 0.25
+      ? 'text-[#d9b114]'
+      : 'text-rose-400';
+
+  const clvColor =
+    clv?.avgClvPercent === null || clv?.avgClvPercent === undefined
+      ? 'text-[#8b949e]'
+      : clv.avgClvPercent > 0
+      ? 'text-[#00ff66]'
+      : 'text-rose-400';
+
+  return (
+    <div className="space-y-4">
+      {/* Header & Controls */}
+      <div className="bg-[#161b22] border border-[#30363d] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-white flex items-center gap-2">
+            <Activity className="w-4 h-4 text-[#d9b114]" />
+            <span>Backtesting &amp; Calibración (Brier Score · CLV)</span>
+          </h3>
+          <p className="text-[11px] text-[#8b949e] mt-0.5">
+            Fuente: tabla <span className="font-mono text-white">model_predictions</span> (RLS estricto{' '}
+            <span className="font-mono">service_role</span>).
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            value={limit}
+            onChange={(e) => setLimit(Number(e.target.value))}
+            className="px-2.5 py-1.5 rounded-xl bg-[#0b0e14] border border-[#30363d] text-xs font-mono text-white focus:outline-none focus:border-[#d9b114]"
+            aria-label="Cantidad de picks"
+          >
+            <option value={50}>Últimos 50</option>
+            <option value={100}>Últimos 100</option>
+            <option value={250}>Últimos 250</option>
+            <option value={500}>Últimos 500</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => void loadSummary(limit)}
+            disabled={isLoading}
+            className="px-3 py-1.5 rounded-xl bg-[#0b0e14] hover:bg-[#21262d] border border-[#30363d] text-xs font-semibold text-white flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#d9b114] ${isLoading ? 'animate-spin' : ''}`} />
+            <span>Actualizar</span>
+          </button>
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+          {errorMsg}
+        </div>
+      )}
+
+      {/* KPI Bento Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-[#161b22] border border-[#30363d] rounded-2xl p-4">
+          <div className="flex items-center justify-between text-[11px] text-[#8b949e] mb-1">
+            <span className="uppercase tracking-wider font-semibold">Brier Score</span>
+            <Target className="w-4 h-4 text-[#d9b114]" />
+          </div>
+          <div className={`text-2xl font-mono font-black tabular-nums ${brierColor}`}>
+            {brier?.brierScore !== null && brier?.brierScore !== undefined
+              ? brier.brierScore.toFixed(4)
+              : '—'}
+          </div>
+          <p className="text-[11px] text-[#8b949e] mt-1 font-mono">
+            {brier && brier.sampleSize > 0
+              ? `n=${brier.sampleSize} · Hit ${brier.hitRate}% vs Mod ${brier.avgPredictedProb}%`
+              : 'Sin picks liquidados aún (actual_result)'}
+          </p>
+        </div>
+
+        <div className="bg-[#161b22] border border-[#30363d] rounded-2xl p-4">
+          <div className="flex items-center justify-between text-[11px] text-[#8b949e] mb-1">
+            <span className="uppercase tracking-wider font-semibold">CLV Promedio</span>
+            <TrendingUp className="w-4 h-4 text-[#d9b114]" />
+          </div>
+          <div className={`text-2xl font-mono font-black tabular-nums ${clvColor}`}>
+            {clv?.avgClvPercent !== null && clv?.avgClvPercent !== undefined
+              ? `${clv.avgClvPercent >= 0 ? '+' : ''}${clv.avgClvPercent.toFixed(2)}%`
+              : '—'}
+          </div>
+          <p className="text-[11px] text-[#8b949e] mt-1 font-mono">
+            {clv && clv.sampleSize > 0
+              ? `n=${clv.sampleSize} · Beat Close ${clv.positiveClvRate}%`
+              : 'Sin cuotas de cierre aún (odds_at_close)'}
+          </p>
+        </div>
+
+        <div className="bg-[#161b22] border border-[#30363d] rounded-2xl p-4">
+          <div className="flex items-center justify-between text-[11px] text-[#8b949e] mb-1">
+            <span className="uppercase tracking-wider font-semibold">Muestra Sellada</span>
+            <Database className="w-4 h-4 text-[#d9b114]" />
+          </div>
+          <div className="text-2xl font-mono font-black tabular-nums text-white">
+            {data?.total ?? 0}
+          </div>
+          <p className="text-[11px] text-[#8b949e] mt-1 font-mono">
+            Mostrando últimos {rows.length} registros
+          </p>
+        </div>
+      </div>
+
+      {/* Recent Predictions Table */}
+      <div className="bg-[#161b22] border border-[#30363d] rounded-2xl overflow-hidden">
+        <div className="px-4 py-2.5 border-b border-[#30363d] flex items-center justify-between">
+          <span className="text-xs font-bold text-white">Últimas Predicciones Registradas</span>
+          <span className="text-[10px] font-mono text-[#8b949e]">Insert-only · Pre-partido</span>
+        </div>
+
+        {isLoading ? (
+          <div className="py-10 text-center">
+            <RefreshCw className="w-5 h-5 text-[#d9b114] animate-spin mx-auto mb-2" />
+            <p className="text-xs text-[#8b949e]">Consultando model_predictions...</p>
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="py-10 px-4 text-center text-xs text-[#8b949e]">
+            Aún no hay predicciones en <span className="font-mono text-white">model_predictions</span>.
+            Ejecuta <span className="font-mono text-[#d9b114]">sql/model_predictions.sql</span> en Supabase y abre la cartelera pre-partido.
+          </div>
+        ) : (
+          <div className="overflow-x-auto max-h-80 overflow-y-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead className="bg-[#0b0e14] text-[#8b949e] font-mono text-[10px] uppercase sticky top-0">
+                <tr>
+                  <th className="px-3 py-2">Match ID</th>
+                  <th className="px-3 py-2">Mercado</th>
+                  <th className="px-3 py-2 text-right">Prob. Mod</th>
+                  <th className="px-3 py-2 text-right">Cuota Pick</th>
+                  <th className="px-3 py-2 text-right">Cuota Close</th>
+                  <th className="px-3 py-2 text-center">Resultado</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#30363d]/60 font-mono text-[11px]">
+                {rows.map((r, idx) => (
+                  <tr key={`${r.match_id}_${r.market}_${idx}`} className="hover:bg-[#0b0e14]/60">
+                    <td className="px-3 py-2 text-[#8b949e]">{r.match_id}</td>
+                    <td className="px-3 py-2 text-white font-semibold">{r.market}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-[#d9b114]">
+                      {(Number(r.predicted_probability) * 100).toFixed(1)}%
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums text-white">
+                      @{Number(r.odds_at_pick).toFixed(2)}
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums text-[#8b949e]">
+                      {r.odds_at_close ? `@${Number(r.odds_at_close).toFixed(2)}` : '—'}
+                    </td>
+                    <td className="px-3 py-2 text-center">
+                      {r.actual_result === 1 ? (
+                        <span className="text-[#00ff66] font-bold">WON (1)</span>
+                      ) : r.actual_result === 0 ? (
+                        <span className="text-rose-400 font-bold">LOST (0)</span>
+                      ) : (
+                        <span className="text-[#8b949e]">PENDING</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -3298,6 +3298,301 @@ async function purgeOldParlaysAndSingles(maxDays = 35) {
   }
   return { purgedParlays, purgedSingles };
 }
+async function upsertModelPredictions(rows) {
+  const client = getSupabaseClient();
+  if (!client || rows.length === 0) return 0;
+  const payload = rows.map((r) => ({
+    match_id: r.match_id,
+    market: r.market,
+    predicted_probability: r.predicted_probability,
+    odds_at_pick: r.odds_at_pick,
+    odds_at_close: r.odds_at_close ?? null,
+    actual_result: r.actual_result ?? null
+  }));
+  try {
+    const { error } = await client.from("model_predictions").upsert(payload, { onConflict: "match_id,market", ignoreDuplicates: true });
+    if (error) {
+      console.warn("[Backtesting] upsert error:", error.message);
+      return 0;
+    }
+    const clvCutoffIso = new Date(Date.now() - 15 * 60 * 1e3).toISOString();
+    for (const r of payload) {
+      if (!Number.isFinite(r.odds_at_pick) || r.odds_at_pick <= 1) continue;
+      await client.from("model_predictions").update({ odds_at_close: r.odds_at_pick }).eq("match_id", r.match_id).eq("market", r.market).is("actual_result", null).lte("created_at", clvCutoffIso);
+    }
+    return payload.length;
+  } catch (err) {
+    console.warn("[Backtesting] upsert exception:", err);
+    return 0;
+  }
+}
+async function fetchRecentModelPredictions(limit = 100) {
+  const client = getSupabaseClient();
+  if (!client) return [];
+  const safeLimit = Math.min(500, Math.max(10, Math.round(limit)));
+  try {
+    const { data, error } = await client.from("model_predictions").select("id, match_id, market, predicted_probability, odds_at_pick, odds_at_close, actual_result, created_at").order("created_at", { ascending: false }).limit(safeLimit);
+    if (error || !data) return [];
+    return data;
+  } catch {
+    return [];
+  }
+}
+async function fetchPendingModelPredictions(daysBack = 5) {
+  const client = getSupabaseClient();
+  if (!client) return [];
+  const safeDays = Math.min(14, Math.max(1, Math.round(daysBack)));
+  const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1e3).toISOString();
+  try {
+    const { data, error } = await client.from("model_predictions").select("id, match_id, market, created_at").is("actual_result", null).gte("created_at", cutoffIso).order("created_at", { ascending: true }).limit(500);
+    if (error || !data) return [];
+    return data;
+  } catch {
+    return [];
+  }
+}
+async function updateModelPredictionResult(id, actualResult) {
+  const client = getSupabaseClient();
+  if (!client || !Number.isFinite(id)) return false;
+  try {
+    const { error } = await client.from("model_predictions").update({ actual_result: actualResult }).eq("id", id).is("actual_result", null);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+// src/services/backtesting.ts
+function normalizeProbability01(prob) {
+  if (!Number.isFinite(prob)) return 0;
+  const scaled = prob > 1 ? prob / 100 : prob;
+  return Math.max(0, Math.min(1, scaled));
+}
+function calculateBrierScore(predictions) {
+  const settled = (predictions || []).filter(
+    (p) => p && (p.actual_result === 0 || p.actual_result === 1) && Number.isFinite(Number(p.predicted_probability))
+  );
+  if (settled.length === 0) {
+    return {
+      brierScore: null,
+      sampleSize: 0,
+      hitRate: null,
+      avgPredictedProb: null,
+      calibrationError: null
+    };
+  }
+  let squaredErrorSum = 0;
+  let probSum = 0;
+  let wins = 0;
+  for (const row of settled) {
+    const p = normalizeProbability01(Number(row.predicted_probability));
+    const y = Number(row.actual_result) === 1 ? 1 : 0;
+    squaredErrorSum += (p - y) * (p - y);
+    probSum += p;
+    wins += y;
+  }
+  const n = settled.length;
+  const brierScore = Number((squaredErrorSum / n).toFixed(4));
+  const hitRate = Number((wins / n * 100).toFixed(1));
+  const avgPredictedProb = Number((probSum / n * 100).toFixed(1));
+  const calibrationError = Number((hitRate - avgPredictedProb).toFixed(1));
+  return {
+    brierScore,
+    sampleSize: n,
+    hitRate,
+    avgPredictedProb,
+    calibrationError
+  };
+}
+function calculateCLV(predictions) {
+  const closed = (predictions || []).filter((p) => {
+    if (!p || p.odds_at_close === null || p.odds_at_close === void 0) return false;
+    const pickOdd = Number(p.odds_at_pick);
+    const closeOdd = Number(p.odds_at_close);
+    return Number.isFinite(pickOdd) && Number.isFinite(closeOdd) && pickOdd > 1 && closeOdd > 1;
+  });
+  if (closed.length === 0) {
+    return {
+      avgClvPercent: null,
+      avgImpliedDeltaPct: null,
+      positiveClvRate: null,
+      sampleSize: 0
+    };
+  }
+  let clvPctSum = 0;
+  let impliedDeltaSum = 0;
+  let beatCloseCount = 0;
+  for (const row of closed) {
+    const pickOdd = Number(row.odds_at_pick);
+    const closeOdd = Number(row.odds_at_close);
+    const clvPct = (pickOdd / closeOdd - 1) * 100;
+    const impliedDeltaPct = (1 / closeOdd - 1 / pickOdd) * 100;
+    clvPctSum += clvPct;
+    impliedDeltaSum += impliedDeltaPct;
+    if (pickOdd > closeOdd) beatCloseCount += 1;
+  }
+  const n = closed.length;
+  return {
+    avgClvPercent: Number((clvPctSum / n).toFixed(2)),
+    avgImpliedDeltaPct: Number((impliedDeltaSum / n).toFixed(2)),
+    positiveClvRate: Number((beatCloseCount / n * 100).toFixed(1)),
+    sampleSize: n
+  };
+}
+var SESSION_SENT_KEY = "gmetrics_model_predictions_sent_v1";
+var MAX_BATCH_SIZE = 50;
+var FLUSH_DELAY_MS = 1500;
+var sentKeysMemory = /* @__PURE__ */ new Set();
+var pendingQueue = [];
+var flushTimer = null;
+var initializedFromStorage = false;
+function hydrateSentKeys() {
+  if (initializedFromStorage || typeof window === "undefined") return;
+  initializedFromStorage = true;
+  try {
+    const raw = sessionStorage.getItem(SESSION_SENT_KEY);
+    if (!raw) return;
+    const arr = JSON.parse(raw);
+    if (Array.isArray(arr)) {
+      for (const k of arr) {
+        if (typeof k === "string") sentKeysMemory.add(k);
+      }
+    }
+  } catch {
+  }
+}
+function persistSentKeys() {
+  if (typeof window === "undefined") return;
+  try {
+    const recent = Array.from(sentKeysMemory).slice(-400);
+    sessionStorage.setItem(SESSION_SENT_KEY, JSON.stringify(recent));
+  } catch {
+  }
+}
+async function flushPredictionQueue() {
+  flushTimer = null;
+  if (pendingQueue.length === 0 || typeof window === "undefined") return;
+  const batch = pendingQueue.splice(0, MAX_BATCH_SIZE);
+  try {
+    await fetch("/api/backtesting/predictions", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ predictions: batch })
+    });
+  } catch {
+  }
+}
+function enqueuePrediction(rec) {
+  if (typeof window === "undefined") return;
+  hydrateSentKeys();
+  const dedupeKey = `${rec.match_id}::${rec.market}`;
+  if (sentKeysMemory.has(dedupeKey)) return;
+  sentKeysMemory.add(dedupeKey);
+  persistSentKeys();
+  pendingQueue.push(rec);
+  if (pendingQueue.length >= MAX_BATCH_SIZE) {
+    if (flushTimer) clearTimeout(flushTimer);
+    void flushPredictionQueue();
+  } else if (!flushTimer) {
+    flushTimer = setTimeout(() => {
+      void flushPredictionQueue();
+    }, FLUSH_DELAY_MS);
+  }
+}
+function mapTopPickMarketKey(analysis) {
+  const top = analysis.verdict?.topSafePick;
+  if (!top) return "1X2";
+  const label = String(top.label || "").toLowerCase();
+  if (top.id === "goals_over15") return "over_1.5";
+  if (top.id === "goals_under35") return "under_3.5";
+  if (top.id === "dc_1x") return "dc_1x";
+  if (top.id === "dc_x2") return "dc_x2";
+  if (top.id === "btts_pick") return label.includes("no") ? "btts_no" : "btts_yes";
+  if (top.id === "winner_1x2") {
+    return analysis.dixonColes.pHomeWin >= analysis.dixonColes.pAwayWin ? "1X2_HOME" : "1X2_AWAY";
+  }
+  if (top.category === "CORNERS") {
+    const m = label.match(/(\d+(?:\.\d+)?)/);
+    return `corners_${label.includes("menos") ? "under" : "over"}_${m ? m[1] : "8.5"}`;
+  }
+  if (top.category === "CARDS") {
+    const m = label.match(/(\d+(?:\.\d+)?)/);
+    return `cards_${label.includes("menos") ? "under" : "over"}_${m ? m[1] : "3.5"}`;
+  }
+  return String(top.id || top.category || "1X2").toLowerCase();
+}
+function recordModelPredictionFromAnalysis(fixture, analysis) {
+  if (typeof window === "undefined") return;
+  if (!fixture || fixture.status !== "SCHEDULED") return;
+  const matchId = String(fixture.espnEventId || fixture.id || "").trim();
+  if (!matchId) return;
+  const mo = analysis.marketOdds;
+  if (mo?.valueBetDetected && mo.valueSide) {
+    const sideProb = mo.valueSide === "1" ? analysis.dixonColes.pHomeWin : mo.valueSide === "2" ? analysis.dixonColes.pAwayWin : analysis.dixonColes.pDraw;
+    const sideOdd = mo.valueSide === "1" ? mo.bookmakerHomeOdds : mo.valueSide === "2" ? mo.bookmakerAwayOdds : mo.bookmakerDrawOdds;
+    const market = mo.valueSide === "1" ? "1X2_HOME" : mo.valueSide === "2" ? "1X2_AWAY" : "1X2_DRAW";
+    if (Number.isFinite(sideOdd) && sideOdd > 1 && Number.isFinite(sideProb)) {
+      enqueuePrediction({
+        match_id: matchId,
+        market,
+        predicted_probability: Number((Math.max(1, Math.min(99, sideProb)) / 100).toFixed(4)),
+        odds_at_pick: Number(sideOdd.toFixed(2)),
+        odds_at_close: null,
+        actual_result: null
+      });
+    }
+  }
+  const top = analysis.verdict?.topSafePick;
+  if (top && Number.isFinite(top.probability) && Number.isFinite(top.fairOdd) && top.fairOdd > 1) {
+    enqueuePrediction({
+      match_id: matchId,
+      market: mapTopPickMarketKey(analysis),
+      predicted_probability: Number((Math.max(1, Math.min(99, top.probability)) / 100).toFixed(4)),
+      odds_at_pick: Number(top.fairOdd.toFixed(2)),
+      odds_at_close: null,
+      actual_result: null
+    });
+  }
+}
+function evaluateModelPredictionOutcome(market, match) {
+  if (!match || !Number.isFinite(match.homeScore) || !Number.isFinite(match.awayScore)) {
+    return null;
+  }
+  const m = String(market || "").trim().toLowerCase();
+  const h = match.homeScore;
+  const a = match.awayScore;
+  const totalGoals = h + a;
+  if (m === "1x2_home") return h > a ? 1 : 0;
+  if (m === "1x2_away") return a > h ? 1 : 0;
+  if (m === "1x2_draw") return h === a ? 1 : 0;
+  if (m === "dc_1x") return h >= a ? 1 : 0;
+  if (m === "dc_x2") return a >= h ? 1 : 0;
+  if (m === "btts_yes") return h > 0 && a > 0 ? 1 : 0;
+  if (m === "btts_no") return h === 0 || a === 0 ? 1 : 0;
+  const overGoals = m.match(/^over_(\d+(?:\.\d+)?)$/);
+  if (overGoals) return totalGoals > parseFloat(overGoals[1]) ? 1 : 0;
+  const underGoals = m.match(/^under_(\d+(?:\.\d+)?)$/);
+  if (underGoals) return totalGoals < parseFloat(underGoals[1]) ? 1 : 0;
+  const cornersMatch = m.match(/^corners_(over|under)_(\d+(?:\.\d+)?)$/);
+  if (cornersMatch) {
+    if (match.corners === null || match.corners === void 0 || !Number.isFinite(match.corners)) {
+      return null;
+    }
+    const line = parseFloat(cornersMatch[2]);
+    return cornersMatch[1] === "over" ? match.corners > line ? 1 : 0 : match.corners < line ? 1 : 0;
+  }
+  const cardsMatch = m.match(/^cards_(over|under)_(\d+(?:\.\d+)?)$/);
+  if (cardsMatch) {
+    if (match.yellowCards === null || match.yellowCards === void 0 || !Number.isFinite(match.yellowCards)) {
+      return null;
+    }
+    const totalCards = match.yellowCards + (Number.isFinite(match.redCards ?? NaN) ? Number(match.redCards) : 0);
+    const line = parseFloat(cardsMatch[2]);
+    return cardsMatch[1] === "over" ? totalCards > line ? 1 : 0 : totalCards < line ? 1 : 0;
+  }
+  return null;
+}
 
 // src/services/pickLedger.ts
 var LEDGER_MODEL_VERSION = "gm-2026-11-19a";
@@ -4986,6 +5281,70 @@ function getNBALineupData(fixture) {
   };
 }
 
+// src/services/negativeBinomial.ts
+var DEFAULT_DISPERSION_R = {
+  corners: 45,
+  cards: 18,
+  shots_on_target: 45
+};
+var LANCZOS_COEFFICIENTS = [
+  676.5203681218851,
+  -1259.1392167224028,
+  771.3234287776531,
+  -176.6150291621406,
+  12.507343278686905,
+  -0.13857109526572012,
+  9984369578019572e-21,
+  15056327351493116e-23
+];
+function logGamma(z) {
+  if (!Number.isFinite(z) || z <= 0) {
+    return NaN;
+  }
+  if (z < 0.5) {
+    return Math.log(Math.PI / Math.sin(Math.PI * z)) - logGamma(1 - z);
+  }
+  const shifted = z - 1;
+  let x = 0.9999999999998099;
+  for (let i = 0; i < LANCZOS_COEFFICIENTS.length; i += 1) {
+    x += LANCZOS_COEFFICIENTS[i] / (shifted + i + 1);
+  }
+  const t = shifted + LANCZOS_COEFFICIENTS.length - 0.5;
+  return 0.5 * Math.log(2 * Math.PI) + (shifted + 0.5) * Math.log(t) - t + Math.log(x);
+}
+function poissonPmfFallback(k, lambda) {
+  if (k < 0 || !Number.isInteger(k)) return 0;
+  if (lambda <= 0) return k === 0 ? 1 : 0;
+  const logP = -lambda + k * Math.log(lambda) - logGamma(k + 1);
+  return Math.exp(logP);
+}
+function negativeBinomialPmf(k, mean, dispersionR) {
+  if (!Number.isInteger(k) || k < 0) return 0;
+  if (!Number.isFinite(mean) || mean <= 0) return k === 0 ? 1 : 0;
+  if (!Number.isFinite(dispersionR) || dispersionR <= 0) {
+    return poissonPmfFallback(k, mean);
+  }
+  if (dispersionR > 1e5) {
+    return poissonPmfFallback(k, mean);
+  }
+  const r = dispersionR;
+  const p = r / (r + mean);
+  const logProb = logGamma(k + r) - logGamma(r) - logGamma(k + 1) + r * Math.log(p) + k * Math.log(1 - p);
+  const prob = Math.exp(logProb);
+  return Number.isFinite(prob) ? Math.max(0, Math.min(1, prob)) : 0;
+}
+function negativeBinomialCdf(maxK, mean, dispersionR) {
+  const floorK = Math.floor(maxK);
+  if (floorK < 0) return 0;
+  if (!Number.isFinite(mean) || mean <= 0) return 1;
+  let cumulative = 0;
+  for (let k = 0; k <= floorK; k += 1) {
+    cumulative += negativeBinomialPmf(k, mean, dispersionR);
+    if (cumulative >= 1) return 1;
+  }
+  return Math.max(0, Math.min(1, cumulative));
+}
+
 // src/services/math/coreProbabilities.ts
 var factorials = [1, 1, 2, 6, 24, 120, 720, 5040, 40320];
 function factorial(n) {
@@ -5001,16 +5360,6 @@ function poissonPmf(k, lambda) {
   if (lambda <= 0) return k === 0 ? 1 : 0;
   if (k < 0) return 0;
   return Math.pow(lambda, k) * Math.exp(-lambda) / factorial(k);
-}
-function poissonCdf(kMax, lambda) {
-  if (lambda <= 0) return 1;
-  if (kMax < 0) return 0;
-  let sum = 0;
-  const maxK = Math.floor(kMax);
-  for (let k = 0; k <= maxK; k++) {
-    sum += poissonPmf(k, lambda);
-  }
-  return Math.min(1, Math.max(0, sum));
 }
 function dixonColesTau(x, y, lambdaX, lambdaY, rho = -0.11) {
   if (x === 0 && y === 0) {
@@ -5442,6 +5791,30 @@ function selectOptimalCardLineByDecisionTree(input) {
     recommendedCardProb,
     recommendedCardOdd
   };
+}
+
+// src/services/math/marketCalibration.ts
+var MODEL_MARKET_BLEND_WEIGHT = 0.65;
+function removeOverround(oddsArray) {
+  if (!Array.isArray(oddsArray) || oddsArray.length === 0) {
+    return [];
+  }
+  const rawImplied = oddsArray.map(
+    (odd) => Number.isFinite(odd) && odd > 1 ? 1 / odd : 0
+  );
+  const totalImplied = rawImplied.reduce((sum, p) => sum + p, 0);
+  if (totalImplied <= 0) {
+    return oddsArray.map(() => 0);
+  }
+  return rawImplied.map(
+    (p) => Math.round(p / totalImplied * 1e3) / 10
+  );
+}
+function blendModelWithFairMarket(modelProb, fairMarketProb, modelWeight = MODEL_MARKET_BLEND_WEIGHT) {
+  const safeWeight = Math.max(0, Math.min(1, modelWeight));
+  const marketWeight = 1 - safeWeight;
+  const blended = safeWeight * modelProb + marketWeight * fairMarketProb;
+  return Math.round(blended * 10) / 10;
 }
 
 // src/services/nbaEngine.ts
@@ -6349,7 +6722,7 @@ function calculateMatchAnalysis(fixture) {
   const lambdaAwayCorners = cornersReg.lambdaAwayCorners;
   const expectedTotalCorners = cornersReg.expectedTotalCorners;
   const calcCornerOverProb = (lineFloor) => {
-    return Math.round((1 - poissonCdf(lineFloor, expectedTotalCorners)) * 1e3) / 10;
+    return Math.round((1 - negativeBinomialCdf(lineFloor, expectedTotalCorners, DEFAULT_DISPERSION_R.corners)) * 1e3) / 10;
   };
   const cornersOver75 = calcCornerOverProb(7);
   const cornersOver85 = calcCornerOverProb(8);
@@ -6397,7 +6770,7 @@ function calculateMatchAnalysis(fixture) {
   const expectedHomeYellows = cardsReg.expectedHomeYellows;
   const expectedAwayYellows = cardsReg.expectedAwayYellows;
   const calcCardsOverProb = (lineFloor) => {
-    return Math.round((1 - poissonCdf(lineFloor, expectedYellowCards)) * 1e3) / 10;
+    return Math.round((1 - negativeBinomialCdf(lineFloor, expectedYellowCards, DEFAULT_DISPERSION_R.cards)) * 1e3) / 10;
   };
   const over35CardsProb = calcCardsOverProb(3);
   const over45CardsProb = calcCardsOverProb(4);
@@ -6464,29 +6837,37 @@ function calculateMatchAnalysis(fixture) {
   const impliedHomeProb = Math.round(1 / bookmakerHomeOdds * 1e3) / 10;
   const impliedDrawProb = Math.round(1 / bookmakerDrawOdds * 1e3) / 10;
   const impliedAwayProb = Math.round(1 / bookmakerAwayOdds * 1e3) / 10;
+  const [fairMarketHomeProb, fairMarketDrawProb, fairMarketAwayProb] = removeOverround([
+    bookmakerHomeOdds,
+    bookmakerDrawOdds,
+    bookmakerAwayOdds
+  ]);
+  const blendedHomeProb = blendModelWithFairMarket(pHomeWin, fairMarketHomeProb);
+  const blendedDrawProb = blendModelWithFairMarket(pDraw, fairMarketDrawProb);
+  const blendedAwayProb = blendModelWithFairMarket(pAwayWin, fairMarketAwayProb);
   let valueBetDetected = false;
   let valueSide;
   let valueEdgePercent;
   let valueExplanation;
-  const edgeHome = Math.round((pHomeWin - impliedHomeProb) * 10) / 10;
-  const edgeAway = Math.round((pAwayWin - impliedAwayProb) * 10) / 10;
-  const edgeDraw = Math.round((pDraw - impliedDrawProb) * 10) / 10;
+  const edgeHome = Math.round((blendedHomeProb - impliedHomeProb) * 10) / 10;
+  const edgeAway = Math.round((blendedAwayProb - impliedAwayProb) * 10) / 10;
+  const edgeDraw = Math.round((blendedDrawProb - impliedDrawProb) * 10) / 10;
   if (hasRealSoccerOdds) {
     if (edgeHome >= 4) {
       valueBetDetected = true;
       valueSide = "1";
       valueEdgePercent = edgeHome;
-      valueExplanation = `Ventaja en ${homeShort}: Nuestro modelo proyecta ${pHomeWin}% vs cuota real de ${bookmakerHomeOdds.toFixed(2)} (implica ${impliedHomeProb}%). Valor de +${edgeHome}%.`;
+      valueExplanation = `Ventaja en ${homeShort}: Probabilidad calibrada (65% modelo / 35% mercado justo) de ${blendedHomeProb}% vs cuota real ${bookmakerHomeOdds.toFixed(2)} (implica ${impliedHomeProb}%). Valor neto de +${edgeHome}%.`;
     } else if (edgeAway >= 4) {
       valueBetDetected = true;
       valueSide = "2";
       valueEdgePercent = edgeAway;
-      valueExplanation = `Ventaja en ${awayShort}: Nuestro modelo proyecta ${pAwayWin}% vs cuota real de ${bookmakerAwayOdds.toFixed(2)} (implica ${impliedAwayProb}%). Valor de +${edgeAway}%.`;
+      valueExplanation = `Ventaja en ${awayShort}: Probabilidad calibrada (65% modelo / 35% mercado justo) de ${blendedAwayProb}% vs cuota real ${bookmakerAwayOdds.toFixed(2)} (implica ${impliedAwayProb}%). Valor neto de +${edgeAway}%.`;
     } else if (edgeDraw >= 4.5) {
       valueBetDetected = true;
       valueSide = "X";
       valueEdgePercent = edgeDraw;
-      valueExplanation = `Ventaja en Empate: Nuestro modelo proyecta ${pDraw}% vs cuota real de ${bookmakerDrawOdds.toFixed(2)} (implica ${impliedDrawProb}%). Valor de +${edgeDraw}%.`;
+      valueExplanation = `Ventaja en Empate: Probabilidad calibrada (65% modelo / 35% mercado justo) de ${blendedDrawProb}% vs cuota real ${bookmakerDrawOdds.toFixed(2)} (implica ${impliedDrawProb}%). Valor neto de +${edgeDraw}%.`;
     }
   }
   const marketOdds = {
@@ -6666,7 +7047,7 @@ function calculateMatchAnalysis(fixture) {
     });
   }
   const totalShotsOnTarget = Math.round((homeShotsOnTarget + awayShotsOnTarget) * 10) / 10;
-  const shotsProb = Math.min(82.5, Math.max(63, Math.round((1 - poissonCdf(7, totalShotsOnTarget)) * 1e3) / 10));
+  const shotsProb = Math.min(82.5, Math.max(63, Math.round((1 - negativeBinomialCdf(7, totalShotsOnTarget, DEFAULT_DISPERSION_R.shots_on_target)) * 1e3) / 10));
   if (totalShotsOnTarget >= 8.2) {
     candidatePicks.push({
       id: "shots_on_target",
@@ -6806,6 +7187,7 @@ function calculateMatchAnalysis(fixture) {
   if (liveScoreKey) {
     analysisCache.set(liveScoreKey, analysisResult);
   }
+  recordModelPredictionFromAnalysis(fixture, analysisResult);
   return analysisResult;
 }
 function extractMatchBettingMarketSuggestions(fixture, analysis) {
@@ -9315,6 +9697,144 @@ app.get("/api/admin/pick-ledger/stats", async (req, res) => {
     return res.json({ success: true, cached: false, ...payload });
   } catch {
     return res.status(500).json({ success: false, error: "Error al consultar el libro de picks" });
+  }
+});
+var backtestingRateMap = /* @__PURE__ */ new Map();
+app.post("/api/backtesting/predictions", dataRateLimitMiddleware, async (req, res) => {
+  const session = req.userSession;
+  if (!session) return res.status(401).json({ success: false, error: "Sesi\xF3n requerida" });
+  if (!isSupabaseConfigured()) return res.json({ success: true, saved: 0 });
+  const uKey = String(session.sub || session.username || "anon");
+  const now = Date.now();
+  const bucket = backtestingRateMap.get(uKey);
+  if (bucket && bucket.resetAt > now) {
+    if (bucket.count >= 30) return res.status(429).json({ success: false, error: "L\xEDmite de env\xEDos alcanzado" });
+    bucket.count += 1;
+  } else {
+    backtestingRateMap.set(uKey, { count: 1, resetAt: now + 36e5 });
+    if (backtestingRateMap.size > 2e3) backtestingRateMap.clear();
+  }
+  const raw = Array.isArray(req.body?.predictions) ? req.body.predictions.slice(0, 50) : [];
+  const valid = raw.map((item) => {
+    if (!item || typeof item !== "object") return null;
+    const match_id = String(item.match_id || "").trim().slice(0, 64);
+    const market = String(item.market || "").trim().slice(0, 48);
+    const prob = Number(item.predicted_probability);
+    const odd = Number(item.odds_at_pick);
+    if (!match_id || !market) return null;
+    if (!Number.isFinite(prob) || prob < 0 || prob > 1) return null;
+    if (!Number.isFinite(odd) || odd <= 1 || odd > 100) return null;
+    return {
+      match_id,
+      market,
+      predicted_probability: Number(prob.toFixed(4)),
+      odds_at_pick: Number(odd.toFixed(2)),
+      odds_at_close: null,
+      actual_result: null
+    };
+  }).filter((r) => r !== null);
+  const saved = await upsertModelPredictions(valid);
+  return res.json({ success: true, saved });
+});
+app.get("/api/admin/backtesting/summary", async (req, res) => {
+  if (checkAuthLockout(req, res)) return;
+  const pin = extractAdminCredential(req);
+  const cfg = getAdminConfig();
+  if (!isValidAdminPin(pin, cfg)) {
+    await recordAuthFailure(req);
+    return res.status(403).json({ success: false, error: "No autorizado" });
+  }
+  clearAuthFailures(req);
+  try {
+    const limit = Math.min(500, Math.max(10, parseInt(String(req.query.limit || "100"), 10) || 100));
+    const predictions = await fetchRecentModelPredictions(limit);
+    const brier = calculateBrierScore(predictions);
+    const clv = calculateCLV(predictions);
+    return res.json({
+      success: true,
+      total: predictions.length,
+      limit,
+      brier,
+      clv,
+      predictions
+    });
+  } catch {
+    return res.status(500).json({ success: false, error: "Error al calcular m\xE9tricas de backtesting" });
+  }
+});
+app.get("/api/cron/settle-model-predictions", async (req, res) => {
+  const cronSecret = (process.env.CRON_SECRET || "").trim();
+  const authHeader = String(req.headers.authorization || "").trim();
+  const isVercelCron = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
+  const cfg = getAdminConfig();
+  const adminCred = extractAdminCredential(req);
+  const isAdminAuth = isValidAdminPin(adminCred, cfg);
+  const isVercelHeader = Boolean(process.env.VERCEL && req.headers["x-vercel-cron"] === "1" && !cronSecret);
+  if (!isVercelCron && !isAdminAuth && !isVercelHeader) {
+    return res.status(403).json({ success: false, error: "No autorizado" });
+  }
+  if (!isSupabaseConfigured()) {
+    return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0 });
+  }
+  try {
+    const pending = await fetchPendingModelPredictions(5);
+    if (pending.length === 0) {
+      return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0 });
+    }
+    const dateSet = /* @__PURE__ */ new Set();
+    const nowMs = Date.now();
+    for (let offset = 0; offset <= 3; offset++) {
+      dateSet.add(new Date(nowMs - offset * 864e5).toISOString().slice(0, 10));
+    }
+    for (const row of pending) {
+      if (row.created_at) {
+        const baseMs = Date.parse(row.created_at);
+        if (Number.isFinite(baseMs)) {
+          dateSet.add(new Date(baseMs).toISOString().slice(0, 10));
+          dateSet.add(new Date(baseMs + 864e5).toISOString().slice(0, 10));
+        }
+      }
+    }
+    const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 6);
+    const telemetryTargets = pending.filter((r) => r.market.startsWith("corners_") || r.market.startsWith("cards_")).map((r) => ({ espnEventId: normalizeMatchId(r.match_id), matchName: r.match_id }));
+    const finishedPool = await fetchFinishedMatchesForDates(targetDates, false, telemetryTargets);
+    const byNormId = /* @__PURE__ */ new Map();
+    for (const fin of finishedPool) {
+      const idA = normalizeMatchId(fin.espnEventId);
+      const idB = normalizeMatchId(fin.id);
+      if (idA) byNormId.set(idA, fin);
+      if (idB) byNormId.set(idB, fin);
+    }
+    let matchedFinished = 0;
+    let settled = 0;
+    let skipped = 0;
+    for (const row of pending) {
+      const fin = byNormId.get(normalizeMatchId(row.match_id));
+      if (!fin) {
+        skipped += 1;
+        continue;
+      }
+      matchedFinished += 1;
+      const outcome = evaluateModelPredictionOutcome(row.market, fin);
+      if (outcome === null) {
+        skipped += 1;
+        continue;
+      }
+      const ok = await updateModelPredictionResult(row.id, outcome);
+      if (ok) settled += 1;
+      else skipped += 1;
+    }
+    return res.json({
+      success: true,
+      datesChecked: targetDates,
+      pendingChecked: pending.length,
+      matchedFinished,
+      settled,
+      skipped
+    });
+  } catch (err) {
+    console.error("[Cron settle-model-predictions] error:", err?.message || err);
+    return res.status(500).json({ success: false, error: "Error al liquidar predicciones del modelo" });
   }
 });
 app.get("/api/audit-finished", dataRateLimitMiddleware, async (_req, res) => {

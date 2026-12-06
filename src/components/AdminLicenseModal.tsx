@@ -28,6 +28,7 @@ import { AdminParlaysBetaTab } from './admin/AdminParlaysBetaTab';
 import { AdminFeedbackTab } from './admin/AdminFeedbackTab';
 import { AdminUsersTab } from './admin/AdminUsersTab';
 import { AdminSecurityTab } from './admin/AdminSecurityTab';
+import { AdminBacktestingTab } from './admin/AdminBacktestingTab';
 
 interface AdminLicenseModalProps {
   isOpen: boolean;
@@ -83,7 +84,7 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
   const [pinInput, setPinInput] = useState('');
 
   const [activeTab, setActiveTab] = useState<
-    'USERS' | 'PARLAYS_BETA' | 'MONITOR' | 'AUDIT' | 'FEEDBACK' | 'CONFIG'
+    'USERS' | 'PARLAYS_BETA' | 'MONITOR' | 'AUDIT' | 'BACKTESTING' | 'FEEDBACK' | 'CONFIG'
   >('USERS');
 
   // Server Telemetry & Diagnostic Monitor State
@@ -467,6 +468,17 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
               <span>Eficiencia (+EV)</span>
             </button>
             <button
+              onClick={() => setActiveTab('BACKTESTING')}
+              className={`px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer text-xs ${
+                activeTab === 'BACKTESTING'
+                  ? 'border-[#d9b114] text-white bg-[#161b22] font-bold shadow-2xs'
+                  : 'border-transparent text-[#8b949e] hover:text-white'
+              }`}
+            >
+              <BarChart2 className="w-3.5 h-3.5 text-[#00ff66]" />
+              <span>Backtesting</span>
+            </button>
+            <button
               onClick={() => setActiveTab('PARLAYS_BETA')}
               className={`px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer text-xs ${
                 activeTab === 'PARLAYS_BETA'
@@ -550,6 +562,9 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
 
             {/* TAB 2: AUDIT & ALGORITHM ACCURACY */}
             {activeTab === 'AUDIT' && <AdminAuditTab />}
+
+            {/* TAB 2B: BACKTESTING (BRIER SCORE & CLV) */}
+            {activeTab === 'BACKTESTING' && <AdminBacktestingTab buildAdminHeaders={buildAdminHeaders} />}
 
             {/* TAB 3: PARLAYS SUGERIDOS G METRICS (SOLO BETA ADMIN) */}
             {activeTab === 'PARLAYS_BETA' && (
