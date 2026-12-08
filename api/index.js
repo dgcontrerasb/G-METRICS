@@ -3373,6 +3373,23 @@ async function updateModelPredictionResultsBatch(wonIds, lostIds) {
   if (lostIds.length > 0) await runChunks(lostIds, 0);
   return settled;
 }
+async function purgeOldModelPredictions(retentionDays = 180) {
+  const client = getSupabaseClient();
+  if (!client) return 0;
+  const safeDays = Math.min(365, Math.max(30, Math.round(retentionDays)));
+  const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1e3).toISOString();
+  try {
+    const { count, error } = await client.from("model_predictions").delete({ count: "exact" }).lt("created_at", cutoffIso);
+    if (error) {
+      console.warn("[Backtesting] purge error:", error.message);
+      return 0;
+    }
+    return typeof count === "number" ? count : 0;
+  } catch (err) {
+    console.warn("[Backtesting] purge exception:", err);
+    return 0;
+  }
+}
 
 // src/services/backtesting.ts
 function normalizeProbability01(prob) {
@@ -9792,9 +9809,10 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
     return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0 });
   }
   try {
+    const purgedOld = await purgeOldModelPredictions(180);
     const pending = await fetchPendingModelPredictions(7);
     if (pending.length === 0) {
-      return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0 });
+      return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0, purgedOld });
     }
     const dateSet = /* @__PURE__ */ new Set();
     const nowMs = Date.now();
@@ -9879,7 +9897,8 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
       pendingChecked: pending.length,
       matchedFinished,
       settled,
-      skipped
+      skipped,
+      purgedOld
     });
   } catch (err) {
     console.error("[Cron settle-model-predictions] error:", err?.message || err);

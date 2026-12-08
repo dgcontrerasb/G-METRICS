@@ -54,7 +54,8 @@ import {
   fetchRecentModelPredictions,
   fetchPendingModelPredictions,
   updateModelPredictionResult,
-  updateModelPredictionResultsBatch
+  updateModelPredictionResultsBatch,
+  purgeOldModelPredictions
 } from './src/services/supabaseServer';
 import {
   calculateBrierScore,
@@ -2520,9 +2521,12 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
   }
 
   try {
+    // Retención móvil de 6 meses (180 días): borra automáticamente predicciones más antiguas a $0
+    const purgedOld = await purgeOldModelPredictions(180);
+
     const pending = await fetchPendingModelPredictions(7);
     if (pending.length === 0) {
-      return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0 });
+      return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0, purgedOld });
     }
 
     // Construir fechas objetivo (ayer, hoy y fechas de creación de picks pendientes, máx 5 días)
@@ -2616,7 +2620,8 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
       pendingChecked: pending.length,
       matchedFinished,
       settled,
-      skipped
+      skipped,
+      purgedOld
     });
   } catch (err: any) {
     console.error('[Cron settle-model-predictions] error:', err?.message || err);

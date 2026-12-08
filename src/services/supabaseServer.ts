@@ -3406,3 +3406,24 @@ export async function updateModelPredictionResultsBatch(
   if (lostIds.length > 0) await runChunks(lostIds, 0);
   return settled;
 }
+
+export async function purgeOldModelPredictions(retentionDays = 180): Promise<number> {
+  const client = getSupabaseClient();
+  if (!client) return 0;
+  const safeDays = Math.min(365, Math.max(30, Math.round(retentionDays)));
+  const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000).toISOString();
+  try {
+    const { count, error } = await client
+      .from('model_predictions')
+      .delete({ count: 'exact' })
+      .lt('created_at', cutoffIso);
+    if (error) {
+      console.warn('[Backtesting] purge error:', error.message);
+      return 0;
+    }
+    return typeof count === 'number' ? count : 0;
+  } catch (err) {
+    console.warn('[Backtesting] purge exception:', err);
+    return 0;
+  }
+}
