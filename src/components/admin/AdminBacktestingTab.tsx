@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { RefreshCw, Activity, TrendingUp, Target, Database } from 'lucide-react';
+import { RefreshCw, Activity, TrendingUp, Target, Database, CheckCircle2 } from 'lucide-react';
 import {
   ModelPredictionRecord,
   BrierScoreSummary,
@@ -24,6 +24,8 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
   const [limit, setLimit] = useState<number>(100);
   const [data, setData] = useState<BacktestingApiResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isSettling, setIsSettling] = useState<boolean>(false);
+  const [settleInfo, setSettleInfo] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadSummary = useCallback(async (n: number) => {
@@ -46,6 +48,31 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
       setIsLoading(false);
     }
   }, [buildAdminHeaders]);
+
+  const handleSettleNow = useCallback(async () => {
+    setIsSettling(true);
+    setErrorMsg(null);
+    setSettleInfo(null);
+    try {
+      const res = await fetch('/api/cron/settle-model-predictions', {
+        credentials: 'include',
+        headers: buildAdminHeaders()
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success) {
+        setErrorMsg(json?.error || 'No se pudo ejecutar la liquidación automática.');
+      } else {
+        setSettleInfo(
+          `Liquidación completada: ${json.settled ?? 0} calificados de ${json.pendingChecked ?? 0} pendientes revisados.`
+        );
+        await loadSummary(limit);
+      }
+    } catch {
+      setErrorMsg('Error de red al liquidar partidos terminados.');
+    } finally {
+      setIsSettling(false);
+    }
+  }, [buildAdminHeaders, limit, loadSummary]);
 
   useEffect(() => {
     void loadSummary(limit);
@@ -101,8 +128,18 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
 
           <button
             type="button"
+            onClick={() => void handleSettleNow()}
+            disabled={isSettling || isLoading}
+            className="px-3 py-1.5 rounded-xl bg-[#00ff66]/10 hover:bg-[#00ff66]/20 border border-[#00ff66]/30 text-xs font-semibold text-[#00ff66] flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+          >
+            <CheckCircle2 className={`w-3.5 h-3.5 ${isSettling ? 'animate-pulse' : ''}`} />
+            <span>{isSettling ? 'Liquidando...' : 'Liquidar ahora'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => void loadSummary(limit)}
-            disabled={isLoading}
+            disabled={isLoading || isSettling}
             className="px-3 py-1.5 rounded-xl bg-[#0b0e14] hover:bg-[#21262d] border border-[#30363d] text-xs font-semibold text-white flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-[#d9b114] ${isLoading ? 'animate-spin' : ''}`} />
@@ -110,6 +147,12 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
           </button>
         </div>
       </div>
+
+      {settleInfo && (
+        <div className="p-3 rounded-xl bg-[#00ff66]/10 border border-[#00ff66]/30 text-xs text-[#00ff66]">
+          {settleInfo}
+        </div>
+      )}
 
       {errorMsg && (
         <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">

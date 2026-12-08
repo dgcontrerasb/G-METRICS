@@ -3316,7 +3316,9 @@ async function upsertModelPredictions(rows) {
       return 0;
     }
     const clvCutoffIso = new Date(Date.now() - 15 * 60 * 1e3).toISOString();
+    const realOddsMarkets = /* @__PURE__ */ new Set(["1X2_HOME", "1X2_AWAY", "1X2_DRAW"]);
     for (const r of payload) {
+      if (!realOddsMarkets.has(r.market)) continue;
       if (!Number.isFinite(r.odds_at_pick) || r.odds_at_pick <= 1) continue;
       await client.from("model_predictions").update({ odds_at_close: r.odds_at_pick }).eq("match_id", r.match_id).eq("market", r.market).is("actual_result", null).lte("created_at", clvCutoffIso);
     }
@@ -3351,15 +3353,25 @@ async function fetchPendingModelPredictions(daysBack = 5) {
     return [];
   }
 }
-async function updateModelPredictionResult(id, actualResult) {
+async function updateModelPredictionResultsBatch(wonIds, lostIds) {
   const client = getSupabaseClient();
-  if (!client || !Number.isFinite(id)) return false;
-  try {
-    const { error } = await client.from("model_predictions").update({ actual_result: actualResult }).eq("id", id).is("actual_result", null);
-    return !error;
-  } catch {
-    return false;
-  }
+  if (!client) return 0;
+  let settled = 0;
+  const CHUNK = 200;
+  const runChunks = async (ids, outcome) => {
+    const clean = ids.filter((id) => Number.isFinite(id));
+    for (let i = 0; i < clean.length; i += CHUNK) {
+      const slice = clean.slice(i, i + CHUNK);
+      try {
+        const { error } = await client.from("model_predictions").update({ actual_result: outcome }).in("id", slice).is("actual_result", null);
+        if (!error) settled += slice.length;
+      } catch {
+      }
+    }
+  };
+  if (wonIds.length > 0) await runChunks(wonIds, 1);
+  if (lostIds.length > 0) await runChunks(lostIds, 0);
+  return settled;
 }
 
 // src/services/backtesting.ts
@@ -9769,7 +9781,10 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
   const cfg = getAdminConfig();
   const adminCred = extractAdminCredential(req);
   const isAdminAuth = isValidAdminPin(adminCred, cfg);
-  const isVercelHeader = Boolean(process.env.VERCEL && req.headers["x-vercel-cron"] === "1" && !cronSecret);
+  const userAgent = String(req.headers["user-agent"] || "").toLowerCase();
+  const isVercelHeader = Boolean(
+    process.env.VERCEL && !cronSecret && (req.headers["x-vercel-cron"] === "1" || userAgent.startsWith("vercel-cron/"))
+  );
   if (!isVercelCron && !isAdminAuth && !isVercelHeader) {
     return res.status(403).json({ success: false, error: "No autorizado" });
   }
@@ -9777,7 +9792,7 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
     return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0 });
   }
   try {
-    const pending = await fetchPendingModelPredictions(5);
+    const pending = await fetchPendingModelPredictions(7);
     if (pending.length === 0) {
       return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0 });
     }
@@ -9795,19 +9810,53 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
         }
       }
     }
-    const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 6);
-    const telemetryTargets = pending.filter((r) => r.market.startsWith("corners_") || r.market.startsWith("cards_")).map((r) => ({ espnEventId: normalizeMatchId(r.match_id), matchName: r.match_id }));
-    const finishedPool = await fetchFinishedMatchesForDates(targetDates, false, telemetryTargets);
+    const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 5);
     const byNormId = /* @__PURE__ */ new Map();
-    for (const fin of finishedPool) {
-      const idA = normalizeMatchId(fin.espnEventId);
-      const idB = normalizeMatchId(fin.id);
-      if (idA) byNormId.set(idA, fin);
-      if (idB) byNormId.set(idB, fin);
-    }
+    await Promise.all(
+      targetDates.map(async (dStr) => {
+        const espnDate = dStr.replace(/-/g, "");
+        try {
+          const sbRes = await fetchWithStrictTimeout(
+            `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${espnDate}&limit=300`,
+            { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0" }, timeoutMs: 4500 }
+          );
+          if (!sbRes.ok) return;
+          const sbData = await sbRes.json();
+          const evs = Array.isArray(sbData?.events) ? sbData.events : [];
+          for (const ev of evs) {
+            const st = String(ev?.status?.type?.state || "").toLowerCase();
+            if (st !== "post" && ev?.status?.type?.completed !== true) continue;
+            const comp = ev?.competitions?.[0];
+            if (!comp) continue;
+            const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
+            const homeComp = competitors.find((c) => c.homeAway === "home") || competitors[0];
+            const awayComp = competitors.find((c) => c.homeAway === "away") || competitors[1];
+            if (!homeComp || !awayComp) continue;
+            const hName = String(homeComp?.team?.displayName || homeComp?.team?.name || "Local");
+            const aName = String(awayComp?.team?.displayName || awayComp?.team?.name || "Visitante");
+            const tel = extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, hName, aName, 90, true);
+            const hs = tel?.liveStats?.home;
+            const as = tel?.liveStats?.away;
+            const hasCorners = Boolean(hs && as && (hs.corners !== void 0 || as.corners !== void 0));
+            const hasCards = Boolean(hs && as && (hs.yellowCards !== void 0 || as.yellowCards !== void 0));
+            const normId = normalizeMatchId(String(ev.id || ""));
+            if (!normId) continue;
+            byNormId.set(normId, {
+              homeScore: parseInt(String(homeComp?.score || "0"), 10) || 0,
+              awayScore: parseInt(String(awayComp?.score || "0"), 10) || 0,
+              corners: hasCorners ? (hs.corners || 0) + (as.corners || 0) : null,
+              yellowCards: hasCards ? (hs.yellowCards || 0) + (as.yellowCards || 0) : null,
+              redCards: hasCards ? (hs.redCards || 0) + (as.redCards || 0) : null
+            });
+          }
+        } catch {
+        }
+      })
+    );
     let matchedFinished = 0;
-    let settled = 0;
     let skipped = 0;
+    const wonIds = [];
+    const lostIds = [];
     for (const row of pending) {
       const fin = byNormId.get(normalizeMatchId(row.match_id));
       if (!fin) {
@@ -9820,10 +9869,10 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
         skipped += 1;
         continue;
       }
-      const ok = await updateModelPredictionResult(row.id, outcome);
-      if (ok) settled += 1;
-      else skipped += 1;
+      if (outcome === 1) wonIds.push(row.id);
+      else lostIds.push(row.id);
     }
+    const settled = await updateModelPredictionResultsBatch(wonIds, lostIds);
     return res.json({
       success: true,
       datesChecked: targetDates,

@@ -53,7 +53,8 @@ import {
   upsertModelPredictions,
   fetchRecentModelPredictions,
   fetchPendingModelPredictions,
-  updateModelPredictionResult
+  updateModelPredictionResult,
+  updateModelPredictionResultsBatch
 } from './src/services/supabaseServer';
 import {
   calculateBrierScore,
@@ -2503,7 +2504,12 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
   const cfg = getAdminConfig();
   const adminCred = extractAdminCredential(req);
   const isAdminAuth = isValidAdminPin(adminCred, cfg);
-  const isVercelHeader = Boolean(process.env.VERCEL && req.headers['x-vercel-cron'] === '1' && !cronSecret);
+  const userAgent = String(req.headers['user-agent'] || '').toLowerCase();
+  const isVercelHeader = Boolean(
+    process.env.VERCEL &&
+      !cronSecret &&
+      (req.headers['x-vercel-cron'] === '1' || userAgent.startsWith('vercel-cron/'))
+  );
 
   if (!isVercelCron && !isAdminAuth && !isVercelHeader) {
     return res.status(403).json({ success: false, error: 'No autorizado' });
@@ -2514,12 +2520,12 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
   }
 
   try {
-    const pending = await fetchPendingModelPredictions(5);
+    const pending = await fetchPendingModelPredictions(7);
     if (pending.length === 0) {
       return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0 });
     }
 
-    // Construir fechas objetivo (ayer, hoy y fechas de creación de picks pendientes, máx 6 días)
+    // Construir fechas objetivo (ayer, hoy y fechas de creación de picks pendientes, máx 5 días)
     const dateSet = new Set<string>();
     const nowMs = Date.now();
     for (let offset = 0; offset <= 3; offset++) {
@@ -2534,24 +2540,57 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
         }
       }
     }
-    const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 6);
+    const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 5);
 
-    const telemetryTargets = pending
-      .filter((r) => r.market.startsWith('corners_') || r.market.startsWith('cards_'))
-      .map((r) => ({ espnEventId: normalizeMatchId(r.match_id), matchName: r.match_id }));
-
-    const finishedPool = await fetchFinishedMatchesForDates(targetDates, false, telemetryTargets);
-    const byNormId = new Map<string, NormalizedFinishedMatch>();
-    for (const fin of finishedPool) {
-      const idA = normalizeMatchId(fin.espnEventId);
-      const idB = normalizeMatchId(fin.id);
-      if (idA) byNormId.set(idA, fin);
-      if (idB) byNormId.set(idB, fin);
-    }
+    // Consulta en paralelo solo de fútbol en ESPN (evita timeout de 10s en Vercel Hobby)
+    const byNormId = new Map<string, { homeScore: number; awayScore: number; corners?: number | null; yellowCards?: number | null; redCards?: number | null }>();
+    await Promise.all(
+      targetDates.map(async (dStr) => {
+        const espnDate = dStr.replace(/-/g, '');
+        try {
+          const sbRes = await fetchWithStrictTimeout(
+            `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${espnDate}&limit=300`,
+            { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' }, timeoutMs: 4500 }
+          );
+          if (!sbRes.ok) return;
+          const sbData = await sbRes.json();
+          const evs = Array.isArray(sbData?.events) ? sbData.events : [];
+          for (const ev of evs) {
+            const st = String(ev?.status?.type?.state || '').toLowerCase();
+            if (st !== 'post' && ev?.status?.type?.completed !== true) continue;
+            const comp = ev?.competitions?.[0];
+            if (!comp) continue;
+            const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
+            const homeComp = competitors.find((c: any) => c.homeAway === 'home') || competitors[0];
+            const awayComp = competitors.find((c: any) => c.homeAway === 'away') || competitors[1];
+            if (!homeComp || !awayComp) continue;
+            const hName = String(homeComp?.team?.displayName || homeComp?.team?.name || 'Local');
+            const aName = String(awayComp?.team?.displayName || awayComp?.team?.name || 'Visitante');
+            const tel = extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, hName, aName, 90, true);
+            const hs = tel?.liveStats?.home;
+            const as = tel?.liveStats?.away;
+            const hasCorners = Boolean(hs && as && (hs.corners !== undefined || as.corners !== undefined));
+            const hasCards = Boolean(hs && as && (hs.yellowCards !== undefined || as.yellowCards !== undefined));
+            const normId = normalizeMatchId(String(ev.id || ''));
+            if (!normId) continue;
+            byNormId.set(normId, {
+              homeScore: parseInt(String(homeComp?.score || '0'), 10) || 0,
+              awayScore: parseInt(String(awayComp?.score || '0'), 10) || 0,
+              corners: hasCorners ? (hs.corners || 0) + (as.corners || 0) : null,
+              yellowCards: hasCards ? (hs.yellowCards || 0) + (as.yellowCards || 0) : null,
+              redCards: hasCards ? (hs.redCards || 0) + (as.redCards || 0) : null
+            });
+          }
+        } catch {
+          // ignore individual date error
+        }
+      })
+    );
 
     let matchedFinished = 0;
-    let settled = 0;
     let skipped = 0;
+    const wonIds: number[] = [];
+    const lostIds: number[] = [];
 
     for (const row of pending) {
       const fin = byNormId.get(normalizeMatchId(row.match_id));
@@ -2565,10 +2604,11 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
         skipped += 1;
         continue;
       }
-      const ok = await updateModelPredictionResult(row.id, outcome);
-      if (ok) settled += 1;
-      else skipped += 1;
+      if (outcome === 1) wonIds.push(row.id);
+      else lostIds.push(row.id);
     }
+
+    const settled = await updateModelPredictionResultsBatch(wonIds, lostIds);
 
     return res.json({
       success: true,

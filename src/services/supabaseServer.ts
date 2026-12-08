@@ -3293,11 +3293,12 @@ export async function upsertModelPredictions(rows: ModelPredictionDbInput[]): Pr
       return 0;
     }
 
-    // Captura pasiva de odds_at_close (CLV a $0): si el partido ya existía (>15 min)
-    // y sigue pendiente (actual_result IS NULL), actualizar solo la cuota de cierre más reciente
-    // sin alterar predicted_probability ni odds_at_pick originales.
+    // Captura pasiva de odds_at_close (CLV a $0): solo para mercados 1X2 con cuota real
+    // de bookmaker (evita diluir el CLV con 0.00% de cuotas matemáticas sintéticas como over_1.5).
     const clvCutoffIso = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    const realOddsMarkets = new Set(['1X2_HOME', '1X2_AWAY', '1X2_DRAW']);
     for (const r of payload) {
+      if (!realOddsMarkets.has(r.market)) continue;
       if (!Number.isFinite(r.odds_at_pick) || r.odds_at_pick <= 1.0) continue;
       await client
         .from('model_predictions')
@@ -3372,4 +3373,36 @@ export async function updateModelPredictionResult(id: number, actualResult: 0 | 
   } catch {
     return false;
   }
+}
+
+export async function updateModelPredictionResultsBatch(
+  wonIds: number[],
+  lostIds: number[]
+): Promise<number> {
+  const client = getSupabaseClient();
+  if (!client) return 0;
+
+  let settled = 0;
+  const CHUNK = 200;
+
+  const runChunks = async (ids: number[], outcome: 0 | 1): Promise<void> => {
+    const clean = ids.filter((id) => Number.isFinite(id));
+    for (let i = 0; i < clean.length; i += CHUNK) {
+      const slice = clean.slice(i, i + CHUNK);
+      try {
+        const { error } = await client
+          .from('model_predictions')
+          .update({ actual_result: outcome })
+          .in('id', slice)
+          .is('actual_result', null);
+        if (!error) settled += slice.length;
+      } catch {
+        // ignore chunk error and continue
+      }
+    }
+  };
+
+  if (wonIds.length > 0) await runChunks(wonIds, 1);
+  if (lostIds.length > 0) await runChunks(lostIds, 0);
+  return settled;
 }
