@@ -2546,50 +2546,91 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
     }
     const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 5);
 
-    // Consulta en paralelo solo de fútbol en ESPN (evita timeout de 10s en Vercel Hobby)
+    // Consulta en paralelo de fútbol (y baloncesto solo si hay picks nba_* pendientes)
+    const hasPendingNba = pending.some((r) => String(r.market || '').toLowerCase().startsWith('nba_'));
     const byNormId = new Map<string, { homeScore: number; awayScore: number; corners?: number | null; yellowCards?: number | null; redCards?: number | null }>();
-    await Promise.all(
-      targetDates.map(async (dStr) => {
-        const espnDate = dStr.replace(/-/g, '');
-        try {
-          const sbRes = await fetchWithStrictTimeout(
-            `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${espnDate}&limit=300`,
-            { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' }, timeoutMs: 4500 }
-          );
-          if (!sbRes.ok) return;
-          const sbData = await sbRes.json();
-          const evs = Array.isArray(sbData?.events) ? sbData.events : [];
-          for (const ev of evs) {
-            const st = String(ev?.status?.type?.state || '').toLowerCase();
-            if (st !== 'post' && ev?.status?.type?.completed !== true) continue;
-            const comp = ev?.competitions?.[0];
-            if (!comp) continue;
-            const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
-            const homeComp = competitors.find((c: any) => c.homeAway === 'home') || competitors[0];
-            const awayComp = competitors.find((c: any) => c.homeAway === 'away') || competitors[1];
-            if (!homeComp || !awayComp) continue;
-            const hName = String(homeComp?.team?.displayName || homeComp?.team?.name || 'Local');
-            const aName = String(awayComp?.team?.displayName || awayComp?.team?.name || 'Visitante');
-            const tel = extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, hName, aName, 90, true);
-            const hs = tel?.liveStats?.home;
-            const as = tel?.liveStats?.away;
-            const hasCorners = Boolean(hs && as && (hs.corners !== undefined || as.corners !== undefined));
-            const hasCards = Boolean(hs && as && (hs.yellowCards !== undefined || as.yellowCards !== undefined));
-            const normId = normalizeMatchId(String(ev.id || ''));
-            if (!normId) continue;
-            byNormId.set(normId, {
-              homeScore: parseInt(String(homeComp?.score || '0'), 10) || 0,
-              awayScore: parseInt(String(awayComp?.score || '0'), 10) || 0,
-              corners: hasCorners ? (hs.corners || 0) + (as.corners || 0) : null,
-              yellowCards: hasCards ? (hs.yellowCards || 0) + (as.yellowCards || 0) : null,
-              redCards: hasCards ? (hs.redCards || 0) + (as.redCards || 0) : null
-            });
-          }
-        } catch {
-          // ignore individual date error
+    const fetchTasks: Promise<void>[] = targetDates.map(async (dStr) => {
+      const espnDate = dStr.replace(/-/g, '');
+      try {
+        const sbRes = await fetchWithStrictTimeout(
+          `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${espnDate}&limit=300`,
+          { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' }, timeoutMs: 4500 }
+        );
+        if (!sbRes.ok) return;
+        const sbData = await sbRes.json();
+        const evs = Array.isArray(sbData?.events) ? sbData.events : [];
+        for (const ev of evs) {
+          const st = String(ev?.status?.type?.state || '').toLowerCase();
+          if (st !== 'post' && ev?.status?.type?.completed !== true) continue;
+          const comp = ev?.competitions?.[0];
+          if (!comp) continue;
+          const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
+          const homeComp = competitors.find((c: any) => c.homeAway === 'home') || competitors[0];
+          const awayComp = competitors.find((c: any) => c.homeAway === 'away') || competitors[1];
+          if (!homeComp || !awayComp) continue;
+          const hName = String(homeComp?.team?.displayName || homeComp?.team?.name || 'Local');
+          const aName = String(awayComp?.team?.displayName || awayComp?.team?.name || 'Visitante');
+          const tel = extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, hName, aName, 90, true);
+          const hs = tel?.liveStats?.home;
+          const as = tel?.liveStats?.away;
+          const hasCorners = Boolean(hs && as && (hs.corners !== undefined || as.corners !== undefined));
+          const hasCards = Boolean(hs && as && (hs.yellowCards !== undefined || as.yellowCards !== undefined));
+          const normId = normalizeMatchId(String(ev.id || ''));
+          if (!normId) continue;
+          byNormId.set(normId, {
+            homeScore: parseInt(String(homeComp?.score || '0'), 10) || 0,
+            awayScore: parseInt(String(awayComp?.score || '0'), 10) || 0,
+            corners: hasCorners ? (hs.corners || 0) + (as.corners || 0) : null,
+            yellowCards: hasCards ? (hs.yellowCards || 0) + (as.yellowCards || 0) : null,
+            redCards: hasCards ? (hs.redCards || 0) + (as.redCards || 0) : null
+          });
         }
-      })
-    );
+      } catch {
+        // ignore individual date error
+      }
+    });
+
+    if (hasPendingNba) {
+      const bballLeagues = ['nba', 'mens-college-basketball'];
+      for (const dStr of targetDates.slice(0, 3)) {
+        const espnDate = dStr.replace(/-/g, '');
+        for (const lg of bballLeagues) {
+          fetchTasks.push(
+            (async () => {
+              try {
+                const sbRes = await fetchWithStrictTimeout(
+                  `https://site.api.espn.com/apis/site/v2/sports/basketball/${lg}/scoreboard?dates=${espnDate}&limit=200`,
+                  { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' }, timeoutMs: 4000 }
+                );
+                if (!sbRes.ok) return;
+                const sbData = await sbRes.json();
+                const evs = Array.isArray(sbData?.events) ? sbData.events : [];
+                for (const ev of evs) {
+                  const st = String(ev?.status?.type?.state || '').toLowerCase();
+                  if (st !== 'post' && ev?.status?.type?.completed !== true) continue;
+                  const comp = ev?.competitions?.[0];
+                  if (!comp) continue;
+                  const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
+                  const homeComp = competitors.find((c: any) => c.homeAway === 'home') || competitors[0];
+                  const awayComp = competitors.find((c: any) => c.homeAway === 'away') || competitors[1];
+                  if (!homeComp || !awayComp) continue;
+                  const normId = normalizeMatchId(String(ev.id || ''));
+                  if (!normId || byNormId.has(normId)) continue;
+                  byNormId.set(normId, {
+                    homeScore: parseInt(String(homeComp?.score || '0'), 10) || 0,
+                    awayScore: parseInt(String(awayComp?.score || '0'), 10) || 0
+                  });
+                }
+              } catch {
+                // ignore individual basketball date error
+              }
+            })()
+          );
+        }
+      }
+    }
+
+    await Promise.all(fetchTasks);
 
     let matchedFinished = 0;
     let skipped = 0;

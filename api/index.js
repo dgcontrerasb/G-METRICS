@@ -3346,7 +3346,7 @@ async function fetchPendingModelPredictions(daysBack = 5) {
   const safeDays = Math.min(14, Math.max(1, Math.round(daysBack)));
   const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1e3).toISOString();
   try {
-    const { data, error } = await client.from("model_predictions").select("id, match_id, market, created_at").is("actual_result", null).gte("created_at", cutoffIso).order("created_at", { ascending: true }).limit(500);
+    const { data, error } = await client.from("model_predictions").select("id, match_id, market, created_at").is("actual_result", null).gte("created_at", cutoffIso).order("created_at", { ascending: true }).limit(1e3);
     if (error || !data) return [];
     return data;
   } catch {
@@ -3493,7 +3493,7 @@ function hydrateSentKeys() {
 function persistSentKeys() {
   if (typeof window === "undefined") return;
   try {
-    const recent = Array.from(sentKeysMemory).slice(-400);
+    const recent = Array.from(sentKeysMemory).slice(-1500);
     sessionStorage.setItem(SESSION_SENT_KEY, JSON.stringify(recent));
   } catch {
   }
@@ -3551,6 +3551,26 @@ function mapTopPickMarketKey(analysis) {
   }
   return String(top.id || top.category || "1X2").toLowerCase();
 }
+function enqueueMarketProbability(matchId, market, probPct, explicitOdd) {
+  if (!Number.isFinite(probPct) || probPct <= 0) return;
+  const clampedProb = Math.max(1, Math.min(99, probPct));
+  const computedOdd = Number.isFinite(explicitOdd) && explicitOdd > 1 && explicitOdd <= 100 ? explicitOdd : Math.min(100, Math.max(1.01, 100 / clampedProb));
+  enqueuePrediction({
+    match_id: matchId,
+    market,
+    predicted_probability: Number((clampedProb / 100).toFixed(4)),
+    odds_at_pick: Number(computedOdd.toFixed(2)),
+    odds_at_close: null,
+    actual_result: null
+  });
+}
+function parseRecommendedLineKey(prefix, label) {
+  const clean = String(label || "").toLowerCase();
+  const match = clean.match(/(\d+(?:\.\d+)?)/);
+  if (!match) return null;
+  const dir = clean.includes("menos") || clean.includes("under") ? "under" : "over";
+  return `${prefix}_${dir}_${match[1]}`;
+}
 function recordModelPredictionFromAnalysis(fixture, analysis) {
   if (typeof window === "undefined") return;
   if (!fixture || fixture.status !== "SCHEDULED") return;
@@ -3562,26 +3582,95 @@ function recordModelPredictionFromAnalysis(fixture, analysis) {
     const sideOdd = mo.valueSide === "1" ? mo.bookmakerHomeOdds : mo.valueSide === "2" ? mo.bookmakerAwayOdds : mo.bookmakerDrawOdds;
     const market = mo.valueSide === "1" ? "1X2_HOME" : mo.valueSide === "2" ? "1X2_AWAY" : "1X2_DRAW";
     if (Number.isFinite(sideOdd) && sideOdd > 1 && Number.isFinite(sideProb)) {
-      enqueuePrediction({
-        match_id: matchId,
-        market,
-        predicted_probability: Number((Math.max(1, Math.min(99, sideProb)) / 100).toFixed(4)),
-        odds_at_pick: Number(sideOdd.toFixed(2)),
-        odds_at_close: null,
-        actual_result: null
-      });
+      enqueueMarketProbability(matchId, market, sideProb, sideOdd);
     }
   }
   const top = analysis.verdict?.topSafePick;
   if (top && Number.isFinite(top.probability) && Number.isFinite(top.fairOdd) && top.fairOdd > 1) {
-    enqueuePrediction({
-      match_id: matchId,
-      market: mapTopPickMarketKey(analysis),
-      predicted_probability: Number((Math.max(1, Math.min(99, top.probability)) / 100).toFixed(4)),
-      odds_at_pick: Number(top.fairOdd.toFixed(2)),
-      odds_at_close: null,
-      actual_result: null
-    });
+    enqueueMarketProbability(matchId, mapTopPickMarketKey(analysis), top.probability, top.fairOdd);
+  }
+  const dc = analysis.dixonColes;
+  if (dc) {
+    if (dc.pHomeWin >= dc.pDraw && dc.pHomeWin >= dc.pAwayWin) {
+      enqueueMarketProbability(matchId, "1X2_HOME", dc.pHomeWin, mo?.bookmakerHomeOdds || dc.fairOddsHome);
+    } else if (dc.pAwayWin >= dc.pDraw) {
+      enqueueMarketProbability(matchId, "1X2_AWAY", dc.pAwayWin, mo?.bookmakerAwayOdds || dc.fairOddsAway);
+    } else {
+      enqueueMarketProbability(matchId, "1X2_DRAW", dc.pDraw, mo?.bookmakerDrawOdds || dc.fairOddsDraw);
+    }
+  }
+  const gm = analysis.goalsMarket;
+  if (gm) {
+    enqueueMarketProbability(matchId, "over_1.5", gm.over15);
+    enqueueMarketProbability(matchId, "over_2.5", gm.over25);
+    enqueueMarketProbability(matchId, "under_3.5", gm.under35);
+    if (gm.bttsYes >= gm.bttsNo) {
+      enqueueMarketProbability(matchId, "btts_yes", gm.bttsYes);
+    } else {
+      enqueueMarketProbability(matchId, "btts_no", gm.bttsNo);
+    }
+    if (gm.doubleChance1X >= gm.doubleChanceX2) {
+      enqueueMarketProbability(matchId, "dc_1x", gm.doubleChance1X);
+    } else {
+      enqueueMarketProbability(matchId, "dc_x2", gm.doubleChanceX2);
+    }
+  }
+  const cm = analysis.cornersMarket;
+  if (cm && Number.isFinite(cm.recommendedProb)) {
+    const cornersKey = parseRecommendedLineKey("corners", cm.recommendedLine);
+    if (cornersKey) {
+      enqueueMarketProbability(matchId, cornersKey, cm.recommendedProb, cm.recommendedOdd);
+    }
+  }
+  const rc = analysis.refereeCards;
+  if (rc && Number.isFinite(rc.recommendedCardProb)) {
+    const cardsKey = parseRecommendedLineKey("cards", rc.recommendedCardPick);
+    if (cardsKey) {
+      enqueueMarketProbability(matchId, cardsKey, rc.recommendedCardProb, rc.recommendedCardOdd);
+    }
+  }
+}
+function recordNBAModelPredictionFromAnalysis(fixture, analysis) {
+  if (typeof window === "undefined") return;
+  if (!fixture || fixture.status !== "SCHEDULED") return;
+  const matchId = String(fixture.espnEventId || fixture.id || "").trim();
+  if (!matchId) return;
+  const mo = analysis.marketOdds;
+  if (Number.isFinite(analysis.pHomeWin) && Number.isFinite(analysis.pAwayWin)) {
+    if (analysis.pHomeWin >= analysis.pAwayWin) {
+      enqueueMarketProbability(
+        matchId,
+        "nba_ml_home",
+        analysis.pHomeWin,
+        mo?.bookmakerHomeOdds || mo?.fairHomeOdds
+      );
+    } else {
+      enqueueMarketProbability(
+        matchId,
+        "nba_ml_away",
+        analysis.pAwayWin,
+        mo?.bookmakerAwayOdds || mo?.fairAwayOdds
+      );
+    }
+  }
+  const totalLine = Number.isFinite(mo?.bookmakerTotal) && mo?.bookmakerTotal > 50 ? mo.bookmakerTotal : analysis.fairTotalLine;
+  if (Number.isFinite(totalLine) && totalLine > 50 && Number.isFinite(analysis.overTotalProb) && Number.isFinite(analysis.underTotalProb)) {
+    const lineLabel = Number(totalLine.toFixed(1));
+    if (analysis.overTotalProb >= analysis.underTotalProb) {
+      enqueueMarketProbability(
+        matchId,
+        `nba_over_${lineLabel}`,
+        analysis.overTotalProb,
+        mo?.bookmakerOverOdds
+      );
+    } else {
+      enqueueMarketProbability(
+        matchId,
+        `nba_under_${lineLabel}`,
+        analysis.underTotalProb,
+        mo?.bookmakerUnderOdds
+      );
+    }
   }
 }
 function evaluateModelPredictionOutcome(market, match) {
@@ -3619,6 +3708,14 @@ function evaluateModelPredictionOutcome(market, match) {
     const totalCards = match.yellowCards + (Number.isFinite(match.redCards ?? NaN) ? Number(match.redCards) : 0);
     const line = parseFloat(cardsMatch[2]);
     return cardsMatch[1] === "over" ? totalCards > line ? 1 : 0 : totalCards < line ? 1 : 0;
+  }
+  if (m === "nba_ml_home") return h > a ? 1 : a > h ? 0 : null;
+  if (m === "nba_ml_away") return a > h ? 1 : h > a ? 0 : null;
+  const nbaTotals = m.match(/^nba_(over|under)_(\d+(?:\.\d+)?)$/);
+  if (nbaTotals) {
+    const line = parseFloat(nbaTotals[2]);
+    if (totalGoals === line) return null;
+    return nbaTotals[1] === "over" ? totalGoals > line ? 1 : 0 : totalGoals < line ? 1 : 0;
   }
   return null;
 }
@@ -6332,6 +6429,7 @@ function calculateNBAAnalysis(fixture) {
     analysis: analysisResult,
     timestamp: Date.now()
   });
+  recordNBAModelPredictionFromAnalysis(fixture, analysisResult);
   return analysisResult;
 }
 function extractNBABettingMarketSuggestions(fixture, analysis) {
@@ -9829,48 +9927,86 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
       }
     }
     const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 5);
+    const hasPendingNba = pending.some((r) => String(r.market || "").toLowerCase().startsWith("nba_"));
     const byNormId = /* @__PURE__ */ new Map();
-    await Promise.all(
-      targetDates.map(async (dStr) => {
-        const espnDate = dStr.replace(/-/g, "");
-        try {
-          const sbRes = await fetchWithStrictTimeout(
-            `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${espnDate}&limit=300`,
-            { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0" }, timeoutMs: 4500 }
-          );
-          if (!sbRes.ok) return;
-          const sbData = await sbRes.json();
-          const evs = Array.isArray(sbData?.events) ? sbData.events : [];
-          for (const ev of evs) {
-            const st = String(ev?.status?.type?.state || "").toLowerCase();
-            if (st !== "post" && ev?.status?.type?.completed !== true) continue;
-            const comp = ev?.competitions?.[0];
-            if (!comp) continue;
-            const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
-            const homeComp = competitors.find((c) => c.homeAway === "home") || competitors[0];
-            const awayComp = competitors.find((c) => c.homeAway === "away") || competitors[1];
-            if (!homeComp || !awayComp) continue;
-            const hName = String(homeComp?.team?.displayName || homeComp?.team?.name || "Local");
-            const aName = String(awayComp?.team?.displayName || awayComp?.team?.name || "Visitante");
-            const tel = extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, hName, aName, 90, true);
-            const hs = tel?.liveStats?.home;
-            const as = tel?.liveStats?.away;
-            const hasCorners = Boolean(hs && as && (hs.corners !== void 0 || as.corners !== void 0));
-            const hasCards = Boolean(hs && as && (hs.yellowCards !== void 0 || as.yellowCards !== void 0));
-            const normId = normalizeMatchId(String(ev.id || ""));
-            if (!normId) continue;
-            byNormId.set(normId, {
-              homeScore: parseInt(String(homeComp?.score || "0"), 10) || 0,
-              awayScore: parseInt(String(awayComp?.score || "0"), 10) || 0,
-              corners: hasCorners ? (hs.corners || 0) + (as.corners || 0) : null,
-              yellowCards: hasCards ? (hs.yellowCards || 0) + (as.yellowCards || 0) : null,
-              redCards: hasCards ? (hs.redCards || 0) + (as.redCards || 0) : null
-            });
-          }
-        } catch {
+    const fetchTasks = targetDates.map(async (dStr) => {
+      const espnDate = dStr.replace(/-/g, "");
+      try {
+        const sbRes = await fetchWithStrictTimeout(
+          `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${espnDate}&limit=300`,
+          { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0" }, timeoutMs: 4500 }
+        );
+        if (!sbRes.ok) return;
+        const sbData = await sbRes.json();
+        const evs = Array.isArray(sbData?.events) ? sbData.events : [];
+        for (const ev of evs) {
+          const st = String(ev?.status?.type?.state || "").toLowerCase();
+          if (st !== "post" && ev?.status?.type?.completed !== true) continue;
+          const comp = ev?.competitions?.[0];
+          if (!comp) continue;
+          const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
+          const homeComp = competitors.find((c) => c.homeAway === "home") || competitors[0];
+          const awayComp = competitors.find((c) => c.homeAway === "away") || competitors[1];
+          if (!homeComp || !awayComp) continue;
+          const hName = String(homeComp?.team?.displayName || homeComp?.team?.name || "Local");
+          const aName = String(awayComp?.team?.displayName || awayComp?.team?.name || "Visitante");
+          const tel = extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, hName, aName, 90, true);
+          const hs = tel?.liveStats?.home;
+          const as = tel?.liveStats?.away;
+          const hasCorners = Boolean(hs && as && (hs.corners !== void 0 || as.corners !== void 0));
+          const hasCards = Boolean(hs && as && (hs.yellowCards !== void 0 || as.yellowCards !== void 0));
+          const normId = normalizeMatchId(String(ev.id || ""));
+          if (!normId) continue;
+          byNormId.set(normId, {
+            homeScore: parseInt(String(homeComp?.score || "0"), 10) || 0,
+            awayScore: parseInt(String(awayComp?.score || "0"), 10) || 0,
+            corners: hasCorners ? (hs.corners || 0) + (as.corners || 0) : null,
+            yellowCards: hasCards ? (hs.yellowCards || 0) + (as.yellowCards || 0) : null,
+            redCards: hasCards ? (hs.redCards || 0) + (as.redCards || 0) : null
+          });
         }
-      })
-    );
+      } catch {
+      }
+    });
+    if (hasPendingNba) {
+      const bballLeagues = ["nba", "mens-college-basketball"];
+      for (const dStr of targetDates.slice(0, 3)) {
+        const espnDate = dStr.replace(/-/g, "");
+        for (const lg of bballLeagues) {
+          fetchTasks.push(
+            (async () => {
+              try {
+                const sbRes = await fetchWithStrictTimeout(
+                  `https://site.api.espn.com/apis/site/v2/sports/basketball/${lg}/scoreboard?dates=${espnDate}&limit=200`,
+                  { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0" }, timeoutMs: 4e3 }
+                );
+                if (!sbRes.ok) return;
+                const sbData = await sbRes.json();
+                const evs = Array.isArray(sbData?.events) ? sbData.events : [];
+                for (const ev of evs) {
+                  const st = String(ev?.status?.type?.state || "").toLowerCase();
+                  if (st !== "post" && ev?.status?.type?.completed !== true) continue;
+                  const comp = ev?.competitions?.[0];
+                  if (!comp) continue;
+                  const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
+                  const homeComp = competitors.find((c) => c.homeAway === "home") || competitors[0];
+                  const awayComp = competitors.find((c) => c.homeAway === "away") || competitors[1];
+                  if (!homeComp || !awayComp) continue;
+                  const normId = normalizeMatchId(String(ev.id || ""));
+                  if (!normId || byNormId.has(normId)) continue;
+                  byNormId.set(normId, {
+                    homeScore: parseInt(String(homeComp?.score || "0"), 10) || 0,
+                    awayScore: parseInt(String(awayComp?.score || "0"), 10) || 0
+                  });
+                }
+              } catch {
+              }
+            })()
+          );
+        }
+      }
+    }
+    await Promise.all(fetchTasks);
     let matchedFinished = 0;
     let skipped = 0;
     const wonIds = [];

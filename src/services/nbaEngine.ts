@@ -11,6 +11,7 @@ import {
 } from '../types';
 import { getNBALineupData, sanitizePlayerName } from './lineupService';
 import { normalizeMatchId } from './parlaySinglesLedger';
+import { recordNBAModelPredictionFromAnalysis } from './backtesting';
 import {
   evaluateNBAMultipleAndLogisticRegression,
   shrinkLambdaBayesian,
@@ -653,6 +654,9 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
     analysis: analysisResult,
     timestamp: Date.now()
   });
+
+  // Backtesting silencioso pre-partido (NBA / Baloncesto · costo $0)
+  recordNBAModelPredictionFromAnalysis(fixture, analysisResult);
 
   return analysisResult;
 }

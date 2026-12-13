@@ -3352,7 +3352,7 @@ export async function fetchPendingModelPredictions(daysBack = 5): Promise<Pendin
       .is('actual_result', null)
       .gte('created_at', cutoffIso)
       .order('created_at', { ascending: true })
-      .limit(500);
+      .limit(1000);
     if (error || !data) return [];
     return data as PendingModelPredictionRow[];
   } catch {

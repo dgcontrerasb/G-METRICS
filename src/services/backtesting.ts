@@ -7,7 +7,7 @@
  * `public.model_predictions` vía backend seguro (sin exponer Supabase al front).
  */
 
-import type { MatchAnalysis, MatchFixture } from '../types';
+import type { MatchAnalysis, MatchFixture, NBAAnalysis, NBAMatchFixture } from '../types';
 
 export interface ModelPredictionRecord {
   id?: number;
@@ -182,7 +182,7 @@ function hydrateSentKeys(): void {
 function persistSentKeys(): void {
   if (typeof window === 'undefined') return;
   try {
-    const recent = Array.from(sentKeysMemory).slice(-400);
+    const recent = Array.from(sentKeysMemory).slice(-1500);
     sessionStorage.setItem(SESSION_SENT_KEY, JSON.stringify(recent));
   } catch {
     // ignore storage errors
@@ -249,6 +249,37 @@ function mapTopPickMarketKey(analysis: MatchAnalysis): string {
   return String(top.id || top.category || '1X2').toLowerCase();
 }
 
+function enqueueMarketProbability(
+  matchId: string,
+  market: string,
+  probPct: number,
+  explicitOdd?: number
+): void {
+  if (!Number.isFinite(probPct) || probPct <= 0) return;
+  const clampedProb = Math.max(1, Math.min(99, probPct));
+  const computedOdd =
+    Number.isFinite(explicitOdd) && (explicitOdd as number) > 1.0 && (explicitOdd as number) <= 100
+      ? (explicitOdd as number)
+      : Math.min(100, Math.max(1.01, 100 / clampedProb));
+
+  enqueuePrediction({
+    match_id: matchId,
+    market,
+    predicted_probability: Number((clampedProb / 100).toFixed(4)),
+    odds_at_pick: Number(computedOdd.toFixed(2)),
+    odds_at_close: null,
+    actual_result: null
+  });
+}
+
+function parseRecommendedLineKey(prefix: 'corners' | 'cards', label: string): string | null {
+  const clean = String(label || '').toLowerCase();
+  const match = clean.match(/(\d+(?:\.\d+)?)/);
+  if (!match) return null;
+  const dir = clean.includes('menos') || clean.includes('under') ? 'under' : 'over';
+  return `${prefix}_${dir}_${match[1]}`;
+}
+
 /**
  * Hook de una línea invocado al finalizar `calculateMatchAnalysis`.
  * Solo registra partidos pre-partido (SCHEDULED) sin alterar ningún cálculo.
@@ -263,7 +294,7 @@ export function recordModelPredictionFromAnalysis(
   const matchId = String(fixture.espnEventId || fixture.id || '').trim();
   if (!matchId) return;
 
-  // 1. Si se detectó valor +EV en 1X2 con cuota real de mercado, registrar ese mercado exacto
+  // 1. Si se detectó valor +EV en 1X2 con cuota real de mercado, registrar ese mercado exacto primero
   const mo = analysis.marketOdds;
   if (mo?.valueBetDetected && mo.valueSide) {
     const sideProb =
@@ -282,28 +313,130 @@ export function recordModelPredictionFromAnalysis(
       mo.valueSide === '1' ? '1X2_HOME' : mo.valueSide === '2' ? '1X2_AWAY' : '1X2_DRAW';
 
     if (Number.isFinite(sideOdd) && sideOdd > 1.0 && Number.isFinite(sideProb)) {
-      enqueuePrediction({
-        match_id: matchId,
-        market,
-        predicted_probability: Number((Math.max(1, Math.min(99, sideProb)) / 100).toFixed(4)),
-        odds_at_pick: Number(sideOdd.toFixed(2)),
-        odds_at_close: null,
-        actual_result: null
-      });
+      enqueueMarketProbability(matchId, market, sideProb, sideOdd);
     }
   }
 
   // 2. Registrar también el pick principal recomendado (topSafePick)
   const top = analysis.verdict?.topSafePick;
   if (top && Number.isFinite(top.probability) && Number.isFinite(top.fairOdd) && top.fairOdd > 1.0) {
-    enqueuePrediction({
-      match_id: matchId,
-      market: mapTopPickMarketKey(analysis),
-      predicted_probability: Number((Math.max(1, Math.min(99, top.probability)) / 100).toFixed(4)),
-      odds_at_pick: Number(top.fairOdd.toFixed(2)),
-      odds_at_close: null,
-      actual_result: null
-    });
+    enqueueMarketProbability(matchId, mapTopPickMarketKey(analysis), top.probability, top.fairOdd);
+  }
+
+  // 3. Ganador 1X2 (lado favorito del modelo; usa cuota real si existe, si no fairOdd)
+  const dc = analysis.dixonColes;
+  if (dc) {
+    if (dc.pHomeWin >= dc.pDraw && dc.pHomeWin >= dc.pAwayWin) {
+      enqueueMarketProbability(matchId, '1X2_HOME', dc.pHomeWin, mo?.bookmakerHomeOdds || dc.fairOddsHome);
+    } else if (dc.pAwayWin >= dc.pDraw) {
+      enqueueMarketProbability(matchId, '1X2_AWAY', dc.pAwayWin, mo?.bookmakerAwayOdds || dc.fairOddsAway);
+    } else {
+      enqueueMarketProbability(matchId, '1X2_DRAW', dc.pDraw, mo?.bookmakerDrawOdds || dc.fairOddsDraw);
+    }
+  }
+
+  // 4. Mercados de Goles, BTTS y Doble Oportunidad
+  const gm = analysis.goalsMarket;
+  if (gm) {
+    enqueueMarketProbability(matchId, 'over_1.5', gm.over15);
+    enqueueMarketProbability(matchId, 'over_2.5', gm.over25);
+    enqueueMarketProbability(matchId, 'under_3.5', gm.under35);
+
+    if (gm.bttsYes >= gm.bttsNo) {
+      enqueueMarketProbability(matchId, 'btts_yes', gm.bttsYes);
+    } else {
+      enqueueMarketProbability(matchId, 'btts_no', gm.bttsNo);
+    }
+
+    if (gm.doubleChance1X >= gm.doubleChanceX2) {
+      enqueueMarketProbability(matchId, 'dc_1x', gm.doubleChance1X);
+    } else {
+      enqueueMarketProbability(matchId, 'dc_x2', gm.doubleChanceX2);
+    }
+  }
+
+  // 5. Córners (línea recomendada)
+  const cm = analysis.cornersMarket;
+  if (cm && Number.isFinite(cm.recommendedProb)) {
+    const cornersKey = parseRecommendedLineKey('corners', cm.recommendedLine);
+    if (cornersKey) {
+      enqueueMarketProbability(matchId, cornersKey, cm.recommendedProb, cm.recommendedOdd);
+    }
+  }
+
+  // 6. Tarjetas (línea recomendada)
+  const rc = analysis.refereeCards;
+  if (rc && Number.isFinite(rc.recommendedCardProb)) {
+    const cardsKey = parseRecommendedLineKey('cards', rc.recommendedCardPick);
+    if (cardsKey) {
+      enqueueMarketProbability(matchId, cardsKey, rc.recommendedCardProb, rc.recommendedCardOdd);
+    }
+  }
+}
+
+/**
+ * Hook de una línea invocado al finalizar `calculateNBAAnalysis`.
+ * Solo registra partidos pre-partido (SCHEDULED) de baloncesto sin alterar ningún cálculo.
+ */
+export function recordNBAModelPredictionFromAnalysis(
+  fixture: NBAMatchFixture,
+  analysis: NBAAnalysis
+): void {
+  if (typeof window === 'undefined') return;
+  if (!fixture || fixture.status !== 'SCHEDULED') return;
+
+  const matchId = String(fixture.espnEventId || fixture.id || '').trim();
+  if (!matchId) return;
+
+  const mo = analysis.marketOdds;
+
+  // 1. Ganador (Moneyline favorito)
+  if (Number.isFinite(analysis.pHomeWin) && Number.isFinite(analysis.pAwayWin)) {
+    if (analysis.pHomeWin >= analysis.pAwayWin) {
+      enqueueMarketProbability(
+        matchId,
+        'nba_ml_home',
+        analysis.pHomeWin,
+        mo?.bookmakerHomeOdds || mo?.fairHomeOdds
+      );
+    } else {
+      enqueueMarketProbability(
+        matchId,
+        'nba_ml_away',
+        analysis.pAwayWin,
+        mo?.bookmakerAwayOdds || mo?.fairAwayOdds
+      );
+    }
+  }
+
+  // 2. Total de puntos (Over/Under favorito sobre línea real o justa)
+  const totalLine =
+    Number.isFinite(mo?.bookmakerTotal) && (mo?.bookmakerTotal as number) > 50
+      ? (mo!.bookmakerTotal as number)
+      : analysis.fairTotalLine;
+
+  if (
+    Number.isFinite(totalLine) &&
+    totalLine > 50 &&
+    Number.isFinite(analysis.overTotalProb) &&
+    Number.isFinite(analysis.underTotalProb)
+  ) {
+    const lineLabel = Number(totalLine.toFixed(1));
+    if (analysis.overTotalProb >= analysis.underTotalProb) {
+      enqueueMarketProbability(
+        matchId,
+        `nba_over_${lineLabel}`,
+        analysis.overTotalProb,
+        mo?.bookmakerOverOdds
+      );
+    } else {
+      enqueueMarketProbability(
+        matchId,
+        `nba_under_${lineLabel}`,
+        analysis.underTotalProb,
+        mo?.bookmakerUnderOdds
+      );
+    }
   }
 }
 
@@ -362,6 +495,16 @@ export function evaluateModelPredictionOutcome(
     const totalCards = match.yellowCards + (Number.isFinite(match.redCards ?? NaN) ? Number(match.redCards) : 0);
     const line = parseFloat(cardsMatch[2]);
     return cardsMatch[1] === 'over' ? (totalCards > line ? 1 : 0) : (totalCards < line ? 1 : 0);
+  }
+
+  if (m === 'nba_ml_home') return h > a ? 1 : a > h ? 0 : null;
+  if (m === 'nba_ml_away') return a > h ? 1 : h > a ? 0 : null;
+
+  const nbaTotals = m.match(/^nba_(over|under)_(\d+(?:\.\d+)?)$/);
+  if (nbaTotals) {
+    const line = parseFloat(nbaTotals[2]);
+    if (totalGoals === line) return null; // Push exacto
+    return nbaTotals[1] === 'over' ? (totalGoals > line ? 1 : 0) : totalGoals < line ? 1 : 0;
   }
 
   return null;
