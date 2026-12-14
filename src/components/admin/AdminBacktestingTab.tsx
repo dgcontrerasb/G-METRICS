@@ -13,6 +13,9 @@ interface AdminBacktestingTabProps {
 interface BacktestingApiResponse {
   success: boolean;
   total: number;
+  settledTotal?: number;
+  pendingTotal?: number;
+  status?: 'settled' | 'pending' | 'all';
   limit: number;
   brier: BrierScoreSummary;
   clv: CLVSummary;
@@ -22,17 +25,18 @@ interface BacktestingApiResponse {
 
 export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildAdminHeaders }) => {
   const [limit, setLimit] = useState<number>(100);
+  const [statusFilter, setStatusFilter] = useState<'settled' | 'pending' | 'all'>('settled');
   const [data, setData] = useState<BacktestingApiResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSettling, setIsSettling] = useState<boolean>(false);
   const [settleInfo, setSettleInfo] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const loadSummary = useCallback(async (n: number) => {
+  const loadSummary = useCallback(async (n: number, status: 'settled' | 'pending' | 'all') => {
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(`/api/admin/backtesting/summary?limit=${n}`, {
+      const res = await fetch(`/api/admin/backtesting/summary?limit=${n}&status=${status}`, {
         credentials: 'include',
         headers: buildAdminHeaders()
       });
@@ -65,18 +69,18 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
         setSettleInfo(
           `Liquidación completada: ${json.settled ?? 0} calificados de ${json.pendingChecked ?? 0} pendientes revisados.`
         );
-        await loadSummary(limit);
+        await loadSummary(limit, statusFilter);
       }
     } catch {
       setErrorMsg('Error de red al liquidar partidos terminados.');
     } finally {
       setIsSettling(false);
     }
-  }, [buildAdminHeaders, limit, loadSummary]);
+  }, [buildAdminHeaders, limit, statusFilter, loadSummary]);
 
   useEffect(() => {
-    void loadSummary(limit);
-  }, [limit, loadSummary]);
+    void loadSummary(limit, statusFilter);
+  }, [limit, statusFilter, loadSummary]);
 
   const brier = data?.brier;
   const clv = data?.clv;
@@ -113,7 +117,18 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'settled' | 'pending' | 'all')}
+            className="px-2.5 py-1.5 rounded-xl bg-[#0b0e14] border border-[#30363d] text-xs font-mono text-white focus:outline-none focus:border-[#d9b114]"
+            aria-label="Estado de predicciones"
+          >
+            <option value="settled">Calificados</option>
+            <option value="pending">Pendientes</option>
+            <option value="all">Todos</option>
+          </select>
+
           <select
             value={limit}
             onChange={(e) => setLimit(Number(e.target.value))}
@@ -138,7 +153,7 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
 
           <button
             type="button"
-            onClick={() => void loadSummary(limit)}
+            onClick={() => void loadSummary(limit, statusFilter)}
             disabled={isLoading || isSettling}
             className="px-3 py-1.5 rounded-xl bg-[#0b0e14] hover:bg-[#21262d] border border-[#30363d] text-xs font-semibold text-white flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
           >
@@ -202,10 +217,12 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
             <Database className="w-4 h-4 text-[#d9b114]" />
           </div>
           <div className="text-2xl font-mono font-black tabular-nums text-white">
-            {data?.total ?? 0}
+            {(data?.total ?? 0).toLocaleString('es-CO')}
           </div>
           <p className="text-[11px] text-[#8b949e] mt-1 font-mono">
-            Mostrando últimos {rows.length} registros
+            {data?.settledTotal !== undefined
+              ? `${data.settledTotal.toLocaleString('es-CO')} calificados · ${(data.pendingTotal ?? 0).toLocaleString('es-CO')} pendientes`
+              : `Mostrando últimos ${rows.length} registros`}
           </p>
         </div>
       </div>

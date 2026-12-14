@@ -3316,20 +3316,48 @@ export async function upsertModelPredictions(rows: ModelPredictionDbInput[]): Pr
   }
 }
 
-export async function fetchRecentModelPredictions(limit = 100): Promise<any[]> {
+export type ModelPredictionStatusFilter = 'all' | 'settled' | 'pending';
+
+export async function fetchRecentModelPredictions(
+  limit = 100,
+  status: ModelPredictionStatusFilter = 'all'
+): Promise<any[]> {
   const client = getSupabaseClient();
   if (!client) return [];
   const safeLimit = Math.min(500, Math.max(10, Math.round(limit)));
   try {
-    const { data, error } = await client
+    let query = client
       .from('model_predictions')
-      .select('id, match_id, market, predicted_probability, odds_at_pick, odds_at_close, actual_result, created_at')
+      .select('id, match_id, market, predicted_probability, odds_at_pick, odds_at_close, actual_result, created_at');
+    if (status === 'settled') {
+      query = query.not('actual_result', 'is', null);
+    } else if (status === 'pending') {
+      query = query.is('actual_result', null);
+    }
+    const { data, error } = await query
       .order('created_at', { ascending: false })
       .limit(safeLimit);
     if (error || !data) return [];
     return data;
   } catch {
     return [];
+  }
+}
+
+export async function fetchModelPredictionCounts(): Promise<{ total: number; settled: number; pending: number }> {
+  const client = getSupabaseClient();
+  if (!client) return { total: 0, settled: 0, pending: 0 };
+  try {
+    const [totalRes, settledRes] = await Promise.all([
+      client.from('model_predictions').select('id', { count: 'exact', head: true }),
+      client.from('model_predictions').select('id', { count: 'exact', head: true }).not('actual_result', 'is', null)
+    ]);
+    const total = totalRes.count ?? 0;
+    const settled = settledRes.count ?? 0;
+    const pending = Math.max(0, total - settled);
+    return { total, settled, pending };
+  } catch {
+    return { total: 0, settled: 0, pending: 0 };
   }
 }
 

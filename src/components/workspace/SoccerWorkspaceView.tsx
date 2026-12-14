@@ -574,11 +574,7 @@ export const SoccerWorkspaceView: React.FC<SoccerWorkspaceViewProps> = React.mem
               analysesMap={analysesMap}
               selectedFixtureIds={selectedFixtureIds}
               expandedCardIds={expandedCardIds}
-              isGroupCollapsed={
-                Boolean(searchQuery.trim()) || selectedLeague !== 'ALL' || groupedFilteredFixtures.length === 1
-                  ? false
-                  : collapsedGroupKeys.has(group.key)
-              }
+              isGroupCollapsed={collapsedGroupKeys.has(group.key)}
               viewMode={viewMode}
               isLightweightMode={isLightweightMode}
               densityView={densityView}

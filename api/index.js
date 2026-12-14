@@ -3328,16 +3328,38 @@ async function upsertModelPredictions(rows) {
     return 0;
   }
 }
-async function fetchRecentModelPredictions(limit = 100) {
+async function fetchRecentModelPredictions(limit = 100, status = "all") {
   const client = getSupabaseClient();
   if (!client) return [];
   const safeLimit = Math.min(500, Math.max(10, Math.round(limit)));
   try {
-    const { data, error } = await client.from("model_predictions").select("id, match_id, market, predicted_probability, odds_at_pick, odds_at_close, actual_result, created_at").order("created_at", { ascending: false }).limit(safeLimit);
+    let query = client.from("model_predictions").select("id, match_id, market, predicted_probability, odds_at_pick, odds_at_close, actual_result, created_at");
+    if (status === "settled") {
+      query = query.not("actual_result", "is", null);
+    } else if (status === "pending") {
+      query = query.is("actual_result", null);
+    }
+    const { data, error } = await query.order("created_at", { ascending: false }).limit(safeLimit);
     if (error || !data) return [];
     return data;
   } catch {
     return [];
+  }
+}
+async function fetchModelPredictionCounts() {
+  const client = getSupabaseClient();
+  if (!client) return { total: 0, settled: 0, pending: 0 };
+  try {
+    const [totalRes, settledRes] = await Promise.all([
+      client.from("model_predictions").select("id", { count: "exact", head: true }),
+      client.from("model_predictions").select("id", { count: "exact", head: true }).not("actual_result", "is", null)
+    ]);
+    const total = totalRes.count ?? 0;
+    const settled = settledRes.count ?? 0;
+    const pending = Math.max(0, total - settled);
+    return { total, settled, pending };
+  } catch {
+    return { total: 0, settled: 0, pending: 0 };
   }
 }
 async function fetchPendingModelPredictions(daysBack = 5) {
@@ -9874,12 +9896,20 @@ app.get("/api/admin/backtesting/summary", async (req, res) => {
   clearAuthFailures(req);
   try {
     const limit = Math.min(500, Math.max(10, parseInt(String(req.query.limit || "100"), 10) || 100));
-    const predictions = await fetchRecentModelPredictions(limit);
+    const rawStatus = String(req.query.status || "settled").toLowerCase();
+    const status = rawStatus === "pending" || rawStatus === "all" ? rawStatus : "settled";
+    const [predictions, counts] = await Promise.all([
+      fetchRecentModelPredictions(limit, status),
+      fetchModelPredictionCounts()
+    ]);
     const brier = calculateBrierScore(predictions);
     const clv = calculateCLV(predictions);
     return res.json({
       success: true,
-      total: predictions.length,
+      total: counts.total,
+      settledTotal: counts.settled,
+      pendingTotal: counts.pending,
+      status,
       limit,
       brier,
       clv,

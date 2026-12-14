@@ -631,15 +631,15 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
           <div className="flex items-center justify-between gap-2">
             <div
               onClick={onSecretAdminLogoClick}
-              className="flex items-center gap-2 min-w-0 select-none cursor-pointer group"
+              className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden select-none cursor-pointer group"
               title="G METRICS · La Ciencia Detrás de la Victoria"
             >
               <SportStatsLogo size="md" activeSport={activeSport} withGlow={true} />
-              <div className="min-w-0 flex flex-col justify-center">
-                <span className="gmetrics-brand-title text-[14px] leading-none block whitespace-nowrap">
+              <div className="min-w-0 flex-1 flex flex-col justify-center overflow-hidden">
+                <span className="gmetrics-brand-title text-[14px] leading-none block truncate">
                   G METRICS
                 </span>
-                <span className="text-[6.8px] font-bold uppercase tracking-tight text-[#8b949e] group-hover:text-white/90 transition-colors block whitespace-nowrap leading-none mt-1">
+                <span className="text-[8px] font-bold uppercase tracking-tight text-[#8b949e] group-hover:text-white/90 transition-colors block truncate leading-none mt-1">
                   LA CIENCIA DETRÁS DE LA VICTORIA ({activeSport === 'NBA' ? 'Baloncesto' : 'Fútbol'})
                 </span>
               </div>

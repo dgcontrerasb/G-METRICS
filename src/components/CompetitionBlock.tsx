@@ -149,7 +149,7 @@ export const CompetitionBlock: React.FC<CompetitionBlockProps> = ({
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 min-w-0 flex-nowrap">
-              <h3 className="text-[11px] sm:text-xs font-sans font-extrabold uppercase tracking-[0.09em] text-[var(--text-primary)] truncate">
+              <h3 className="text-xs sm:text-sm font-sans font-extrabold uppercase tracking-[0.07em] text-[var(--text-primary)] truncate">
                 {displayTitle}
               </h3>
               <span className="text-[#30363d] shrink-0" aria-hidden="true">·</span>

@@ -52,6 +52,7 @@ import {
   buildCanonicalSingleId,
   upsertModelPredictions,
   fetchRecentModelPredictions,
+  fetchModelPredictionCounts,
   fetchPendingModelPredictions,
   updateModelPredictionResult,
   updateModelPredictionResultsBatch,
@@ -2481,12 +2482,20 @@ app.get('/api/admin/backtesting/summary', async (req, res) => {
 
   try {
     const limit = Math.min(500, Math.max(10, parseInt(String(req.query.limit || '100'), 10) || 100));
-    const predictions = await fetchRecentModelPredictions(limit);
+    const rawStatus = String(req.query.status || 'settled').toLowerCase();
+    const status = rawStatus === 'pending' || rawStatus === 'all' ? rawStatus : 'settled';
+    const [predictions, counts] = await Promise.all([
+      fetchRecentModelPredictions(limit, status),
+      fetchModelPredictionCounts()
+    ]);
     const brier = calculateBrierScore(predictions);
     const clv = calculateCLV(predictions);
     return res.json({
       success: true,
-      total: predictions.length,
+      total: counts.total,
+      settledTotal: counts.settled,
+      pendingTotal: counts.pending,
+      status,
       limit,
       brier,
       clv,

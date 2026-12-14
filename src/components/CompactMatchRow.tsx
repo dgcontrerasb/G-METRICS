@@ -272,7 +272,7 @@ export const CompactMatchRow: React.FC<CompactMatchRowProps> = React.memo(({
             {/* Columna 1: Local (Alineado a la derecha hacia el centro) */}
             <div className="flex items-center justify-end gap-1.5 min-w-0 text-right">
               <span
-                className="font-sans font-medium text-xs sm:text-[13px] tracking-tight text-white truncate"
+                className="font-sans font-semibold text-[13.5px] sm:text-[15px] tracking-tight text-white truncate"
                 title={homeTeam.name}
               >
                 {formatCompactTeamName(homeTeam.name)}
@@ -291,7 +291,7 @@ export const CompactMatchRow: React.FC<CompactMatchRowProps> = React.memo(({
             </div>
 
             {/* Columna 2: Marcador Central Simétrico (editorial tabular sin caja) */}
-            <div className="px-2 py-0.5 font-mono tabular-nums font-bold text-xs sm:text-sm shrink-0 whitespace-nowrap text-center min-w-[44px] flex items-center justify-center gap-1">
+            <div className="px-2 py-0.5 font-mono tabular-nums font-bold text-sm sm:text-base shrink-0 whitespace-nowrap text-center min-w-[44px] flex items-center justify-center gap-1">
               {isLive || isFinished || isSuspended ? (
                 <>
                   <span className={isLive && !isSuspended ? 'text-rose-400 font-bold' : 'text-white'}>
@@ -322,7 +322,7 @@ export const CompactMatchRow: React.FC<CompactMatchRowProps> = React.memo(({
                 />
               ) : null}
               <span
-                className="font-sans font-medium text-xs sm:text-[13px] tracking-tight text-white truncate"
+                className="font-sans font-semibold text-[13.5px] sm:text-[15px] tracking-tight text-white truncate"
                 title={awayTeam.name}
               >
                 {formatCompactTeamName(awayTeam.name)}
