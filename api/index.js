@@ -11828,6 +11828,7 @@ app.get("/api/auth/session", async (req, res) => {
   let latestExpiresAt = session.expiresAt;
   let latestRole = session.role;
   let latestUsername = session.username;
+  let latestDisplayName = void 0;
   let isSuspended = false;
   let inactivePurged = false;
   const cfg = getAdminConfig();
@@ -11836,7 +11837,7 @@ app.get("/api/auth/session", async (req, res) => {
     try {
       const client = getSupabaseClient();
       if (client) {
-        const { data: dbUser } = await client.from("sportstats_users").select("expires_at, role, status, username, last_active_at, created_at, plan_type").eq("id", session.sub).maybeSingle();
+        const { data: dbUser } = await client.from("sportstats_users").select("expires_at, role, status, username, display_name, last_active_at, created_at, plan_type").eq("id", session.sub).maybeSingle();
         if (!dbUser) {
           isSuspended = true;
         } else if (dbUser.status === "suspended" || dbUser.status === "deleted") {
@@ -11856,6 +11857,7 @@ app.get("/api/auth/session", async (req, res) => {
             latestExpiresAt = dbUser.expires_at ? Number(dbUser.expires_at) : null;
             latestRole = dbUser.role || session.role;
             if (dbUser.username) latestUsername = dbUser.username;
+            if (dbUser.display_name) latestDisplayName = dbUser.display_name;
             touchUserLastActiveIfStale(session.sub, dbUser.last_active_at, nowMs);
           }
         }
@@ -11898,6 +11900,7 @@ app.get("/api/auth/session", async (req, res) => {
     user: {
       id: session.sub,
       username: latestUsername,
+      displayName: latestDisplayName || latestUsername,
       role: latestRole,
       deviceId: session.deviceId,
       isVip,
@@ -13005,6 +13008,16 @@ app.post("/api/admin/parlays-singles/purge", async (req, res) => {
   }
 });
 var ADMIN_USER_FEEDBACK_CACHE_KEY = "__admin_user_feedback_v1__";
+function extractTruncatedUserIdPrefix(raw) {
+  const s = String(raw || "");
+  const match = s.match(/"id"\s*:\s*"([a-zA-Z0-9_-]{6,64})/);
+  return match ? match[1] : null;
+}
+function isGenericFeedbackIdentity(u, n) {
+  const cleanU = String(u || "").trim().toLowerCase();
+  const cleanN = String(n || "").trim().toLowerCase();
+  return !cleanU || cleanU === "usuario" || cleanU.startsWith("{") || cleanU.includes('"id":') || !cleanN || cleanN === "usuario" || cleanN === "usuario registrado" || cleanN.startsWith("{") || cleanN.includes('"id":');
+}
 function cleanFeedbackUserIdentity(rawUser, rawName) {
   let u = String(rawUser || "usuario").trim();
   let n = String(rawName || u).trim();
@@ -13042,32 +13055,150 @@ function normalizeFeedbackList(items) {
     return it;
   });
 }
-async function loadUserFeedbackList() {
-  const cached = getCacheItem(ADMIN_USER_FEEDBACK_CACHE_KEY);
-  if (cached && Array.isArray(cached.data)) {
-    return normalizeFeedbackList(cached.data);
+async function resolveFeedbackUsersFromDb(rawItems) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    return { items: [], recoveredAny: false };
+  }
+  const needsLookup = rawItems.some((it) => {
+    if (!it || typeof it !== "object") return false;
+    if (!isGenericFeedbackIdentity(it.u, it.n)) return false;
+    return Boolean(
+      it.uid || it.did || extractTruncatedUserIdPrefix(it.u) || extractTruncatedUserIdPrefix(it.n)
+    );
+  });
+  if (!needsLookup || !isSupabaseConfigured()) {
+    return { items: normalizeFeedbackList(rawItems), recoveredAny: false };
+  }
+  let dbUsers = [];
+  try {
+    const client = getSupabaseClient();
+    if (client) {
+      const { data } = await client.from("sportstats_users").select("id, username, display_name, email, bound_device_id");
+      if (Array.isArray(data)) dbUsers = data;
+    }
+  } catch {
+    return { items: normalizeFeedbackList(rawItems), recoveredAny: false };
+  }
+  if (dbUsers.length === 0) {
+    return { items: normalizeFeedbackList(rawItems), recoveredAny: false };
+  }
+  let recoveredAny = false;
+  const resolved = rawItems.map((it) => {
+    if (!it || typeof it !== "object") return it;
+    if (!isGenericFeedbackIdentity(it.u, it.n)) return it;
+    let matched;
+    if (it.uid) {
+      matched = dbUsers.find((usr) => String(usr.id) === String(it.uid));
+    }
+    if (!matched) {
+      const prefix = extractTruncatedUserIdPrefix(it.u) || extractTruncatedUserIdPrefix(it.n);
+      if (prefix) {
+        const candidates = dbUsers.filter((usr) => String(usr.id).toLowerCase().startsWith(prefix.toLowerCase()));
+        if (candidates.length === 1) {
+          matched = candidates[0];
+        }
+      }
+    }
+    if (!matched && it.did) {
+      const targetDev = String(it.did).toUpperCase().trim();
+      const candidates = dbUsers.filter((usr) => String(usr.bound_device_id || "").toUpperCase().trim() === targetDev);
+      if (candidates.length === 1) {
+        matched = candidates[0];
+      }
+    }
+    if (matched) {
+      const realUser = matched.username || matched.email || "usuario";
+      const realName = matched.display_name || matched.username || matched.email || "Usuario";
+      const { cleanUser: cleanUser2, cleanName: cleanName2 } = cleanFeedbackUserIdentity(realUser, realName);
+      recoveredAny = true;
+      return {
+        ...it,
+        u: cleanUser2,
+        n: cleanName2,
+        uid: matched.id
+      };
+    }
+    const { cleanUser, cleanName } = cleanFeedbackUserIdentity(it.u, it.n);
+    return { ...it, u: cleanUser, n: cleanName };
+  });
+  return { items: resolved, recoveredAny };
+}
+async function loadUserFeedbackList(forceRemote = false) {
+  if (!forceRemote) {
+    const cached = getCacheItem(ADMIN_USER_FEEDBACK_CACHE_KEY);
+    if (cached && Array.isArray(cached.data)) {
+      return normalizeFeedbackList(cached.data);
+    }
   }
   if (isSupabaseConfigured()) {
     const remote = await loadPermanentFeedbackList();
     if (remote && Array.isArray(remote)) {
-      const normalized = normalizeFeedbackList(remote);
-      setCacheItem(ADMIN_USER_FEEDBACK_CACHE_KEY, normalized);
-      return normalized;
+      const { items: resolved, recoveredAny } = await resolveFeedbackUsersFromDb(remote);
+      setCacheItem(ADMIN_USER_FEEDBACK_CACHE_KEY, resolved);
+      if (recoveredAny) {
+        await savePermanentFeedbackList(resolved);
+      }
+      return resolved;
     }
   }
   return [];
 }
 app.post("/api/feedback", dataRateLimitMiddleware, async (req, res) => {
   try {
-    const { username, displayName, rating, category, comment } = req.body || {};
+    const { username, displayName, rating, category, comment, deviceId } = req.body || {};
     const numRating = Math.min(5, Math.max(1, Math.round(Number(rating) || 5)));
-    const { cleanUser, cleanName } = cleanFeedbackUserIdentity(username, displayName);
+    let resolvedUserId;
+    let resolvedUsername = username;
+    let resolvedDisplayName = displayName;
+    const cleanDevice = deviceId ? sanitizeText(String(deviceId), 48).toUpperCase() : "";
+    const session = req.userSession || extractSessionFromRequest(req);
+    if (session && session.sub) {
+      resolvedUserId = session.sub;
+      if (session.username && String(session.username).toLowerCase() !== "usuario") {
+        resolvedUsername = session.username;
+      }
+      if (session.sub === "admin-owner") {
+        resolvedUsername = session.username || "admin";
+        resolvedDisplayName = "Administrador";
+      } else if (isSupabaseConfigured()) {
+        try {
+          const client = getSupabaseClient();
+          if (client) {
+            const { data: dbUser } = await client.from("sportstats_users").select("id, username, display_name, email").eq("id", session.sub).maybeSingle();
+            if (dbUser) {
+              resolvedUserId = dbUser.id;
+              resolvedUsername = dbUser.username || dbUser.email || resolvedUsername;
+              resolvedDisplayName = dbUser.display_name || dbUser.username || dbUser.email || resolvedDisplayName;
+            }
+          }
+        } catch {
+        }
+      }
+    }
+    const prelim = cleanFeedbackUserIdentity(resolvedUsername, resolvedDisplayName);
+    if (isSupabaseConfigured() && cleanDevice && (prelim.cleanUser === "usuario" || prelim.cleanName.toLowerCase() === "usuario")) {
+      try {
+        const client = getSupabaseClient();
+        if (client) {
+          const { data: devUser } = await client.from("sportstats_users").select("id, username, display_name, email").eq("bound_device_id", cleanDevice).maybeSingle();
+          if (devUser) {
+            resolvedUserId = devUser.id;
+            resolvedUsername = devUser.username || devUser.email || resolvedUsername;
+            resolvedDisplayName = devUser.display_name || devUser.username || devUser.email || resolvedDisplayName;
+          }
+        }
+      } catch {
+      }
+    }
+    const { cleanUser, cleanName } = cleanFeedbackUserIdentity(resolvedUsername, resolvedDisplayName);
     const cleanCat = sanitizeText(String(category || "General"), 40) || "General";
     const cleanMsg = sanitizeText(String(comment || ""), 250);
     const newItem = {
       id: `fb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       u: cleanUser,
       n: cleanName,
+      ...resolvedUserId ? { uid: sanitizeText(String(resolvedUserId), 64) } : {},
+      ...cleanDevice ? { did: cleanDevice } : {},
       r: numRating,
       c: cleanCat,
       m: cleanMsg,
@@ -13094,7 +13225,7 @@ app.get("/api/admin/feedback", async (req, res) => {
   }
   clearAuthFailures(req);
   try {
-    const list = await loadUserFeedbackList();
+    const list = await loadUserFeedbackList(true);
     return res.json({ success: true, items: list });
   } catch {
     return res.status(500).json({ success: false, error: "Error al consultar calificaciones" });

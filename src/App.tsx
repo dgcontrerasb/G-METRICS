@@ -407,12 +407,22 @@ export default function App() {
           // Sincronizar inmediatamente localStorage para componentes legacy
           try {
             const rawUser = localStorage.getItem('sportstats_auth_user');
-            if (rawUser) {
-              const u = JSON.parse(rawUser);
-              u.expiresAt = exp;
-              u.isPro = isVip;
-              u.role = sessionData.user.role;
-              localStorage.setItem('sportstats_auth_user', JSON.stringify(u));
+            const existing = rawUser ? JSON.parse(rawUser) : {};
+            const resolvedUsername = sessionData.user.username || existing.username || '';
+            const resolvedDisplayName =
+              sessionData.user.displayName || existing.displayName || resolvedUsername;
+            const syncedUser = {
+              ...existing,
+              id: sessionData.user.id || existing.id,
+              username: resolvedUsername,
+              displayName: resolvedDisplayName,
+              expiresAt: exp,
+              isPro: isVip,
+              role: sessionData.user.role
+            };
+            localStorage.setItem('sportstats_auth_user', JSON.stringify(syncedUser));
+            if (resolvedDisplayName) {
+              localStorage.setItem('sportstats_client_name', resolvedDisplayName);
             }
           } catch {
             // ignore

@@ -139,9 +139,20 @@ export const UserFeedbackWidget: React.FC<UserFeedbackWidgetProps> = ({
     const categoryObj = QUICK_CATEGORIES.find((c) => c.id === category);
 
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      try {
+        const jwt =
+          localStorage.getItem('sportstats_session_jwt') ||
+          sessionStorage.getItem('sportstats_session_jwt');
+        if (jwt) headers['Authorization'] = `Bearer ${jwt}`;
+      } catch {
+        // ignore
+      }
+
       const res = await fetch('/api/feedback', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers,
         body: JSON.stringify({
           username,
           displayName,

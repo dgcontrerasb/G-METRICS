@@ -37,13 +37,15 @@ function formatFeedbackIdentity(u: string, n?: string): { name: string; username
     }
   }
 
-  if (!cleanName || cleanName === 'usuario') {
-    cleanName = cleanUser && cleanUser !== 'usuario' ? cleanUser : 'Usuario Registrado';
+  const isGenericUser = !cleanUser || cleanUser.toLowerCase() === 'usuario';
+  const isGenericName = !cleanName || cleanName.toLowerCase() === 'usuario';
+
+  if (isGenericName) {
+    cleanName = !isGenericUser ? cleanUser : 'Usuario Registrado';
   }
 
   const showUsername =
-    cleanUser &&
-    cleanUser !== 'usuario' &&
+    !isGenericUser &&
     cleanUser.toLowerCase() !== cleanName.toLowerCase()
       ? cleanUser
       : null;
