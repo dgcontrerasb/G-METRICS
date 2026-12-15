@@ -18,6 +18,11 @@ coverage/
 # Archivos de configuración privada de Admin y base de licencias local
 admin_config.json
 licenses_db.json
+sportstats_users_db.json
+sportstats_deleted_users.json
+
+# Contenido audiovisual y proyectos externos a la app web (NUNCA subir a Git)
+motion-video/
 
 # Adjuntos temporales y archivos de sistema operativo
 public/assets/aistudio/
