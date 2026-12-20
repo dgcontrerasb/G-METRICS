@@ -1144,18 +1144,19 @@ export function extractMatchBettingMarketSuggestions(
     category: BetMarketCategory,
     label: string,
     probRaw: number, // 0 - 1
-    edgeBoost: number = 0.04
+    realOdd?: number
   ) => {
-    // Solo considerar selecciones con probabilidad estadísticamente sólida (> 48%)
-    if (probRaw <= 0.48 || probRaw > 0.95) return;
+    // Solo considerar selecciones con probabilidad estadísticamente sólida (> 55%)
+    if (probRaw <= 0.55 || probRaw > 0.95) return;
     const impliedProb = Number(probRaw.toFixed(3));
     const fairOdd = 1 / impliedProb;
-    // Cuota ofrecida estimada en casas colombianas con valor esperado positivo (+EV)
-    const odds = Number(Math.max(1.30, Number((fairOdd * (1 + edgeBoost)).toFixed(2))));
+    const hasRealOdd = typeof realOdd === 'number' && Number.isFinite(realOdd) && realOdd >= 1.22 && realOdd <= 10;
+    // Sin piso artificial 1.30 ni +EV inventado: usar cuota real si existe o cuota justa del modelo
+    const odds = hasRealOdd ? Number(realOdd.toFixed(2)) : Number(fairOdd.toFixed(2));
     const expectedValue = Number(((impliedProb * odds) - 1).toFixed(3));
 
-    // REGLA 4: Solo seleccionar eventos con cuotas individuales >= 1.30 y con +EV
-    if (odds >= 1.30 && expectedValue > 0) {
+    // Solo incluir patas con cuota usable >= 1.24 (y si hay cuota real, exigir que no sea -EV severo)
+    if (odds >= 1.24 && (!hasRealOdd || expectedValue >= -0.02)) {
       candidates.push({
         fixtureId: fixture.id,
         matchName,
@@ -1171,64 +1172,48 @@ export function extractMatchBettingMarketSuggestions(
     }
   };
 
-  // 1. MERCADO 1X2 (Solo favoritos claros con respaldo estructural xG; sin monedas al aire de 48-50%)
-  if (dixonColes.pHomeWin >= 64 && dixonColes.lambdaHome - dixonColes.lambdaAway >= 0.55) {
-    addCandidate(BetMarketCategory.ONE_X_TWO, `Gana ${homeShort} (1)`, dixonColes.pHomeWin / 100, 0.045);
-  }
-  if (dixonColes.pAwayWin >= 62 && dixonColes.lambdaAway - dixonColes.lambdaHome >= 0.55) {
-    addCandidate(BetMarketCategory.ONE_X_TWO, `Gana ${awayShort} (2)`, dixonColes.pAwayWin / 100, 0.045);
-  }
-
-  // 2. MERCADO DOUBLE_CHANCE (Doble Oportunidad — núcleo de alta estabilidad en parlays)
-  if (goalsMarket.doubleChance1X >= 73) {
-    addCandidate(BetMarketCategory.DOUBLE_CHANCE, `${homeShort} o Empate (1X)`, goalsMarket.doubleChance1X / 100, 0.04);
-  }
-  if (goalsMarket.doubleChanceX2 >= 73) {
-    addCandidate(BetMarketCategory.DOUBLE_CHANCE, `Empate o ${awayShort} (X2)`, goalsMarket.doubleChanceX2 / 100, 0.04);
+  // 1. MERCADO 1X2 (Solo local claro con cuota real de mercado — 100% en auditoría real; se excluyen 1X2 sintéticos 50%)
+  const realHomeOdd = fixture.externalOdds?.homeOdds;
+  if (
+    typeof realHomeOdd === 'number' &&
+    Number.isFinite(realHomeOdd) &&
+    realHomeOdd >= 1.28 &&
+    dixonColes.pHomeWin >= 68 &&
+    dixonColes.lambdaHome - dixonColes.lambdaAway >= 0.65
+  ) {
+    addCandidate(BetMarketCategory.ONE_X_TWO, `Gana ${homeShort} (1)`, dixonColes.pHomeWin / 100, realHomeOdd);
   }
 
-  // 3. MERCADO TOTAL_GOALS (Solo líneas elásticas de alta probabilidad: Over 1.5 y Under 3.5; Over/Under 2.5 solo si >= 65%)
-  if (goalsMarket.over15 >= 74 && dixonColes.totalXG >= 2.45) {
-    addCandidate(BetMarketCategory.TOTAL_GOALS, `Más de 1.5 Goles`, goalsMarket.over15 / 100, 0.04);
+  // 2. MERCADO DOUBLE_CHANCE (Doble Oportunidad — 83.3% real en auditoría de parlays)
+  if (goalsMarket.doubleChance1X >= 74) {
+    addCandidate(BetMarketCategory.DOUBLE_CHANCE, `${homeShort} o Empate (1X)`, goalsMarket.doubleChance1X / 100);
+  }
+  if (goalsMarket.doubleChanceX2 >= 74) {
+    addCandidate(BetMarketCategory.DOUBLE_CHANCE, `Empate o ${awayShort} (X2)`, goalsMarket.doubleChanceX2 / 100);
+  }
+
+  // 3. MERCADO TOTAL_GOALS (82.5% real en auditoría de parlays; priorizamos líneas elásticas y Over 2.5 muy marcado)
+  if (goalsMarket.over15 >= 76 && dixonColes.totalXG >= 2.50) {
+    addCandidate(BetMarketCategory.TOTAL_GOALS, `Más de 1.5 Goles`, goalsMarket.over15 / 100);
   }
   const probUnder35 = goalsMarket.under35 || (100 - (goalsMarket.over35 || 25));
-  if (probUnder35 >= 76 && dixonColes.totalXG <= 2.65) {
-    addCandidate(BetMarketCategory.TOTAL_GOALS, `Menos de 3.5 Goles`, probUnder35 / 100, 0.04);
+  if (probUnder35 >= 79 && dixonColes.totalXG <= 2.50) {
+    addCandidate(BetMarketCategory.TOTAL_GOALS, `Menos de 3.5 Goles`, probUnder35 / 100);
   }
-  if (goalsMarket.over25 >= 65 && dixonColes.totalXG >= 2.95) {
-    addCandidate(BetMarketCategory.TOTAL_GOALS, `Más de 2.5 Goles`, goalsMarket.over25 / 100, 0.048);
+  if (goalsMarket.over25 >= 68 && dixonColes.totalXG >= 3.10) {
+    addCandidate(BetMarketCategory.TOTAL_GOALS, `Más de 2.5 Goles`, goalsMarket.over25 / 100);
   }
-  if (goalsMarket.under25 >= 65 && dixonColes.totalXG <= 2.05) {
-    addCandidate(BetMarketCategory.TOTAL_GOALS, `Menos de 2.5 Goles`, goalsMarket.under25 / 100, 0.045);
-  }
-
-  // 4. MERCADO BTTS (Solo con convicción excepcional >= 67%, nunca 53%)
-  if (goalsMarket.bttsYes >= 67 && dixonColes.totalXG >= 2.85) {
-    addCandidate(BetMarketCategory.BTTS, `Ambos Marcan: Sí`, goalsMarket.bttsYes / 100, 0.045);
-  }
-  if (goalsMarket.bttsNo >= 68 && dixonColes.totalXG <= 2.00) {
-    addCandidate(BetMarketCategory.BTTS, `Ambos Marcan: No`, goalsMarket.bttsNo / 100, 0.045);
+  if (goalsMarket.under25 >= 68 && dixonColes.totalXG <= 1.95) {
+    addCandidate(BetMarketCategory.TOTAL_GOALS, `Menos de 2.5 Goles`, goalsMarket.under25 / 100);
   }
 
-  // 5. MERCADO TOTAL_CORNERS_MATCH (Solo línea muy conservadora >= 78% para evitar varianza)
-  if (cornersMarket.over75 >= 78 && cornersMarket.expectedTotalCorners >= 10.4) {
-    addCandidate(BetMarketCategory.TOTAL_CORNERS_MATCH, `Más de 7.5 Córners`, cornersMarket.over75 / 100, 0.038);
+  // 4. MERCADO TOTAL_CORNERS_MATCH (Calibrado con Negative Binomial r=14: >= 74% y >= 10.4 esp. equivale al antiguo >=84%)
+  if (cornersMarket.over75 >= 74 && cornersMarket.expectedTotalCorners >= 10.4) {
+    addCandidate(BetMarketCategory.TOTAL_CORNERS_MATCH, `Más de 7.5 Córners`, cornersMarket.over75 / 100);
   }
 
-  // 6. MERCADO DRAW_NO_BET (Empate Apuesta No Válida — protege el parlay con VOID en caso de empate)
-  const dnbDenominator = dixonColes.pHomeWin + dixonColes.pAwayWin;
-  if (dnbDenominator > 0) {
-    const dnbHomeProb = dixonColes.pHomeWin / dnbDenominator;
-    const dnbAwayProb = dixonColes.pAwayWin / dnbDenominator;
-    if (dnbHomeProb >= 0.68) {
-      addCandidate(BetMarketCategory.DRAW_NO_BET, `Empate No Válido: ${homeShort}`, dnbHomeProb, 0.042);
-    } else if (dnbAwayProb >= 0.68) {
-      addCandidate(BetMarketCategory.DRAW_NO_BET, `Empate No Válido: ${awayShort}`, dnbAwayProb, 0.042);
-    }
-  }
-
-  // Nota cuantitativa v8: Se excluyen TOTAL_CARDS, PLAYER_SHOTS_ON_TARGET y HALF_WITH_MOST_GOALS
-  // de candidatos de Parlay por su altísima varianza empírica y baja trazabilidad en liquidación.
+  // Nota cuantitativa v9: Se excluyen BTTS (46.7% real), DRAW_NO_BET (50.0% real), 1X2 sin cuota real (50.0% real),
+  // TOTAL_CARDS, PLAYER_SHOTS_ON_TARGET y HALF_WITH_MOST_GOALS de candidatos de Parlay por evidencia de backtesting.
 
   return candidates;
 }
@@ -1295,7 +1280,7 @@ export function getCanonicalPickSignature(matchName: string, label: string): str
  * Versión del motor de parlays. Los boletos PENDIENTES generados con otra versión se purgan
  * automáticamente (los ya resueltos WON/LOST se conservan para no alterar la medición de eficacia).
  */
-export const PARLAY_ENGINE_VERSION = 'v8-quant-precision';
+export const PARLAY_ENGINE_VERSION = 'v9-calibrated-pruned';
 
 /**
  * Generador Cuantitativo de Parlays Inteligentes Diversificados

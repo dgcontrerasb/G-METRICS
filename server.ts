@@ -2533,17 +2533,13 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
     // Retención móvil de 6 meses (180 días): borra automáticamente predicciones más antiguas a $0
     const purgedOld = await purgeOldModelPredictions(180);
 
-    const pending = await fetchPendingModelPredictions(7);
+    const pending = await fetchPendingModelPredictions(14);
     if (pending.length === 0) {
       return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0, purgedOld });
     }
 
-    // Construir fechas objetivo (ayer, hoy y fechas de creación de picks pendientes, máx 5 días)
+    // Construir fechas objetivo alineadas exactamente a las fechas de los picks pendientes (máx 7 días)
     const dateSet = new Set<string>();
-    const nowMs = Date.now();
-    for (let offset = 0; offset <= 3; offset++) {
-      dateSet.add(new Date(nowMs - offset * 86_400_000).toISOString().slice(0, 10));
-    }
     for (const row of pending) {
       if (row.created_at) {
         const baseMs = Date.parse(row.created_at);
@@ -2553,7 +2549,13 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
         }
       }
     }
-    const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 5);
+    if (dateSet.size === 0) {
+      const nowMs = Date.now();
+      for (let offset = 0; offset <= 3; offset++) {
+        dateSet.add(new Date(nowMs - offset * 86_400_000).toISOString().slice(0, 10));
+      }
+    }
+    const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 7);
 
     // Consulta en paralelo de fútbol (y baloncesto solo si hay picks nba_* pendientes)
     const hasPendingNba = pending.some((r) => String(r.market || '').toLowerCase().startsWith('nba_'));
@@ -2601,7 +2603,7 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
 
     if (hasPendingNba) {
       const bballLeagues = ['nba', 'mens-college-basketball'];
-      for (const dStr of targetDates.slice(0, 3)) {
+      for (const dStr of targetDates.slice(0, 5)) {
         const espnDate = dStr.replace(/-/g, '');
         for (const lg of bballLeagues) {
           fetchTasks.push(
@@ -5738,7 +5740,12 @@ async function auditPendingParlaysAndSingles(
 
   try {
     const [{ slips }, { singles }] = await Promise.all([loadParlayHistory(35), loadSinglesHistory(35)]);
-    const pendingSlips = slips.filter((s) => s.status === 'PENDING');
+    const recentLegCutoff = getColombiaDateStr(-7);
+    const pendingSlips = slips.filter(
+      (s) =>
+        s.status === 'PENDING' ||
+        (s.date >= recentLegCutoff && (s.legs || []).some((l) => !l.legStatus || l.legStatus === 'PENDING'))
+    );
     const pendingSingles = singles.filter((s) => !s.status || s.status === 'PENDING');
 
     if (pendingSlips.length === 0 && pendingSingles.length === 0) {
@@ -5763,6 +5770,15 @@ async function auditPendingParlaysAndSingles(
     const pendingTelemetryTargets: Array<{ fixtureId?: string; espnEventId?: string; matchName: string }> = [];
     let includeExtraBasketball = false;
 
+    const addDateWithNextDay = (dStr?: string) => {
+      if (!dStr) return;
+      neededDates.add(dStr);
+      const ms = Date.parse(`${dStr}T12:00:00Z`);
+      if (Number.isFinite(ms)) {
+        neededDates.add(new Date(ms + 86_400_000).toISOString().slice(0, 10));
+      }
+    };
+
     for (const s of pendingSlips) {
       if (s.date) neededDates.add(s.date);
       for (const l of s.legs || []) {
@@ -5771,8 +5787,11 @@ async function auditPendingParlaysAndSingles(
           pendingTelemetryTargets.push({ fixtureId: l.fixtureId, espnEventId: l.espnEventId, matchName: l.matchName });
         }
         const isBball = l.sport === 'NBA' || String(l.fixtureId || '').startsWith('nba-espn-') || cat.startsWith('NBA_');
-        if (isBball && (l.leagueName || '').trim().toLowerCase() !== 'nba') {
-          includeExtraBasketball = true;
+        if (isBball) {
+          addDateWithNextDay(s.date);
+          if ((l.leagueName || '').trim().toLowerCase() !== 'nba') {
+            includeExtraBasketball = true;
+          }
         }
       }
     }
@@ -5781,8 +5800,11 @@ async function auditPendingParlaysAndSingles(
       if (sg.marketKey?.startsWith('CORNERS_')) {
         pendingTelemetryTargets.push({ fixtureId: sg.fixtureId, espnEventId: sg.espnEventId, matchName: sg.matchTitle });
       }
-      if (sg.sport === 'NBA' && (sg.leagueName || '').trim().toLowerCase() !== 'nba') {
-        includeExtraBasketball = true;
+      if (sg.sport === 'NBA') {
+        addDateWithNextDay(sg.matchDate);
+        if ((sg.leagueName || '').trim().toLowerCase() !== 'nba') {
+          includeExtraBasketball = true;
+        }
       }
     }
 

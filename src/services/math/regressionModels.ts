@@ -59,19 +59,17 @@ export function predictCornersByMultipleRegression(
     awayAvgCornersAgainst
   } = input;
 
-  // Multiplicador táctico por urgencia y rivalidad directa
+  // Multiplicador táctico por urgencia y rivalidad directa (calibrado tras backtesting)
   const urgencyCornerBoost =
-    urgencyScore >= 8 ? 1.09 : urgencyScore >= 6.5 ? 1.05 : derbyOrRivalry ? 1.07 : 1.0;
+    urgencyScore >= 8 ? 1.05 : urgencyScore >= 6.5 ? 1.025 : derbyOrRivalry ? 1.04 : 1.0;
 
-  // Regresión multivariable para local
-  // Beta_0 = 1.15, Beta_shots = 0.35, Beta_att = 0.88, Beta_elo = 0.0018
-  const eloHomeEffect = Math.max(-0.6, Math.min(0.8, eloDiffWithHomeAdvantage * 0.0018));
-  let regHome = (1.15 + baseHomeShots * 0.35 + homeAttack * 0.88 + eloHomeEffect) * urgencyCornerBoost;
+  // Regresión multivariable para local (recalibrada para evitar sobre-proyección de córners)
+  const eloHomeEffect = Math.max(-0.5, Math.min(0.65, eloDiffWithHomeAdvantage * 0.0015));
+  let regHome = (0.95 + baseHomeShots * 0.30 + homeAttack * 0.62 + eloHomeEffect) * urgencyCornerBoost;
 
   // Regresión multivariable para visitante
-  // Beta_0 = 0.95, Beta_shots = 0.33, Beta_att = 0.72, Beta_elo = -0.0015
-  const eloAwayEffect = Math.max(-0.7, Math.min(0.6, -eloDiffWithHomeAdvantage * 0.0015));
-  let regAway = (0.95 + baseAwayShots * 0.33 + awayAttack * 0.72 + eloAwayEffect) * urgencyCornerBoost;
+  const eloAwayEffect = Math.max(-0.55, Math.min(0.5, -eloDiffWithHomeAdvantage * 0.0012));
+  let regAway = (0.80 + baseAwayShots * 0.28 + awayAttack * 0.52 + eloAwayEffect) * urgencyCornerBoost;
 
   // Integración bayesiana ligera de promedios específicos si están disponibles
   if (homeAvgCornersFor && homeAvgCornersFor > 2) {
@@ -141,12 +139,12 @@ export function predictCardsByMultipleRegression(
     urgencyIndex = 5
   } = input;
 
-  // 1. Factor de tensión contextual multivariable
+  // 1. Factor de tensión contextual multivariable (suavizado tras backtesting de tarjetas -9.5 pp)
   let tensionFactor = 1.0;
-  if (derbyOrRivalry) tensionFactor += 0.16;
-  if (isTopClash) tensionFactor += 0.09;
-  if (isRelegationBattle) tensionFactor += 0.10;
-  if (urgencyIndex >= 8) tensionFactor += 0.05;
+  if (derbyOrRivalry) tensionFactor += 0.11;
+  if (isTopClash) tensionFactor += 0.06;
+  if (isRelegationBattle) tensionFactor += 0.07;
+  if (urgencyIndex >= 8) tensionFactor += 0.03;
 
   tensionFactor = Math.round(tensionFactor * 100) / 100;
 
@@ -209,34 +207,40 @@ export function calibrateGoalsMarketsWithLogisticRegression(
 ): RawGoalsProbabilities {
   const { totalXG, lambdaHome, lambdaAway } = ctx;
 
-  // A) BTTS Logístico: z = beta_0 + beta_1*min(xG) + beta_2*(totalXG - 2.5)
+  // A) BTTS Logístico recalibrado (backtesting: -11.4 pp de sobre-confianza -> comprimir hacia media empírica)
   const minXG = Math.min(lambdaHome, lambdaAway);
-  const zBtts = -0.58 + minXG * 1.35 + (totalXG - 2.5) * 0.42;
+  const zBtts = -0.88 + minXG * 1.05 + (totalXG - 2.5) * 0.28;
   const logisticBttsYes = logisticSigmoid(zBtts) * 100;
 
-  // B) Over 1.5 Logístico: z = beta_0 + beta_1*(totalXG - 1.5)
-  const zOver15 = 0.72 + (totalXG - 1.5) * 1.45;
+  // B) Over 1.5 Logístico recalibrado (backtesting: 85% predicho vs 77.4% real -> -7.6 pp)
+  const zOver15 = 0.45 + (totalXG - 1.5) * 1.10;
   const logisticOver15 = logisticSigmoid(zOver15) * 100;
 
-  // C) Over 2.5 Logístico: z = beta_0 + beta_1*(totalXG - 2.5)
+  // C) Over 2.5 Logístico (backtesting: 65.4% real vs 61.1% predicho -> bien calibrado, se preserva)
   const zOver25 = -0.12 + (totalXG - 2.5) * 1.32;
   const logisticOver25 = logisticSigmoid(zOver25) * 100;
 
-  // D) Over 3.5 Logístico: z = beta_0 + beta_1*(totalXG - 3.5)
-  const zOver35 = -1.15 + (totalXG - 3.5) * 1.22;
+  // D) Over 3.5 Logístico recalibrado (backtesting: under_3.5 tenía -7.6 pp de sobre-confianza)
+  const zOver35 = -0.80 + (totalXG - 3.5) * 1.05;
   const logisticOver35 = logisticSigmoid(zOver35) * 100;
 
-  // Ponderación de Ensamble: 75% Matriz Estocástica + 25% Regresión Logística
-  const bttsYes = Math.round((raw.bttsYes * 0.75 + logisticBttsYes * 0.25) * 10) / 10;
-  const over15 = Math.round((raw.over15 * 0.75 + logisticOver15 * 0.25) * 10) / 10;
+  // Ponderación de Ensamble + shrinkage calibrado hacia 50% en mercados con sobre-confianza empírica
+  const blendBtts = raw.bttsYes * 0.72 + logisticBttsYes * 0.28;
+  const bttsYes = Math.round((blendBtts * 0.80 + 50 * 0.20) * 10) / 10;
+
+  const blendOver15 = raw.over15 * 0.72 + logisticOver15 * 0.28;
+  const over15 = Math.round((blendOver15 * 0.84 + 50 * 0.16) * 10) / 10;
+
   const over25 = Math.round((raw.over25 * 0.75 + logisticOver25 * 0.25) * 10) / 10;
-  const over35 = Math.round((raw.over35 * 0.75 + logisticOver35 * 0.25) * 10) / 10;
+
+  const blendOver35 = raw.over35 * 0.72 + logisticOver35 * 0.28;
+  const over35 = Math.round((blendOver35 * 0.82 + 50 * 0.18) * 10) / 10;
 
   return {
-    bttsYes: Math.max(15, Math.min(88, bttsYes)),
-    over15: Math.max(20, Math.min(94, over15)),
-    over25: Math.max(15, Math.min(88, over25)),
-    over35: Math.max(8, Math.min(75, over35))
+    bttsYes: Math.max(18, Math.min(78, bttsYes)),
+    over15: Math.max(25, Math.min(88, over15)),
+    over25: Math.max(15, Math.min(86, over25)),
+    over35: Math.max(12, Math.min(75, over35))
   };
 }
 

@@ -3368,19 +3368,23 @@ export interface PendingModelPredictionRow {
   created_at: string;
 }
 
-export async function fetchPendingModelPredictions(daysBack = 5): Promise<PendingModelPredictionRow[]> {
+export async function fetchPendingModelPredictions(daysBack = 7): Promise<PendingModelPredictionRow[]> {
   const client = getSupabaseClient();
   if (!client) return [];
-  const safeDays = Math.min(14, Math.max(1, Math.round(daysBack)));
+  const safeDays = Math.min(21, Math.max(1, Math.round(daysBack)));
   const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000).toISOString();
+  // Ignorar predicciones creadas hace menos de 2h para no consumir cuota con partidos que aún no terminan
+  const minAgeIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
   try {
     const { data, error } = await client
       .from('model_predictions')
       .select('id, match_id, market, created_at')
       .is('actual_result', null)
       .gte('created_at', cutoffIso)
-      .order('created_at', { ascending: true })
-      .limit(1000);
+      .lte('created_at', minAgeIso)
+      .not('market', 'in', '(half_2h_goal,shots_on_target)')
+      .order('created_at', { ascending: false })
+      .limit(1500);
     if (error || !data) return [];
     return data as PendingModelPredictionRow[];
   } catch {

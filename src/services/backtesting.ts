@@ -317,10 +317,13 @@ export function recordModelPredictionFromAnalysis(
     }
   }
 
-  // 2. Registrar también el pick principal recomendado (topSafePick)
+  // 2. Registrar también el pick principal recomendado (topSafePick) solo si su mercado es liquidable
   const top = analysis.verdict?.topSafePick;
   if (top && Number.isFinite(top.probability) && Number.isFinite(top.fairOdd) && top.fairOdd > 1.0) {
-    enqueueMarketProbability(matchId, mapTopPickMarketKey(analysis), top.probability, top.fairOdd);
+    const mappedTopKey = mapTopPickMarketKey(analysis);
+    if (mappedTopKey !== 'half_2h_goal' && mappedTopKey !== 'shots_on_target') {
+      enqueueMarketProbability(matchId, mappedTopKey, top.probability, top.fairOdd);
+    }
   }
 
   // 3. Ganador 1X2 (lado favorito del modelo; usa cuota real si existe, si no fairOdd)
@@ -409,33 +412,41 @@ export function recordNBAModelPredictionFromAnalysis(
     }
   }
 
-  // 2. Total de puntos (Over/Under favorito sobre línea real o justa)
-  const totalLine =
-    Number.isFinite(mo?.bookmakerTotal) && (mo?.bookmakerTotal as number) > 50
-      ? (mo!.bookmakerTotal as number)
-      : analysis.fairTotalLine;
+  // 2. Total de puntos (recalculado contra la línea exacta que se registra para evitar sesgo -6.5 pts de fairTotalLine)
+  const hasBookieTotal = Number.isFinite(mo?.bookmakerTotal) && (mo?.bookmakerTotal as number) > 50;
+  const totalLine = hasBookieTotal ? (mo!.bookmakerTotal as number) : analysis.fairTotalLine;
+  const projectedTotal = analysis.preMatchTotalPoints ?? analysis.projectedTotalPoints;
 
-  if (
-    Number.isFinite(totalLine) &&
-    totalLine > 50 &&
-    Number.isFinite(analysis.overTotalProb) &&
-    Number.isFinite(analysis.underTotalProb)
-  ) {
+  if (Number.isFinite(totalLine) && totalLine > 50 && Number.isFinite(projectedTotal)) {
     const lineLabel = Number(totalLine.toFixed(1));
-    if (analysis.overTotalProb >= analysis.underTotalProb) {
-      enqueueMarketProbability(
-        matchId,
-        `nba_over_${lineLabel}`,
-        analysis.overTotalProb,
-        mo?.bookmakerOverOdds
-      );
-    } else {
-      enqueueMarketProbability(
-        matchId,
-        `nba_under_${lineLabel}`,
-        analysis.underTotalProb,
-        mo?.bookmakerUnderOdds
-      );
+    let overProbForLine = analysis.overTotalProb;
+    if (hasBookieTotal) {
+      // Probabilidad logística real sobre la línea de mercado (en vez de reutilizar la de fairTotalLine -6.5 pts)
+      const isFiba = Boolean(fixture.league?.id && fixture.league.id !== 'nba');
+      const sigma = isFiba ? 11.5 : 13.5;
+      const z = (projectedTotal - totalLine) / sigma;
+      const rawOver = 100 / (1 + Math.exp(-Math.max(-10, Math.min(10, z))));
+      // Shrinkage conservador hacia 50%
+      overProbForLine = Number((rawOver * 0.80 + 50 * 0.20).toFixed(1));
+    }
+    const underProbForLine = Number((100 - overProbForLine).toFixed(1));
+
+    if (Number.isFinite(overProbForLine) && Number.isFinite(underProbForLine)) {
+      if (overProbForLine >= underProbForLine) {
+        enqueueMarketProbability(
+          matchId,
+          `nba_over_${lineLabel}`,
+          overProbForLine,
+          mo?.bookmakerOverOdds
+        );
+      } else {
+        enqueueMarketProbability(
+          matchId,
+          `nba_under_${lineLabel}`,
+          underProbForLine,
+          mo?.bookmakerUnderOdds
+        );
+      }
     }
   }
 }

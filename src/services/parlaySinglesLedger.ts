@@ -656,7 +656,7 @@ export function computeParlayEfficiencyStats(slips: SmartParlaySlip[]): ParlayEf
     status: s.status || 'PENDING',
     odd: s.status === 'WON' ? (s.effectiveOdds ?? s.totalOdds) : s.totalOdds,
     weekKey: s.weekKey || getIsoWeekKey(s.date),
-    monthKey: (s.date || '').slice(0, 7) || '2026-11'
+    monthKey: (s.date || '').slice(0, 7) || new Date().toISOString().slice(0, 7)
   }));
 
   const overallBase = summarizeGroup('ALL', 'Global', normalized);
@@ -706,7 +706,7 @@ export function computeParlayEfficiencyStats(slips: SmartParlaySlip[]): ParlayEf
   const PROFILE_LABELS: Record<string, string> = {
     CONSERVATIVE: 'Conservador (~2.00)',
     BALANCED: 'Equilibrado (~3.00)',
-    HIGH_ODDS: 'Cuota Alta (~6.00)'
+    HIGH_ODDS: 'Cuota Alta (~4.80)'
   };
   const byProfile: CategoryAccuracyRow[] = ['CONSERVATIVE', 'BALANCED', 'HIGH_ODDS'].map((p) => {
     const row = summarizeGroup(p, PROFILE_LABELS[p] || p, profileMap.get(p) || []);
@@ -748,7 +748,7 @@ export function computeSinglesEfficiencyStats(singles: GMetricsSingleBetSuggesti
     status: (s.status || 'PENDING') as SettlementStatus,
     odd: s.estimatedBookieOdd || 1.4,
     weekKey: s.weekKey || getIsoWeekKey(s.matchDate),
-    monthKey: (s.matchDate || '').slice(0, 7) || '2026-11'
+    monthKey: (s.matchDate || '').slice(0, 7) || new Date().toISOString().slice(0, 7)
   }));
 
   const overall = summarizeGroup('ALL', 'Global Sencillas', normalized);

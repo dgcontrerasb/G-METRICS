@@ -503,21 +503,21 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
       });
     };
 
-    // 1. EVALUAR SENCILLAS HIGH_VALUE (+EV REAL, con umbrales estrictos de convicción)
+    // 1. EVALUAR SENCILLAS HIGH_VALUE (+EV REAL: exige cuota real en 1X2 y elimina mercados perdedores en auditoría)
     const realHomeOdd = fixture.externalOdds?.homeOdds;
     const realAwayOdd = fixture.externalOdds?.awayOdds;
 
     if (
+      typeof realHomeOdd === 'number' &&
+      Number.isFinite(realHomeOdd) &&
+      realHomeOdd >= 1.28 &&
       analysis.dixonColes.pHomeWin >= 58 &&
-      analysis.dixonColes.pHomeWin <= 76 &&
+      analysis.dixonColes.pHomeWin <= 78 &&
       analysis.dixonColes.lambdaHome - analysis.dixonColes.lambdaAway >= 0.40
     ) {
       const prob = analysis.dixonColes.pHomeWin;
       const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd =
-        typeof realHomeOdd === 'number' && realHomeOdd >= 1.25
-          ? realHomeOdd
-          : Number(Math.max(1.50, fairMinOdd * 1.04).toFixed(2));
+      const estimatedBookieOdd = Number(realHomeOdd.toFixed(2));
       const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
 
       if (valueEdgePct >= 2.0) {
@@ -541,26 +541,26 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
           estimatedBookieOdd,
           valueEdgePct,
           recommendedKellyStakePct: 2.5,
-          reasoning: `El modelo Dixon-Coles proyecta ${prob}% de victoria local con superioridad clara en xG (${analysis.dixonColes.lambdaHome.toFixed(2)} vs ${analysis.dixonColes.lambdaAway.toFixed(2)}), superando la probabilidad implícita de la cuota (${(100 / estimatedBookieOdd).toFixed(1)}%).`,
+          reasoning: `El modelo Dixon-Coles proyecta ${prob}% de victoria local con superioridad clara en xG (${analysis.dixonColes.lambdaHome.toFixed(2)} vs ${analysis.dixonColes.lambdaAway.toFixed(2)}), superando la probabilidad implícita de la cuota real (${(100 / estimatedBookieOdd).toFixed(1)}%).`,
           tacticalFactor: analysis.verdict.keyTacticalFactor || 'Ventaja de localía y solidez táctica'
         }, '1X2');
       }
     }
 
     if (
-      analysis.dixonColes.pAwayWin >= 56 &&
-      analysis.dixonColes.pAwayWin <= 74 &&
-      analysis.dixonColes.lambdaAway - analysis.dixonColes.lambdaHome >= 0.45
+      typeof realAwayOdd === 'number' &&
+      Number.isFinite(realAwayOdd) &&
+      realAwayOdd >= 1.35 &&
+      analysis.dixonColes.pAwayWin >= 60 &&
+      analysis.dixonColes.pAwayWin <= 76 &&
+      analysis.dixonColes.lambdaAway - analysis.dixonColes.lambdaHome >= 0.55
     ) {
       const prob = analysis.dixonColes.pAwayWin;
       const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd =
-        typeof realAwayOdd === 'number' && realAwayOdd >= 1.25
-          ? realAwayOdd
-          : Number(Math.max(1.55, fairMinOdd * 1.04).toFixed(2));
+      const estimatedBookieOdd = Number(realAwayOdd.toFixed(2));
       const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
 
-      if (valueEdgePct >= 2.0) {
+      if (valueEdgePct >= 3.0) {
         addSingle({
           id: `${fixture.id}_single_1x2_away`,
           fixtureId: fixture.id,
@@ -581,142 +581,21 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
           estimatedBookieOdd,
           valueEdgePct,
           recommendedKellyStakePct: 2.0,
-          reasoning: `El modelo proyecta ${prob}% de triunfo visitante con ventaja clara de xG (${analysis.dixonColes.lambdaAway.toFixed(2)} vs ${analysis.dixonColes.lambdaHome.toFixed(2)}), encontrando valor frente a la cuota de mercado.`,
+          reasoning: `El modelo proyecta ${prob}% de triunfo visitante con ventaja clara de xG (${analysis.dixonColes.lambdaAway.toFixed(2)} vs ${analysis.dixonColes.lambdaHome.toFixed(2)}), encontrando valor frente a la cuota real de mercado.`,
           tacticalFactor: 'Superioridad técnica visitante y transiciones rápidas'
         }, '1X2');
       }
     }
 
-    const dnbDenom = analysis.dixonColes.pHomeWin + analysis.dixonColes.pAwayWin;
-    if (dnbDenom > 0) {
-      const dnbHome = (analysis.dixonColes.pHomeWin / dnbDenom) * 100;
-      const dnbAway = (analysis.dixonColes.pAwayWin / dnbDenom) * 100;
-      if (dnbHome >= 65 && dnbHome <= 78) {
-        const prob = Number(dnbHome.toFixed(1));
-        const fairMinOdd = Number((100 / prob).toFixed(2));
-        const estimatedBookieOdd = Number(Math.max(1.42, fairMinOdd * 1.05).toFixed(2));
-        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
-        addSingle({
-          id: `${fixture.id}_single_dnb_home`,
-          fixtureId: fixture.id,
-          sport: 'SOCCER',
-          matchTitle,
-          homeTeamName: homeName,
-          awayTeamName: awayName,
-          leagueName: league.name,
-          matchDate: fixture.date,
-          matchTime: fixture.time,
-          marketKey: 'DNB_HOME',
-          selectionLabel: `Empate No Válido: ${homeName}`,
-          categoryLabel: 'Empate No Válido (DNB)',
-          categoryFamily: 'OUTCOME',
-          betType: 'HIGH_VALUE',
-          probability: prob,
-          fairMinOdd,
-          estimatedBookieOdd,
-          valueEdgePct,
-          recommendedKellyStakePct: 3.0,
-          reasoning: `Protección total de reembolso en caso de igualdad, con ${prob}% de probabilidad favorable en tiempo reglamentario.`,
-          tacticalFactor: 'Bloque defensivo sólido con bajo riesgo de derrota'
-        }, 'DOUBLE_CHANCE');
-      } else if (dnbAway >= 65 && dnbAway <= 78) {
-        const prob = Number(dnbAway.toFixed(1));
-        const fairMinOdd = Number((100 / prob).toFixed(2));
-        const estimatedBookieOdd = Number(Math.max(1.44, fairMinOdd * 1.05).toFixed(2));
-        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
-        addSingle({
-          id: `${fixture.id}_single_dnb_away`,
-          fixtureId: fixture.id,
-          sport: 'SOCCER',
-          matchTitle,
-          homeTeamName: homeName,
-          awayTeamName: awayName,
-          leagueName: league.name,
-          matchDate: fixture.date,
-          matchTime: fixture.time,
-          marketKey: 'DNB_AWAY',
-          selectionLabel: `Empate No Válido: ${awayName}`,
-          categoryLabel: 'Empate No Válido (DNB)',
-          categoryFamily: 'OUTCOME',
-          betType: 'HIGH_VALUE',
-          probability: prob,
-          fairMinOdd,
-          estimatedBookieOdd,
-          valueEdgePct,
-          recommendedKellyStakePct: 2.5,
-          reasoning: `Apuesta protegida con devolución de capital ante empate, respaldada por ${prob}% de cobertura estadística visitante.`,
-          tacticalFactor: 'Eficacia en contragolpe visitante'
-        }, 'DOUBLE_CHANCE');
-      }
-    }
+    // Nota auditoría v9: Se excluyen DNB_HOME (-39.1% ROI), DNB_AWAY (-7.3% ROI), BTTS_YES (-22.3% ROI)
+    // y CORNERS_OVER_95 (-31.2% ROI) de HIGH_VALUE por sobre-estimación severa sin cuota real.
+    // OVER_25 y UNDER_25 se mantienen únicamente con umbrales extremos de xG (>=3.15 / <=1.95).
 
-    if (analysis.goalsMarket.bttsYes >= 62 && analysis.goalsMarket.bttsYes <= 76 && analysis.dixonColes.totalXG >= 2.75) {
-      const prob = analysis.goalsMarket.bttsYes;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.55, fairMinOdd * 1.05).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
-
-      addSingle({
-        id: `${fixture.id}_single_btts_yes`,
-        fixtureId: fixture.id,
-        sport: 'SOCCER',
-        matchTitle,
-        homeTeamName: homeName,
-        awayTeamName: awayName,
-        leagueName: league.name,
-        matchDate: fixture.date,
-        matchTime: fixture.time,
-        marketKey: 'BTTS_YES',
-        selectionLabel: 'Ambos Equipos Anotan: SÍ',
-        categoryLabel: 'Ambos Marcan (BTTS)',
-        categoryFamily: 'BTTS',
-        betType: 'HIGH_VALUE',
-        probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 3.0,
-        reasoning: `Ambas defensas conceden oportunidades y el xG global supera 2.75 goles. La probabilidad real calculada (${prob}%) respalda goles de ambos lados.`,
-        tacticalFactor: 'Ritmo ofensivo bidireccional y debilidad en transiciones defensivas'
-      }, 'BTTS');
-    }
-
-    if (analysis.goalsMarket.bttsNo >= 64 && analysis.goalsMarket.bttsNo <= 78 && analysis.dixonColes.totalXG <= 2.10) {
-      const prob = analysis.goalsMarket.bttsNo;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.52, fairMinOdd * 1.05).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
-
-      addSingle({
-        id: `${fixture.id}_single_btts_no`,
-        fixtureId: fixture.id,
-        sport: 'SOCCER',
-        matchTitle,
-        homeTeamName: homeName,
-        awayTeamName: awayName,
-        leagueName: league.name,
-        matchDate: fixture.date,
-        matchTime: fixture.time,
-        marketKey: 'BTTS_NO',
-        selectionLabel: 'Ambos Equipos Anotan: NO',
-        categoryLabel: 'Ambos Marcan (BTTS)',
-        categoryFamily: 'BTTS',
-        betType: 'HIGH_VALUE',
-        probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 2.5,
-        reasoning: `Al menos un equipo cuenta con alta probabilidad de portería a cero y el xG proyectado conjunto es bajo (${analysis.dixonColes.totalXG.toFixed(2)}).`,
-        tacticalFactor: 'Duelo táctico cerrado con predominio defensivo'
-      }, 'BTTS');
-    }
-
-    if (analysis.goalsMarket.over25 >= 62 && analysis.goalsMarket.over25 <= 78 && analysis.dixonColes.totalXG >= 2.85) {
+    if (analysis.goalsMarket.over25 >= 68 && analysis.goalsMarket.over25 <= 80 && analysis.dixonColes.totalXG >= 3.15) {
       const prob = analysis.goalsMarket.over25;
       const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.55, fairMinOdd * 1.05).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const estimatedBookieOdd = Number(fairMinOdd.toFixed(2));
+      const valueEdgePct = 0;
 
       addSingle({
         id: `${fixture.id}_single_over25`,
@@ -737,17 +616,17 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
         fairMinOdd,
         estimatedBookieOdd,
         valueEdgePct,
-        recommendedKellyStakePct: 2.5,
-        reasoning: `Matriz Poisson proyecta xG conjunto elevado de ${analysis.dixonColes.totalXG.toFixed(2)} goles esperados con ${prob}% de probabilidad real.`,
-        tacticalFactor: 'Duelo abierto con alto volumen de tiros a puerta'
+        recommendedKellyStakePct: 2.0,
+        reasoning: `Matriz Poisson proyecta xG conjunto muy elevado (${analysis.dixonColes.totalXG.toFixed(2)} goles esperados) con ${prob}% de probabilidad (cuota justa mínima @${fairMinOdd.toFixed(2)}).`,
+        tacticalFactor: 'Duelo abierto con alto volumen ofensivo proyectado'
       }, 'SAFE_GOALS');
     }
 
-    if (analysis.goalsMarket.under25 >= 62 && analysis.goalsMarket.under25 <= 78 && analysis.dixonColes.totalXG <= 2.15) {
+    if (analysis.goalsMarket.under25 >= 68 && analysis.goalsMarket.under25 <= 80 && analysis.dixonColes.totalXG <= 1.95) {
       const prob = analysis.goalsMarket.under25;
       const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.55, fairMinOdd * 1.05).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const estimatedBookieOdd = Number(fairMinOdd.toFixed(2));
+      const valueEdgePct = 0;
 
       addSingle({
         id: `${fixture.id}_single_under25`,
@@ -768,41 +647,10 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
         fairMinOdd,
         estimatedBookieOdd,
         valueEdgePct,
-        recommendedKellyStakePct: 2.5,
-        reasoning: `Generación de xG combinada reducida (${analysis.dixonColes.totalXG.toFixed(2)}) con planteamiento conservador de ambos entrenadores.`,
+        recommendedKellyStakePct: 2.0,
+        reasoning: `Generación de xG combinada muy baja (${analysis.dixonColes.totalXG.toFixed(2)}) con ${prob}% de probabilidad (cuota justa mínima @${fairMinOdd.toFixed(2)}).`,
         tacticalFactor: 'Ritmo bajo de posesión y repliegue intensivo'
       }, 'SAFE_GOALS');
-    }
-
-    if (analysis.cornersMarket.over95 >= 68 && analysis.cornersMarket.expectedTotalCorners >= 11.0) {
-      const prob = analysis.cornersMarket.over95;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.58, fairMinOdd * 1.05).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
-
-      addSingle({
-        id: `${fixture.id}_single_corners_over95`,
-        fixtureId: fixture.id,
-        sport: 'SOCCER',
-        matchTitle,
-        homeTeamName: homeName,
-        awayTeamName: awayName,
-        leagueName: league.name,
-        matchDate: fixture.date,
-        matchTime: fixture.time,
-        marketKey: 'CORNERS_OVER_95',
-        selectionLabel: 'Más de 9.5 Córners',
-        categoryLabel: 'Tiros de Esquina',
-        categoryFamily: 'CORNERS',
-        betType: 'HIGH_VALUE',
-        probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 2.0,
-        reasoning: `Expectativa alta de córners (${analysis.cornersMarket.expectedTotalCorners.toFixed(1)}) basada en presión sostenida por bandas.`,
-        tacticalFactor: 'Juego volcado por las bandas con extremos de alto desborde'
-      }, 'CORNERS');
     }
 
     // 2. EVALUAR SENCILLAS BANKER (Base Segura de Alta Tasa de Acierto)
@@ -931,7 +779,7 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
       }, 'SAFE_GOALS');
     }
 
-    if (analysis.cornersMarket.over75 >= 84 && analysis.cornersMarket.expectedTotalCorners >= 10.6) {
+    if (analysis.cornersMarket.over75 >= 74 && analysis.cornersMarket.expectedTotalCorners >= 10.3) {
       const prob = analysis.cornersMarket.over75;
       const fairMinOdd = Number((100 / prob).toFixed(2));
       const estimatedBookieOdd = Number(Math.max(1.36, fairMinOdd * 1.05).toFixed(2));

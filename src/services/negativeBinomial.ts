@@ -18,9 +18,9 @@ export type HighVarianceMarket = 'corners' | 'cards' | 'shots_on_target';
  * Lower r = heavier tails (more overdispersion relative to Poisson).
  */
 export const DEFAULT_DISPERSION_R: Record<HighVarianceMarket, number> = {
-  corners: 45,
-  cards: 18,
-  shots_on_target: 45
+  corners: 14,
+  cards: 9,
+  shots_on_target: 24
 };
 
 const LANCZOS_COEFFICIENTS = [

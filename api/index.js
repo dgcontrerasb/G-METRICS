@@ -470,7 +470,7 @@ function computeParlayEfficiencyStats(slips) {
     status: s.status || "PENDING",
     odd: s.status === "WON" ? s.effectiveOdds ?? s.totalOdds : s.totalOdds,
     weekKey: s.weekKey || getIsoWeekKey(s.date),
-    monthKey: (s.date || "").slice(0, 7) || "2026-11"
+    monthKey: (s.date || "").slice(0, 7) || (/* @__PURE__ */ new Date()).toISOString().slice(0, 7)
   }));
   const overallBase = summarizeGroup("ALL", "Global", normalized);
   const legMarketMap = /* @__PURE__ */ new Map();
@@ -506,7 +506,7 @@ function computeParlayEfficiencyStats(slips) {
   const PROFILE_LABELS = {
     CONSERVATIVE: "Conservador (~2.00)",
     BALANCED: "Equilibrado (~3.00)",
-    HIGH_ODDS: "Cuota Alta (~6.00)"
+    HIGH_ODDS: "Cuota Alta (~4.80)"
   };
   const byProfile = ["CONSERVATIVE", "BALANCED", "HIGH_ODDS"].map((p) => {
     const row = summarizeGroup(p, PROFILE_LABELS[p] || p, profileMap.get(p) || []);
@@ -534,7 +534,7 @@ function computeSinglesEfficiencyStats(singles) {
     status: s.status || "PENDING",
     odd: s.estimatedBookieOdd || 1.4,
     weekKey: s.weekKey || getIsoWeekKey(s.matchDate),
-    monthKey: (s.matchDate || "").slice(0, 7) || "2026-11"
+    monthKey: (s.matchDate || "").slice(0, 7) || (/* @__PURE__ */ new Date()).toISOString().slice(0, 7)
   }));
   const overall = summarizeGroup("ALL", "Global Sencillas", normalized);
   const weekMap = /* @__PURE__ */ new Map();
@@ -3362,13 +3362,14 @@ async function fetchModelPredictionCounts() {
     return { total: 0, settled: 0, pending: 0 };
   }
 }
-async function fetchPendingModelPredictions(daysBack = 5) {
+async function fetchPendingModelPredictions(daysBack = 7) {
   const client = getSupabaseClient();
   if (!client) return [];
-  const safeDays = Math.min(14, Math.max(1, Math.round(daysBack)));
+  const safeDays = Math.min(21, Math.max(1, Math.round(daysBack)));
   const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1e3).toISOString();
+  const minAgeIso = new Date(Date.now() - 2 * 60 * 60 * 1e3).toISOString();
   try {
-    const { data, error } = await client.from("model_predictions").select("id, match_id, market, created_at").is("actual_result", null).gte("created_at", cutoffIso).order("created_at", { ascending: true }).limit(1e3);
+    const { data, error } = await client.from("model_predictions").select("id, match_id, market, created_at").is("actual_result", null).gte("created_at", cutoffIso).lte("created_at", minAgeIso).not("market", "in", "(half_2h_goal,shots_on_target)").order("created_at", { ascending: false }).limit(1500);
     if (error || !data) return [];
     return data;
   } catch {
@@ -3609,7 +3610,10 @@ function recordModelPredictionFromAnalysis(fixture, analysis) {
   }
   const top = analysis.verdict?.topSafePick;
   if (top && Number.isFinite(top.probability) && Number.isFinite(top.fairOdd) && top.fairOdd > 1) {
-    enqueueMarketProbability(matchId, mapTopPickMarketKey(analysis), top.probability, top.fairOdd);
+    const mappedTopKey = mapTopPickMarketKey(analysis);
+    if (mappedTopKey !== "half_2h_goal" && mappedTopKey !== "shots_on_target") {
+      enqueueMarketProbability(matchId, mappedTopKey, top.probability, top.fairOdd);
+    }
   }
   const dc = analysis.dixonColes;
   if (dc) {
@@ -3675,23 +3679,36 @@ function recordNBAModelPredictionFromAnalysis(fixture, analysis) {
       );
     }
   }
-  const totalLine = Number.isFinite(mo?.bookmakerTotal) && mo?.bookmakerTotal > 50 ? mo.bookmakerTotal : analysis.fairTotalLine;
-  if (Number.isFinite(totalLine) && totalLine > 50 && Number.isFinite(analysis.overTotalProb) && Number.isFinite(analysis.underTotalProb)) {
+  const hasBookieTotal = Number.isFinite(mo?.bookmakerTotal) && mo?.bookmakerTotal > 50;
+  const totalLine = hasBookieTotal ? mo.bookmakerTotal : analysis.fairTotalLine;
+  const projectedTotal = analysis.preMatchTotalPoints ?? analysis.projectedTotalPoints;
+  if (Number.isFinite(totalLine) && totalLine > 50 && Number.isFinite(projectedTotal)) {
     const lineLabel = Number(totalLine.toFixed(1));
-    if (analysis.overTotalProb >= analysis.underTotalProb) {
-      enqueueMarketProbability(
-        matchId,
-        `nba_over_${lineLabel}`,
-        analysis.overTotalProb,
-        mo?.bookmakerOverOdds
-      );
-    } else {
-      enqueueMarketProbability(
-        matchId,
-        `nba_under_${lineLabel}`,
-        analysis.underTotalProb,
-        mo?.bookmakerUnderOdds
-      );
+    let overProbForLine = analysis.overTotalProb;
+    if (hasBookieTotal) {
+      const isFiba = Boolean(fixture.league?.id && fixture.league.id !== "nba");
+      const sigma = isFiba ? 11.5 : 13.5;
+      const z = (projectedTotal - totalLine) / sigma;
+      const rawOver = 100 / (1 + Math.exp(-Math.max(-10, Math.min(10, z))));
+      overProbForLine = Number((rawOver * 0.8 + 50 * 0.2).toFixed(1));
+    }
+    const underProbForLine = Number((100 - overProbForLine).toFixed(1));
+    if (Number.isFinite(overProbForLine) && Number.isFinite(underProbForLine)) {
+      if (overProbForLine >= underProbForLine) {
+        enqueueMarketProbability(
+          matchId,
+          `nba_over_${lineLabel}`,
+          overProbForLine,
+          mo?.bookmakerOverOdds
+        );
+      } else {
+        enqueueMarketProbability(
+          matchId,
+          `nba_under_${lineLabel}`,
+          underProbForLine,
+          mo?.bookmakerUnderOdds
+        );
+      }
     }
   }
 }
@@ -5431,9 +5448,9 @@ function getNBALineupData(fixture) {
 
 // src/services/negativeBinomial.ts
 var DEFAULT_DISPERSION_R = {
-  corners: 45,
-  cards: 18,
-  shots_on_target: 45
+  corners: 14,
+  cards: 9,
+  shots_on_target: 24
 };
 var LANCZOS_COEFFICIENTS = [
   676.5203681218851,
@@ -5629,11 +5646,11 @@ function predictCornersByMultipleRegression(input) {
     homeAvgCornersAgainst,
     awayAvgCornersAgainst
   } = input;
-  const urgencyCornerBoost = urgencyScore >= 8 ? 1.09 : urgencyScore >= 6.5 ? 1.05 : derbyOrRivalry ? 1.07 : 1;
-  const eloHomeEffect = Math.max(-0.6, Math.min(0.8, eloDiffWithHomeAdvantage * 18e-4));
-  let regHome = (1.15 + baseHomeShots * 0.35 + homeAttack * 0.88 + eloHomeEffect) * urgencyCornerBoost;
-  const eloAwayEffect = Math.max(-0.7, Math.min(0.6, -eloDiffWithHomeAdvantage * 15e-4));
-  let regAway = (0.95 + baseAwayShots * 0.33 + awayAttack * 0.72 + eloAwayEffect) * urgencyCornerBoost;
+  const urgencyCornerBoost = urgencyScore >= 8 ? 1.05 : urgencyScore >= 6.5 ? 1.025 : derbyOrRivalry ? 1.04 : 1;
+  const eloHomeEffect = Math.max(-0.5, Math.min(0.65, eloDiffWithHomeAdvantage * 15e-4));
+  let regHome = (0.95 + baseHomeShots * 0.3 + homeAttack * 0.62 + eloHomeEffect) * urgencyCornerBoost;
+  const eloAwayEffect = Math.max(-0.55, Math.min(0.5, -eloDiffWithHomeAdvantage * 12e-4));
+  let regAway = (0.8 + baseAwayShots * 0.28 + awayAttack * 0.52 + eloAwayEffect) * urgencyCornerBoost;
   if (homeAvgCornersFor && homeAvgCornersFor > 2) {
     regHome = regHome * 0.75 + homeAvgCornersFor * 0.25;
   }
@@ -5668,10 +5685,10 @@ function predictCardsByMultipleRegression(input) {
     urgencyIndex = 5
   } = input;
   let tensionFactor = 1;
-  if (derbyOrRivalry) tensionFactor += 0.16;
-  if (isTopClash) tensionFactor += 0.09;
-  if (isRelegationBattle) tensionFactor += 0.1;
-  if (urgencyIndex >= 8) tensionFactor += 0.05;
+  if (derbyOrRivalry) tensionFactor += 0.11;
+  if (isTopClash) tensionFactor += 0.06;
+  if (isRelegationBattle) tensionFactor += 0.07;
+  if (urgencyIndex >= 8) tensionFactor += 0.03;
   tensionFactor = Math.round(tensionFactor * 100) / 100;
   const baseCards = refereeAvgYellowCards || (refereeRigor === "Severo" ? 4.8 : refereeRigor === "Flexible" ? 3.4 : refereeRigor === "Moderado" ? 3.9 : 4.1);
   const rawExpectedYellow = baseCards * tensionFactor;
@@ -5689,23 +5706,26 @@ function predictCardsByMultipleRegression(input) {
 function calibrateGoalsMarketsWithLogisticRegression(raw, ctx) {
   const { totalXG, lambdaHome, lambdaAway } = ctx;
   const minXG = Math.min(lambdaHome, lambdaAway);
-  const zBtts = -0.58 + minXG * 1.35 + (totalXG - 2.5) * 0.42;
+  const zBtts = -0.88 + minXG * 1.05 + (totalXG - 2.5) * 0.28;
   const logisticBttsYes = logisticSigmoid(zBtts) * 100;
-  const zOver15 = 0.72 + (totalXG - 1.5) * 1.45;
+  const zOver15 = 0.45 + (totalXG - 1.5) * 1.1;
   const logisticOver15 = logisticSigmoid(zOver15) * 100;
   const zOver25 = -0.12 + (totalXG - 2.5) * 1.32;
   const logisticOver25 = logisticSigmoid(zOver25) * 100;
-  const zOver35 = -1.15 + (totalXG - 3.5) * 1.22;
+  const zOver35 = -0.8 + (totalXG - 3.5) * 1.05;
   const logisticOver35 = logisticSigmoid(zOver35) * 100;
-  const bttsYes = Math.round((raw.bttsYes * 0.75 + logisticBttsYes * 0.25) * 10) / 10;
-  const over15 = Math.round((raw.over15 * 0.75 + logisticOver15 * 0.25) * 10) / 10;
+  const blendBtts = raw.bttsYes * 0.72 + logisticBttsYes * 0.28;
+  const bttsYes = Math.round((blendBtts * 0.8 + 50 * 0.2) * 10) / 10;
+  const blendOver15 = raw.over15 * 0.72 + logisticOver15 * 0.28;
+  const over15 = Math.round((blendOver15 * 0.84 + 50 * 0.16) * 10) / 10;
   const over25 = Math.round((raw.over25 * 0.75 + logisticOver25 * 0.25) * 10) / 10;
-  const over35 = Math.round((raw.over35 * 0.75 + logisticOver35 * 0.25) * 10) / 10;
+  const blendOver35 = raw.over35 * 0.72 + logisticOver35 * 0.28;
+  const over35 = Math.round((blendOver35 * 0.82 + 50 * 0.18) * 10) / 10;
   return {
-    bttsYes: Math.max(15, Math.min(88, bttsYes)),
-    over15: Math.max(20, Math.min(94, over15)),
-    over25: Math.max(15, Math.min(88, over25)),
-    over35: Math.max(8, Math.min(75, over35))
+    bttsYes: Math.max(18, Math.min(78, bttsYes)),
+    over15: Math.max(25, Math.min(88, over15)),
+    over25: Math.max(15, Math.min(86, over25)),
+    over35: Math.max(12, Math.min(75, over35))
   };
 }
 function evaluateNBAMultipleAndLogisticRegression(input, baseHomeScore, baseAwayScore, fairTotalLine) {
@@ -7390,13 +7410,14 @@ function extractMatchBettingMarketSuggestions(fixture, analysis) {
   const matchName = `${homeName} vs ${awayName}`;
   const leagueName = fixture.league?.name || "Liga Oficial";
   const candidates = [];
-  const addCandidate = (category, label, probRaw, edgeBoost = 0.04) => {
-    if (probRaw <= 0.48 || probRaw > 0.95) return;
+  const addCandidate = (category, label, probRaw, realOdd) => {
+    if (probRaw <= 0.55 || probRaw > 0.95) return;
     const impliedProb = Number(probRaw.toFixed(3));
     const fairOdd = 1 / impliedProb;
-    const odds = Number(Math.max(1.3, Number((fairOdd * (1 + edgeBoost)).toFixed(2))));
+    const hasRealOdd = typeof realOdd === "number" && Number.isFinite(realOdd) && realOdd >= 1.22 && realOdd <= 10;
+    const odds = hasRealOdd ? Number(realOdd.toFixed(2)) : Number(fairOdd.toFixed(2));
     const expectedValue = Number((impliedProb * odds - 1).toFixed(3));
-    if (odds >= 1.3 && expectedValue > 0) {
+    if (odds >= 1.24 && (!hasRealOdd || expectedValue >= -0.02)) {
       candidates.push({
         fixtureId: fixture.id,
         matchName,
@@ -7411,49 +7432,31 @@ function extractMatchBettingMarketSuggestions(fixture, analysis) {
       });
     }
   };
-  if (dixonColes.pHomeWin >= 64 && dixonColes.lambdaHome - dixonColes.lambdaAway >= 0.55) {
-    addCandidate("1X2" /* ONE_X_TWO */, `Gana ${homeShort} (1)`, dixonColes.pHomeWin / 100, 0.045);
+  const realHomeOdd = fixture.externalOdds?.homeOdds;
+  if (typeof realHomeOdd === "number" && Number.isFinite(realHomeOdd) && realHomeOdd >= 1.28 && dixonColes.pHomeWin >= 68 && dixonColes.lambdaHome - dixonColes.lambdaAway >= 0.65) {
+    addCandidate("1X2" /* ONE_X_TWO */, `Gana ${homeShort} (1)`, dixonColes.pHomeWin / 100, realHomeOdd);
   }
-  if (dixonColes.pAwayWin >= 62 && dixonColes.lambdaAway - dixonColes.lambdaHome >= 0.55) {
-    addCandidate("1X2" /* ONE_X_TWO */, `Gana ${awayShort} (2)`, dixonColes.pAwayWin / 100, 0.045);
+  if (goalsMarket.doubleChance1X >= 74) {
+    addCandidate("DOUBLE_CHANCE" /* DOUBLE_CHANCE */, `${homeShort} o Empate (1X)`, goalsMarket.doubleChance1X / 100);
   }
-  if (goalsMarket.doubleChance1X >= 73) {
-    addCandidate("DOUBLE_CHANCE" /* DOUBLE_CHANCE */, `${homeShort} o Empate (1X)`, goalsMarket.doubleChance1X / 100, 0.04);
+  if (goalsMarket.doubleChanceX2 >= 74) {
+    addCandidate("DOUBLE_CHANCE" /* DOUBLE_CHANCE */, `Empate o ${awayShort} (X2)`, goalsMarket.doubleChanceX2 / 100);
   }
-  if (goalsMarket.doubleChanceX2 >= 73) {
-    addCandidate("DOUBLE_CHANCE" /* DOUBLE_CHANCE */, `Empate o ${awayShort} (X2)`, goalsMarket.doubleChanceX2 / 100, 0.04);
-  }
-  if (goalsMarket.over15 >= 74 && dixonColes.totalXG >= 2.45) {
-    addCandidate("TOTAL_GOALS" /* TOTAL_GOALS */, `M\xE1s de 1.5 Goles`, goalsMarket.over15 / 100, 0.04);
+  if (goalsMarket.over15 >= 76 && dixonColes.totalXG >= 2.5) {
+    addCandidate("TOTAL_GOALS" /* TOTAL_GOALS */, `M\xE1s de 1.5 Goles`, goalsMarket.over15 / 100);
   }
   const probUnder35 = goalsMarket.under35 || 100 - (goalsMarket.over35 || 25);
-  if (probUnder35 >= 76 && dixonColes.totalXG <= 2.65) {
-    addCandidate("TOTAL_GOALS" /* TOTAL_GOALS */, `Menos de 3.5 Goles`, probUnder35 / 100, 0.04);
+  if (probUnder35 >= 79 && dixonColes.totalXG <= 2.5) {
+    addCandidate("TOTAL_GOALS" /* TOTAL_GOALS */, `Menos de 3.5 Goles`, probUnder35 / 100);
   }
-  if (goalsMarket.over25 >= 65 && dixonColes.totalXG >= 2.95) {
-    addCandidate("TOTAL_GOALS" /* TOTAL_GOALS */, `M\xE1s de 2.5 Goles`, goalsMarket.over25 / 100, 0.048);
+  if (goalsMarket.over25 >= 68 && dixonColes.totalXG >= 3.1) {
+    addCandidate("TOTAL_GOALS" /* TOTAL_GOALS */, `M\xE1s de 2.5 Goles`, goalsMarket.over25 / 100);
   }
-  if (goalsMarket.under25 >= 65 && dixonColes.totalXG <= 2.05) {
-    addCandidate("TOTAL_GOALS" /* TOTAL_GOALS */, `Menos de 2.5 Goles`, goalsMarket.under25 / 100, 0.045);
+  if (goalsMarket.under25 >= 68 && dixonColes.totalXG <= 1.95) {
+    addCandidate("TOTAL_GOALS" /* TOTAL_GOALS */, `Menos de 2.5 Goles`, goalsMarket.under25 / 100);
   }
-  if (goalsMarket.bttsYes >= 67 && dixonColes.totalXG >= 2.85) {
-    addCandidate("BTTS" /* BTTS */, `Ambos Marcan: S\xED`, goalsMarket.bttsYes / 100, 0.045);
-  }
-  if (goalsMarket.bttsNo >= 68 && dixonColes.totalXG <= 2) {
-    addCandidate("BTTS" /* BTTS */, `Ambos Marcan: No`, goalsMarket.bttsNo / 100, 0.045);
-  }
-  if (cornersMarket.over75 >= 78 && cornersMarket.expectedTotalCorners >= 10.4) {
-    addCandidate("TOTAL_CORNERS_MATCH" /* TOTAL_CORNERS_MATCH */, `M\xE1s de 7.5 C\xF3rners`, cornersMarket.over75 / 100, 0.038);
-  }
-  const dnbDenominator = dixonColes.pHomeWin + dixonColes.pAwayWin;
-  if (dnbDenominator > 0) {
-    const dnbHomeProb = dixonColes.pHomeWin / dnbDenominator;
-    const dnbAwayProb = dixonColes.pAwayWin / dnbDenominator;
-    if (dnbHomeProb >= 0.68) {
-      addCandidate("DRAW_NO_BET" /* DRAW_NO_BET */, `Empate No V\xE1lido: ${homeShort}`, dnbHomeProb, 0.042);
-    } else if (dnbAwayProb >= 0.68) {
-      addCandidate("DRAW_NO_BET" /* DRAW_NO_BET */, `Empate No V\xE1lido: ${awayShort}`, dnbAwayProb, 0.042);
-    }
+  if (cornersMarket.over75 >= 74 && cornersMarket.expectedTotalCorners >= 10.4) {
+    addCandidate("TOTAL_CORNERS_MATCH" /* TOTAL_CORNERS_MATCH */, `M\xE1s de 7.5 C\xF3rners`, cornersMarket.over75 / 100);
   }
   return candidates;
 }
@@ -7530,7 +7533,7 @@ function getCanonicalPickSignature(matchName, label) {
   const mKey = parts.length >= 2 ? getCanonicalMatchKey(parts[0], parts[1]) : normalizeSportTeamName(matchName);
   return `${mKey}:::${normalizeBetLabel(label)}`;
 }
-var PARLAY_ENGINE_VERSION = "v8-quant-precision";
+var PARLAY_ENGINE_VERSION = "v9-calibrated-pruned";
 function generateSmartParlays(availableMatches, targetDate, availableNBAMatches, variety = 0) {
   const hasMatches = Boolean(availableMatches && availableMatches.length > 0);
   const hasNBAMatches = Boolean(availableNBAMatches && availableNBAMatches.length > 0);
@@ -9938,15 +9941,11 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
   }
   try {
     const purgedOld = await purgeOldModelPredictions(180);
-    const pending = await fetchPendingModelPredictions(7);
+    const pending = await fetchPendingModelPredictions(14);
     if (pending.length === 0) {
       return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0, purgedOld });
     }
     const dateSet = /* @__PURE__ */ new Set();
-    const nowMs = Date.now();
-    for (let offset = 0; offset <= 3; offset++) {
-      dateSet.add(new Date(nowMs - offset * 864e5).toISOString().slice(0, 10));
-    }
     for (const row of pending) {
       if (row.created_at) {
         const baseMs = Date.parse(row.created_at);
@@ -9956,7 +9955,13 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
         }
       }
     }
-    const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 5);
+    if (dateSet.size === 0) {
+      const nowMs = Date.now();
+      for (let offset = 0; offset <= 3; offset++) {
+        dateSet.add(new Date(nowMs - offset * 864e5).toISOString().slice(0, 10));
+      }
+    }
+    const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 7);
     const hasPendingNba = pending.some((r) => String(r.market || "").toLowerCase().startsWith("nba_"));
     const byNormId = /* @__PURE__ */ new Map();
     const fetchTasks = targetDates.map(async (dStr) => {
@@ -10000,7 +10005,7 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
     });
     if (hasPendingNba) {
       const bballLeagues = ["nba", "mens-college-basketball"];
-      for (const dStr of targetDates.slice(0, 3)) {
+      for (const dStr of targetDates.slice(0, 5)) {
         const espnDate = dStr.replace(/-/g, "");
         for (const lg of bballLeagues) {
           fetchTasks.push(
@@ -12638,7 +12643,10 @@ async function auditPendingParlaysAndSingles(extraFixtures = [], extraNBAEvents 
   }
   try {
     const [{ slips }, { singles }] = await Promise.all([loadParlayHistory(35), loadSinglesHistory(35)]);
-    const pendingSlips = slips.filter((s) => s.status === "PENDING");
+    const recentLegCutoff = getColombiaDateStr(-7);
+    const pendingSlips = slips.filter(
+      (s) => s.status === "PENDING" || s.date >= recentLegCutoff && (s.legs || []).some((l) => !l.legStatus || l.legStatus === "PENDING")
+    );
     const pendingSingles = singles.filter((s) => !s.status || s.status === "PENDING");
     if (pendingSlips.length === 0 && pendingSingles.length === 0) {
       if (now - lastParlaySinglesPurgeAt > 36e5) {
@@ -12660,6 +12668,14 @@ async function auditPendingParlaysAndSingles(extraFixtures = [], extraNBAEvents 
     const neededDates = /* @__PURE__ */ new Set();
     const pendingTelemetryTargets = [];
     let includeExtraBasketball = false;
+    const addDateWithNextDay = (dStr) => {
+      if (!dStr) return;
+      neededDates.add(dStr);
+      const ms = Date.parse(`${dStr}T12:00:00Z`);
+      if (Number.isFinite(ms)) {
+        neededDates.add(new Date(ms + 864e5).toISOString().slice(0, 10));
+      }
+    };
     for (const s of pendingSlips) {
       if (s.date) neededDates.add(s.date);
       for (const l of s.legs || []) {
@@ -12668,8 +12684,11 @@ async function auditPendingParlaysAndSingles(extraFixtures = [], extraNBAEvents 
           pendingTelemetryTargets.push({ fixtureId: l.fixtureId, espnEventId: l.espnEventId, matchName: l.matchName });
         }
         const isBball = l.sport === "NBA" || String(l.fixtureId || "").startsWith("nba-espn-") || cat.startsWith("NBA_");
-        if (isBball && (l.leagueName || "").trim().toLowerCase() !== "nba") {
-          includeExtraBasketball = true;
+        if (isBball) {
+          addDateWithNextDay(s.date);
+          if ((l.leagueName || "").trim().toLowerCase() !== "nba") {
+            includeExtraBasketball = true;
+          }
         }
       }
     }
@@ -12678,8 +12697,11 @@ async function auditPendingParlaysAndSingles(extraFixtures = [], extraNBAEvents 
       if (sg.marketKey?.startsWith("CORNERS_")) {
         pendingTelemetryTargets.push({ fixtureId: sg.fixtureId, espnEventId: sg.espnEventId, matchName: sg.matchTitle });
       }
-      if (sg.sport === "NBA" && (sg.leagueName || "").trim().toLowerCase() !== "nba") {
-        includeExtraBasketball = true;
+      if (sg.sport === "NBA") {
+        addDateWithNextDay(sg.matchDate);
+        if ((sg.leagueName || "").trim().toLowerCase() !== "nba") {
+          includeExtraBasketball = true;
+        }
       }
     }
     if (extraFixtures.length === 0 && extraNBAEvents.length === 0) {

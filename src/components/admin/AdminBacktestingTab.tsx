@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { RefreshCw, Activity, TrendingUp, Target, Database, CheckCircle2 } from 'lucide-react';
 import {
   ModelPredictionRecord,
   BrierScoreSummary,
-  CLVSummary
+  CLVSummary,
+  calculateBrierScore
 } from '../../services/backtesting';
 
 interface AdminBacktestingTabProps {
@@ -85,6 +86,33 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
   const brier = data?.brier;
   const clv = data?.clv;
   const rows = data?.predictions || [];
+
+  const marketBreakdown = useMemo(() => {
+    const groups = new Map<string, ModelPredictionRecord[]>();
+    for (const r of rows) {
+      if (r.actual_result !== 0 && r.actual_result !== 1) continue;
+      const raw = String(r.market || '').toLowerCase();
+      const key = raw.startsWith('corners_')
+        ? 'corners_*'
+        : raw.startsWith('cards_')
+        ? 'cards_*'
+        : raw.startsWith('nba_over_')
+        ? 'nba_over_*'
+        : raw.startsWith('nba_under_')
+        ? 'nba_under_*'
+        : raw;
+      const list = groups.get(key) || [];
+      list.push(r);
+      groups.set(key, list);
+    }
+    return Array.from(groups.entries())
+      .map(([market, list]) => ({
+        market,
+        summary: calculateBrierScore(list)
+      }))
+      .filter((item) => item.summary.sampleSize > 0)
+      .sort((a, b) => b.summary.sampleSize - a.summary.sampleSize);
+  }, [rows]);
 
   const brierColor =
     brier?.brierScore === null || brier?.brierScore === undefined
@@ -226,6 +254,57 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
           </p>
         </div>
       </div>
+
+      {/* Calibration Breakdown by Market */}
+      {marketBreakdown.length > 0 && (
+        <div className="bg-[#161b22] border border-[#30363d] rounded-2xl overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-[#30363d] flex items-center justify-between">
+            <span className="text-xs font-bold text-white">Calibración por Mercado (Muestra Actual)</span>
+            <span className="text-[10px] font-mono text-[#8b949e]">Meta: Brier ≤ 0.20 · Error ≈ 0 pp</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead className="bg-[#0b0e14] text-[#8b949e] font-mono text-[10px] uppercase">
+                <tr>
+                  <th className="px-3 py-2">Mercado</th>
+                  <th className="px-3 py-2 text-right">n</th>
+                  <th className="px-3 py-2 text-right">Hit Real</th>
+                  <th className="px-3 py-2 text-right">Prob. Mod</th>
+                  <th className="px-3 py-2 text-right">Error (pp)</th>
+                  <th className="px-3 py-2 text-right">Brier</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#30363d]/60 font-mono text-[11px]">
+                {marketBreakdown.map(({ market, summary }) => {
+                  const err = summary.calibrationError ?? 0;
+                  const bs = summary.brierScore ?? 0;
+                  const errCls =
+                    Math.abs(err) <= 4
+                      ? 'text-[#00ff66]'
+                      : Math.abs(err) <= 8
+                      ? 'text-[#d9b114]'
+                      : 'text-rose-400';
+                  const bsCls = bs <= 0.2 ? 'text-[#00ff66]' : bs <= 0.24 ? 'text-[#d9b114]' : 'text-rose-400';
+                  return (
+                    <tr key={market} className="hover:bg-[#0b0e14]/60">
+                      <td className="px-3 py-1.5 text-white font-semibold">{market}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums text-[#8b949e]">{summary.sampleSize}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums text-white">{summary.hitRate}%</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums text-[#8b949e]">{summary.avgPredictedProb}%</td>
+                      <td className={`px-3 py-1.5 text-right tabular-nums font-bold ${errCls}`}>
+                        {err >= 0 ? `+${err}` : err} pp
+                      </td>
+                      <td className={`px-3 py-1.5 text-right tabular-nums font-bold ${bsCls}`}>
+                        {bs.toFixed(4)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Recent Predictions Table */}
       <div className="bg-[#161b22] border border-[#30363d] rounded-2xl overflow-hidden">

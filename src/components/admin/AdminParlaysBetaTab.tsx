@@ -528,8 +528,13 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
       const eligible = items.filter((s) =>
         s.sport === 'NBA' ? scheduledNBA.has(String(s.fixtureId)) : scheduledSoccer.has(String(s.fixtureId))
       );
-      const target = eligible.length > 0 ? eligible : (manual ? items : []);
-      if (target.length === 0) return;
+      if (eligible.length === 0) {
+        if (manual) {
+          setErrorMsg('No hay partidos pre-partido (SCHEDULED) elegibles para sellar sin contaminar la auditoría.');
+        }
+        return;
+      }
+      const target = eligible;
 
       const todayStr = getColombiaDateString(0);
       const cacheKey = `gmetrics_sealed_singles_sig_${todayStr}`;
@@ -639,10 +644,10 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
   const handleCopySmartParlay = async (slip: SmartParlaySlip) => {
     const profileLabel =
       slip.profile === 'BALANCED'
-        ? 'EQUILIBRADO (~3.00)'
+        ? 'EQUILIBRADO (~2.50–3.10)'
         : slip.profile === 'HIGH_ODDS'
-        ? 'CUOTA ALTA (~6.00)'
-        : 'CONSERVADOR (~2.00)';
+        ? 'CUOTA ALTA (~3.00–4.80)'
+        : 'CONSERVADOR (~1.55–2.05)';
 
     let text = `🔥 *PARLAY G METRICS · ${profileLabel}*\n`;
     text += `🇨🇴 *Compatible con BetPlay / Wplay / Rushbet*\n`;
@@ -680,8 +685,8 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
         referenceOdd: leg.odds,
         userOdd: leg.odds,
         probability: Math.round(leg.impliedProb * 100),
-        isEV: true,
-        sport: 'SOCCER'
+        isEV: leg.expectedValue > 0,
+        sport: leg.sport === 'NBA' ? 'NBA' : 'SOCCER'
       };
       addPick(pick);
     });
@@ -1086,7 +1091,7 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
                         <td className="p-2.5 text-center text-[#8b949e]">{item.voidCount}</td>
                         <td className="p-2.5 text-center text-[#d9b114]">{item.pending}</td>
                         <td className="p-2.5 text-center font-bold">
-                          <span className={`px-2 py-0.5 rounded-md ${item.resolved > 0 && item.winRate >= 40 ? 'bg-emerald-500/15 text-[#00ff66] border border-emerald-500/30' : 'bg-[#0b0e14] text-[#8b949e] border border-[#30363d]'}`}>
+                          <span className={`px-2 py-0.5 rounded-md ${item.resolved > 0 && item.yieldPercent >= 0 ? 'bg-emerald-500/15 text-[#00ff66] border border-emerald-500/30' : 'bg-[#0b0e14] text-[#8b949e] border border-[#30363d]'}`}>
                             {item.winRate}%
                           </span>
                         </td>
@@ -1217,7 +1222,7 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs font-mono">
             {[
               { key: 'BALANCED', label: 'Equilibrado (~3.00)' },
-              { key: 'HIGH_ODDS', label: 'Cuota Alta (~6.00)' },
+              { key: 'HIGH_ODDS', label: 'Cuota Alta (~4.80)' },
               { key: 'CONSERVATIVE', label: 'Conservador (~2.00)' },
               { key: 'ALL', label: 'Todos los Perfiles' }
             ].map((p) => (
