@@ -229,7 +229,8 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
         referee: f.referee,
         travel: f.travel,
         venue: f.venue,
-        liveStats: f.liveStats
+        liveStats: f.liveStats,
+        externalOdds: f.externalOdds
       }));
 
       const compactNBA = effectiveNBA.map((f: NBAMatchFixture) => ({
@@ -393,7 +394,8 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
                 referee: f.referee,
                 travel: f.travel,
                 venue: f.venue,
-                liveStats: f.liveStats
+                liveStats: f.liveStats,
+                externalOdds: f.externalOdds
               }));
               const compactNBA = effectiveNBA.map((f: NBAMatchFixture) => ({
                 id: f.id,

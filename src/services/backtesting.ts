@@ -21,6 +21,8 @@ export interface ModelPredictionRecord {
   odds_at_close: number | null;
   /** Resultado real binario: 1 = acierto, 0 = fallo, null = pendiente. */
   actual_result: 0 | 1 | null;
+  /** Flag transitorio (no se guarda en BD): indica si odds_at_pick proviene de una cuota real de bookmaker para CLV. */
+  has_real_odds?: boolean;
   created_at?: string;
 }
 
@@ -253,14 +255,16 @@ function enqueueMarketProbability(
   matchId: string,
   market: string,
   probPct: number,
-  explicitOdd?: number
+  explicitOdd?: number,
+  hasRealOdds = false
 ): void {
   if (!Number.isFinite(probPct) || probPct <= 0) return;
   const clampedProb = Math.max(1, Math.min(99, probPct));
-  const computedOdd =
-    Number.isFinite(explicitOdd) && (explicitOdd as number) > 1.0 && (explicitOdd as number) <= 100
-      ? (explicitOdd as number)
-      : Math.min(100, Math.max(1.01, 100 / clampedProb));
+  const hasExplicit =
+    Number.isFinite(explicitOdd) && (explicitOdd as number) > 1.0 && (explicitOdd as number) <= 100;
+  const computedOdd = hasExplicit
+    ? (explicitOdd as number)
+    : Math.min(100, Math.max(1.01, 100 / clampedProb));
 
   enqueuePrediction({
     match_id: matchId,
@@ -268,7 +272,8 @@ function enqueueMarketProbability(
     predicted_probability: Number((clampedProb / 100).toFixed(4)),
     odds_at_pick: Number(computedOdd.toFixed(2)),
     odds_at_close: null,
-    actual_result: null
+    actual_result: null,
+    has_real_odds: Boolean(hasRealOdds && hasExplicit)
   });
 }
 
@@ -296,6 +301,11 @@ export function recordModelPredictionFromAnalysis(
 
   // 1. Si se detectó valor +EV en 1X2 con cuota real de mercado, registrar ese mercado exacto primero
   const mo = analysis.marketOdds;
+  const ext = fixture.externalOdds;
+  const realHomeOdd = typeof ext?.homeOdds === 'number' && Number.isFinite(ext.homeOdds) && ext.homeOdds > 1.0 ? ext.homeOdds : undefined;
+  const realAwayOdd = typeof ext?.awayOdds === 'number' && Number.isFinite(ext.awayOdds) && ext.awayOdds > 1.0 ? ext.awayOdds : undefined;
+  const realDrawOdd = typeof ext?.drawOdds === 'number' && Number.isFinite(ext.drawOdds) && ext.drawOdds > 1.0 ? ext.drawOdds : undefined;
+
   if (mo?.valueBetDetected && mo.valueSide) {
     const sideProb =
       mo.valueSide === '1'
@@ -303,17 +313,20 @@ export function recordModelPredictionFromAnalysis(
         : mo.valueSide === '2'
         ? analysis.dixonColes.pAwayWin
         : analysis.dixonColes.pDraw;
+    const realSideOdd =
+      mo.valueSide === '1' ? realHomeOdd : mo.valueSide === '2' ? realAwayOdd : realDrawOdd;
     const sideOdd =
-      mo.valueSide === '1'
+      realSideOdd ??
+      (mo.valueSide === '1'
         ? mo.bookmakerHomeOdds
         : mo.valueSide === '2'
         ? mo.bookmakerAwayOdds
-        : mo.bookmakerDrawOdds;
+        : mo.bookmakerDrawOdds);
     const market =
       mo.valueSide === '1' ? '1X2_HOME' : mo.valueSide === '2' ? '1X2_AWAY' : '1X2_DRAW';
 
     if (Number.isFinite(sideOdd) && sideOdd > 1.0 && Number.isFinite(sideProb)) {
-      enqueueMarketProbability(matchId, market, sideProb, sideOdd);
+      enqueueMarketProbability(matchId, market, sideProb, sideOdd, Boolean(realSideOdd));
     }
   }
 
@@ -322,19 +335,37 @@ export function recordModelPredictionFromAnalysis(
   if (top && Number.isFinite(top.probability) && Number.isFinite(top.fairOdd) && top.fairOdd > 1.0) {
     const mappedTopKey = mapTopPickMarketKey(analysis);
     if (mappedTopKey !== 'half_2h_goal' && mappedTopKey !== 'shots_on_target') {
-      enqueueMarketProbability(matchId, mappedTopKey, top.probability, top.fairOdd);
+      enqueueMarketProbability(matchId, mappedTopKey, top.probability, top.fairOdd, false);
     }
   }
 
-  // 3. Ganador 1X2 (lado favorito del modelo; usa cuota real si existe, si no fairOdd)
+  // 3. Ganador 1X2 (lado favorito del modelo; marca hasRealOdds=true SOLO si proviene de fixture.externalOdds)
   const dc = analysis.dixonColes;
   if (dc) {
     if (dc.pHomeWin >= dc.pDraw && dc.pHomeWin >= dc.pAwayWin) {
-      enqueueMarketProbability(matchId, '1X2_HOME', dc.pHomeWin, mo?.bookmakerHomeOdds || dc.fairOddsHome);
+      enqueueMarketProbability(
+        matchId,
+        '1X2_HOME',
+        dc.pHomeWin,
+        realHomeOdd ?? mo?.bookmakerHomeOdds ?? dc.fairOddsHome,
+        Boolean(realHomeOdd)
+      );
     } else if (dc.pAwayWin >= dc.pDraw) {
-      enqueueMarketProbability(matchId, '1X2_AWAY', dc.pAwayWin, mo?.bookmakerAwayOdds || dc.fairOddsAway);
+      enqueueMarketProbability(
+        matchId,
+        '1X2_AWAY',
+        dc.pAwayWin,
+        realAwayOdd ?? mo?.bookmakerAwayOdds ?? dc.fairOddsAway,
+        Boolean(realAwayOdd)
+      );
     } else {
-      enqueueMarketProbability(matchId, '1X2_DRAW', dc.pDraw, mo?.bookmakerDrawOdds || dc.fairOddsDraw);
+      enqueueMarketProbability(
+        matchId,
+        '1X2_DRAW',
+        dc.pDraw,
+        realDrawOdd ?? mo?.bookmakerDrawOdds ?? dc.fairOddsDraw,
+        Boolean(realDrawOdd)
+      );
     }
   }
 
@@ -392,41 +423,63 @@ export function recordNBAModelPredictionFromAnalysis(
   if (!matchId) return;
 
   const mo = analysis.marketOdds;
+  const realHomeMl =
+    fixture.externalOdds?.homeMoneyline || fixture.consensusOdds?.homeMoneyline;
+  const realAwayMl =
+    fixture.externalOdds?.awayMoneyline || fixture.consensusOdds?.awayMoneyline;
+  const hasRealHomeMl = typeof realHomeMl === 'number' && Number.isFinite(realHomeMl) && realHomeMl > 1.02;
+  const hasRealAwayMl = typeof realAwayMl === 'number' && Number.isFinite(realAwayMl) && realAwayMl > 1.02;
 
-  // 1. Ganador (Moneyline favorito)
+  // 1. Ganador (Moneyline favorito — marca hasRealOdds=true SOLO cuando viene cuota real de mercado)
   if (Number.isFinite(analysis.pHomeWin) && Number.isFinite(analysis.pAwayWin)) {
     if (analysis.pHomeWin >= analysis.pAwayWin) {
       enqueueMarketProbability(
         matchId,
         'nba_ml_home',
         analysis.pHomeWin,
-        mo?.bookmakerHomeOdds || mo?.fairHomeOdds
+        hasRealHomeMl ? realHomeMl : (mo?.bookmakerHomeOdds || mo?.fairHomeOdds),
+        hasRealHomeMl
       );
     } else {
       enqueueMarketProbability(
         matchId,
         'nba_ml_away',
         analysis.pAwayWin,
-        mo?.bookmakerAwayOdds || mo?.fairAwayOdds
+        hasRealAwayMl ? realAwayMl : (mo?.bookmakerAwayOdds || mo?.fairAwayOdds),
+        hasRealAwayMl
       );
     }
   }
 
-  // 2. Total de puntos (recalculado contra la línea exacta que se registra para evitar sesgo -6.5 pts de fairTotalLine)
-  const hasBookieTotal = Number.isFinite(mo?.bookmakerTotal) && (mo?.bookmakerTotal as number) > 50;
-  const totalLine = hasBookieTotal ? (mo!.bookmakerTotal as number) : analysis.fairTotalLine;
+  // 2. Total de puntos: verificar si existe una línea REAL de bookmaker (mo.bookmakerTotal cae a fairTotalLine si no hay)
+  const rawRealTotal =
+    fixture.externalOdds?.totalPoint ??
+    (typeof fixture.consensusOdds?.total === 'number' ? fixture.consensusOdds.total : undefined);
+  const hasRealBookieTotal =
+    typeof rawRealTotal === 'number' && Number.isFinite(rawRealTotal) && rawRealTotal > 50;
+  const realOverOdd = fixture.externalOdds?.overOdds || fixture.consensusOdds?.overOdds;
+  const realUnderOdd = fixture.externalOdds?.underOdds || fixture.consensusOdds?.underOdds;
+  const hasRealOverOdd = typeof realOverOdd === 'number' && Number.isFinite(realOverOdd) && realOverOdd > 1.05;
+  const hasRealUnderOdd = typeof realUnderOdd === 'number' && Number.isFinite(realUnderOdd) && realUnderOdd > 1.05;
+
+  const totalLine = hasRealBookieTotal ? rawRealTotal : analysis.fairTotalLine;
   const projectedTotal = analysis.preMatchTotalPoints ?? analysis.projectedTotalPoints;
 
   if (Number.isFinite(totalLine) && totalLine > 50 && Number.isFinite(projectedTotal)) {
     const lineLabel = Number(totalLine.toFixed(1));
-    let overProbForLine = analysis.overTotalProb;
-    if (hasBookieTotal) {
-      // Probabilidad logística real sobre la línea de mercado (en vez de reutilizar la de fairTotalLine -6.5 pts)
-      const isFiba = Boolean(fixture.league?.id && fixture.league.id !== 'nba');
-      const sigma = isFiba ? 11.5 : 13.5;
+    const isFiba = Boolean(fixture.league?.id && fixture.league.id !== 'nba');
+    const sigma = isFiba ? 11.5 : 13.5;
+
+    let overProbForLine: number;
+    if (hasRealBookieTotal) {
+      // Probabilidad logística sobre la línea real de mercado con shrinkage conservador hacia 50%
       const z = (projectedTotal - totalLine) / sigma;
       const rawOver = 100 / (1 + Math.exp(-Math.max(-10, Math.min(10, z))));
-      // Shrinkage conservador hacia 50%
+      overProbForLine = Number((rawOver * 0.72 + 50 * 0.28).toFixed(1));
+    } else {
+      // Sin línea real de mercado, usar la probabilidad logística calibrada sobre fairTotalLine
+      const z = (projectedTotal - totalLine) / sigma;
+      const rawOver = 100 / (1 + Math.exp(-Math.max(-10, Math.min(10, z))));
       overProbForLine = Number((rawOver * 0.80 + 50 * 0.20).toFixed(1));
     }
     const underProbForLine = Number((100 - overProbForLine).toFixed(1));
@@ -437,14 +490,16 @@ export function recordNBAModelPredictionFromAnalysis(
           matchId,
           `nba_over_${lineLabel}`,
           overProbForLine,
-          mo?.bookmakerOverOdds
+          hasRealBookieTotal && hasRealOverOdd ? realOverOdd : undefined,
+          Boolean(hasRealBookieTotal && hasRealOverOdd)
         );
       } else {
         enqueueMarketProbability(
           matchId,
           `nba_under_${lineLabel}`,
           underProbForLine,
-          mo?.bookmakerUnderOdds
+          hasRealBookieTotal && hasRealUnderOdd ? realUnderOdd : undefined,
+          Boolean(hasRealBookieTotal && hasRealUnderOdd)
         );
       }
     }

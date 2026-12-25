@@ -1192,8 +1192,8 @@ export function extractMatchBettingMarketSuggestions(
     addCandidate(BetMarketCategory.DOUBLE_CHANCE, `Empate o ${awayShort} (X2)`, goalsMarket.doubleChanceX2 / 100);
   }
 
-  // 3. MERCADO TOTAL_GOALS (82.5% real en auditoría de parlays; priorizamos líneas elásticas y Over 2.5 muy marcado)
-  if (goalsMarket.over15 >= 76 && dixonColes.totalXG >= 2.50) {
+  // 3. MERCADO TOTAL_GOALS (82.5% real en auditoría de parlays; umbral alineado a recalibración Over 1.5)
+  if (goalsMarket.over15 >= 74 && dixonColes.totalXG >= 2.50) {
     addCandidate(BetMarketCategory.TOTAL_GOALS, `Más de 1.5 Goles`, goalsMarket.over15 / 100);
   }
   const probUnder35 = goalsMarket.under35 || (100 - (goalsMarket.over35 || 25));

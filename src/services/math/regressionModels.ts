@@ -212,8 +212,8 @@ export function calibrateGoalsMarketsWithLogisticRegression(
   const zBtts = -0.88 + minXG * 1.05 + (totalXG - 2.5) * 0.28;
   const logisticBttsYes = logisticSigmoid(zBtts) * 100;
 
-  // B) Over 1.5 Logístico recalibrado (backtesting: 85% predicho vs 77.4% real -> -7.6 pp)
-  const zOver15 = 0.45 + (totalXG - 1.5) * 1.10;
+  // B) Over 1.5 Logístico recalibrado (backtesting n=104: 76.9% real vs 83.1% pred -> -6.2 pp)
+  const zOver15 = 0.22 + (totalXG - 1.5) * 1.00;
   const logisticOver15 = logisticSigmoid(zOver15) * 100;
 
   // C) Over 2.5 Logístico (backtesting: 65.4% real vs 61.1% predicho -> bien calibrado, se preserva)
@@ -229,7 +229,7 @@ export function calibrateGoalsMarketsWithLogisticRegression(
   const bttsYes = Math.round((blendBtts * 0.80 + 50 * 0.20) * 10) / 10;
 
   const blendOver15 = raw.over15 * 0.72 + logisticOver15 * 0.28;
-  const over15 = Math.round((blendOver15 * 0.84 + 50 * 0.16) * 10) / 10;
+  const over15 = Math.round((blendOver15 * 0.76 + 50 * 0.24) * 10) / 10;
 
   const over25 = Math.round((raw.over25 * 0.75 + logisticOver25 * 0.25) * 10) / 10;
 
@@ -238,7 +238,7 @@ export function calibrateGoalsMarketsWithLogisticRegression(
 
   return {
     bttsYes: Math.max(18, Math.min(78, bttsYes)),
-    over15: Math.max(25, Math.min(88, over15)),
+    over15: Math.max(25, Math.min(85, over15)),
     over25: Math.max(15, Math.min(86, over25)),
     over35: Math.max(12, Math.min(75, over35))
   };

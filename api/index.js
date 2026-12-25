@@ -3298,6 +3298,12 @@ async function purgeOldParlaysAndSingles(maxDays = 35) {
   }
   return { purgedParlays, purgedSingles };
 }
+function isRealOddsClvMarket(market) {
+  const m = String(market || "").trim();
+  if (m === "1X2_HOME" || m === "1X2_AWAY" || m === "1X2_DRAW") return true;
+  if (m === "nba_ml_home" || m === "nba_ml_away") return true;
+  return m.startsWith("nba_over_") || m.startsWith("nba_under_");
+}
 async function upsertModelPredictions(rows) {
   const client = getSupabaseClient();
   if (!client || rows.length === 0) return 0;
@@ -3315,12 +3321,12 @@ async function upsertModelPredictions(rows) {
       console.warn("[Backtesting] upsert error:", error.message);
       return 0;
     }
-    const clvCutoffIso = new Date(Date.now() - 15 * 60 * 1e3).toISOString();
-    const realOddsMarkets = /* @__PURE__ */ new Set(["1X2_HOME", "1X2_AWAY", "1X2_DRAW"]);
-    for (const r of payload) {
-      if (!realOddsMarkets.has(r.market)) continue;
+    const clvCutoffIso = new Date(Date.now() - 60 * 60 * 1e3).toISOString();
+    for (const r of rows) {
+      if (!r.has_real_odds) continue;
+      if (!isRealOddsClvMarket(r.market)) continue;
       if (!Number.isFinite(r.odds_at_pick) || r.odds_at_pick <= 1) continue;
-      await client.from("model_predictions").update({ odds_at_close: r.odds_at_pick }).eq("match_id", r.match_id).eq("market", r.market).is("actual_result", null).lte("created_at", clvCutoffIso);
+      await client.from("model_predictions").update({ odds_at_close: r.odds_at_pick }).eq("match_id", r.match_id).eq("market", r.market).is("actual_result", null).or(`created_at.lte.${clvCutoffIso},odds_at_pick.neq.${r.odds_at_pick}`);
     }
     return payload.length;
   } catch (err) {
@@ -3369,11 +3375,42 @@ async function fetchPendingModelPredictions(daysBack = 7) {
   const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1e3).toISOString();
   const minAgeIso = new Date(Date.now() - 2 * 60 * 60 * 1e3).toISOString();
   try {
-    const { data, error } = await client.from("model_predictions").select("id, match_id, market, created_at").is("actual_result", null).gte("created_at", cutoffIso).lte("created_at", minAgeIso).not("market", "in", "(half_2h_goal,shots_on_target)").order("created_at", { ascending: false }).limit(1500);
+    const { data, error } = await client.from("model_predictions").select("id, match_id, market, odds_at_close, created_at").is("actual_result", null).gte("created_at", cutoffIso).lte("created_at", minAgeIso).not("market", "in", "(half_2h_goal,shots_on_target)").order("created_at", { ascending: false }).limit(1500);
     if (error || !data) return [];
     return data;
   } catch {
     return [];
+  }
+}
+async function updateModelPredictionClosingOddsBatch(updates) {
+  const client = getSupabaseClient();
+  if (!client || !updates || updates.length === 0) return 0;
+  let updated = 0;
+  for (const item of updates.slice(0, 120)) {
+    if (!Number.isFinite(item.id) || !Number.isFinite(item.oddsAtClose) || item.oddsAtClose <= 1) continue;
+    try {
+      const { error } = await client.from("model_predictions").update({ odds_at_close: Number(item.oddsAtClose.toFixed(2)) }).eq("id", item.id).is("odds_at_close", null);
+      if (!error) updated += 1;
+    } catch {
+    }
+  }
+  return updated;
+}
+async function purgeStalePendingModelPredictions(maxPendingDays = 14) {
+  const client = getSupabaseClient();
+  if (!client) return 0;
+  const safeDays = Math.min(30, Math.max(7, Math.round(maxPendingDays)));
+  const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1e3).toISOString();
+  try {
+    const { count, error } = await client.from("model_predictions").delete({ count: "exact" }).is("actual_result", null).lt("created_at", cutoffIso);
+    if (error) {
+      console.warn("[Backtesting] purge stale pending error:", error.message);
+      return 0;
+    }
+    return typeof count === "number" ? count : 0;
+  } catch (err) {
+    console.warn("[Backtesting] purge stale pending exception:", err);
+    return 0;
   }
 }
 async function updateModelPredictionResultsBatch(wonIds, lostIds) {
@@ -3574,17 +3611,19 @@ function mapTopPickMarketKey(analysis) {
   }
   return String(top.id || top.category || "1X2").toLowerCase();
 }
-function enqueueMarketProbability(matchId, market, probPct, explicitOdd) {
+function enqueueMarketProbability(matchId, market, probPct, explicitOdd, hasRealOdds = false) {
   if (!Number.isFinite(probPct) || probPct <= 0) return;
   const clampedProb = Math.max(1, Math.min(99, probPct));
-  const computedOdd = Number.isFinite(explicitOdd) && explicitOdd > 1 && explicitOdd <= 100 ? explicitOdd : Math.min(100, Math.max(1.01, 100 / clampedProb));
+  const hasExplicit = Number.isFinite(explicitOdd) && explicitOdd > 1 && explicitOdd <= 100;
+  const computedOdd = hasExplicit ? explicitOdd : Math.min(100, Math.max(1.01, 100 / clampedProb));
   enqueuePrediction({
     match_id: matchId,
     market,
     predicted_probability: Number((clampedProb / 100).toFixed(4)),
     odds_at_pick: Number(computedOdd.toFixed(2)),
     odds_at_close: null,
-    actual_result: null
+    actual_result: null,
+    has_real_odds: Boolean(hasRealOdds && hasExplicit)
   });
 }
 function parseRecommendedLineKey(prefix, label) {
@@ -3600,29 +3639,52 @@ function recordModelPredictionFromAnalysis(fixture, analysis) {
   const matchId = String(fixture.espnEventId || fixture.id || "").trim();
   if (!matchId) return;
   const mo = analysis.marketOdds;
+  const ext = fixture.externalOdds;
+  const realHomeOdd = typeof ext?.homeOdds === "number" && Number.isFinite(ext.homeOdds) && ext.homeOdds > 1 ? ext.homeOdds : void 0;
+  const realAwayOdd = typeof ext?.awayOdds === "number" && Number.isFinite(ext.awayOdds) && ext.awayOdds > 1 ? ext.awayOdds : void 0;
+  const realDrawOdd = typeof ext?.drawOdds === "number" && Number.isFinite(ext.drawOdds) && ext.drawOdds > 1 ? ext.drawOdds : void 0;
   if (mo?.valueBetDetected && mo.valueSide) {
     const sideProb = mo.valueSide === "1" ? analysis.dixonColes.pHomeWin : mo.valueSide === "2" ? analysis.dixonColes.pAwayWin : analysis.dixonColes.pDraw;
-    const sideOdd = mo.valueSide === "1" ? mo.bookmakerHomeOdds : mo.valueSide === "2" ? mo.bookmakerAwayOdds : mo.bookmakerDrawOdds;
+    const realSideOdd = mo.valueSide === "1" ? realHomeOdd : mo.valueSide === "2" ? realAwayOdd : realDrawOdd;
+    const sideOdd = realSideOdd ?? (mo.valueSide === "1" ? mo.bookmakerHomeOdds : mo.valueSide === "2" ? mo.bookmakerAwayOdds : mo.bookmakerDrawOdds);
     const market = mo.valueSide === "1" ? "1X2_HOME" : mo.valueSide === "2" ? "1X2_AWAY" : "1X2_DRAW";
     if (Number.isFinite(sideOdd) && sideOdd > 1 && Number.isFinite(sideProb)) {
-      enqueueMarketProbability(matchId, market, sideProb, sideOdd);
+      enqueueMarketProbability(matchId, market, sideProb, sideOdd, Boolean(realSideOdd));
     }
   }
   const top = analysis.verdict?.topSafePick;
   if (top && Number.isFinite(top.probability) && Number.isFinite(top.fairOdd) && top.fairOdd > 1) {
     const mappedTopKey = mapTopPickMarketKey(analysis);
     if (mappedTopKey !== "half_2h_goal" && mappedTopKey !== "shots_on_target") {
-      enqueueMarketProbability(matchId, mappedTopKey, top.probability, top.fairOdd);
+      enqueueMarketProbability(matchId, mappedTopKey, top.probability, top.fairOdd, false);
     }
   }
   const dc = analysis.dixonColes;
   if (dc) {
     if (dc.pHomeWin >= dc.pDraw && dc.pHomeWin >= dc.pAwayWin) {
-      enqueueMarketProbability(matchId, "1X2_HOME", dc.pHomeWin, mo?.bookmakerHomeOdds || dc.fairOddsHome);
+      enqueueMarketProbability(
+        matchId,
+        "1X2_HOME",
+        dc.pHomeWin,
+        realHomeOdd ?? mo?.bookmakerHomeOdds ?? dc.fairOddsHome,
+        Boolean(realHomeOdd)
+      );
     } else if (dc.pAwayWin >= dc.pDraw) {
-      enqueueMarketProbability(matchId, "1X2_AWAY", dc.pAwayWin, mo?.bookmakerAwayOdds || dc.fairOddsAway);
+      enqueueMarketProbability(
+        matchId,
+        "1X2_AWAY",
+        dc.pAwayWin,
+        realAwayOdd ?? mo?.bookmakerAwayOdds ?? dc.fairOddsAway,
+        Boolean(realAwayOdd)
+      );
     } else {
-      enqueueMarketProbability(matchId, "1X2_DRAW", dc.pDraw, mo?.bookmakerDrawOdds || dc.fairOddsDraw);
+      enqueueMarketProbability(
+        matchId,
+        "1X2_DRAW",
+        dc.pDraw,
+        realDrawOdd ?? mo?.bookmakerDrawOdds ?? dc.fairOddsDraw,
+        Boolean(realDrawOdd)
+      );
     }
   }
   const gm = analysis.goalsMarket;
@@ -3662,32 +3724,47 @@ function recordNBAModelPredictionFromAnalysis(fixture, analysis) {
   const matchId = String(fixture.espnEventId || fixture.id || "").trim();
   if (!matchId) return;
   const mo = analysis.marketOdds;
+  const realHomeMl = fixture.externalOdds?.homeMoneyline || fixture.consensusOdds?.homeMoneyline;
+  const realAwayMl = fixture.externalOdds?.awayMoneyline || fixture.consensusOdds?.awayMoneyline;
+  const hasRealHomeMl = typeof realHomeMl === "number" && Number.isFinite(realHomeMl) && realHomeMl > 1.02;
+  const hasRealAwayMl = typeof realAwayMl === "number" && Number.isFinite(realAwayMl) && realAwayMl > 1.02;
   if (Number.isFinite(analysis.pHomeWin) && Number.isFinite(analysis.pAwayWin)) {
     if (analysis.pHomeWin >= analysis.pAwayWin) {
       enqueueMarketProbability(
         matchId,
         "nba_ml_home",
         analysis.pHomeWin,
-        mo?.bookmakerHomeOdds || mo?.fairHomeOdds
+        hasRealHomeMl ? realHomeMl : mo?.bookmakerHomeOdds || mo?.fairHomeOdds,
+        hasRealHomeMl
       );
     } else {
       enqueueMarketProbability(
         matchId,
         "nba_ml_away",
         analysis.pAwayWin,
-        mo?.bookmakerAwayOdds || mo?.fairAwayOdds
+        hasRealAwayMl ? realAwayMl : mo?.bookmakerAwayOdds || mo?.fairAwayOdds,
+        hasRealAwayMl
       );
     }
   }
-  const hasBookieTotal = Number.isFinite(mo?.bookmakerTotal) && mo?.bookmakerTotal > 50;
-  const totalLine = hasBookieTotal ? mo.bookmakerTotal : analysis.fairTotalLine;
+  const rawRealTotal = fixture.externalOdds?.totalPoint ?? (typeof fixture.consensusOdds?.total === "number" ? fixture.consensusOdds.total : void 0);
+  const hasRealBookieTotal = typeof rawRealTotal === "number" && Number.isFinite(rawRealTotal) && rawRealTotal > 50;
+  const realOverOdd = fixture.externalOdds?.overOdds || fixture.consensusOdds?.overOdds;
+  const realUnderOdd = fixture.externalOdds?.underOdds || fixture.consensusOdds?.underOdds;
+  const hasRealOverOdd = typeof realOverOdd === "number" && Number.isFinite(realOverOdd) && realOverOdd > 1.05;
+  const hasRealUnderOdd = typeof realUnderOdd === "number" && Number.isFinite(realUnderOdd) && realUnderOdd > 1.05;
+  const totalLine = hasRealBookieTotal ? rawRealTotal : analysis.fairTotalLine;
   const projectedTotal = analysis.preMatchTotalPoints ?? analysis.projectedTotalPoints;
   if (Number.isFinite(totalLine) && totalLine > 50 && Number.isFinite(projectedTotal)) {
     const lineLabel = Number(totalLine.toFixed(1));
-    let overProbForLine = analysis.overTotalProb;
-    if (hasBookieTotal) {
-      const isFiba = Boolean(fixture.league?.id && fixture.league.id !== "nba");
-      const sigma = isFiba ? 11.5 : 13.5;
+    const isFiba = Boolean(fixture.league?.id && fixture.league.id !== "nba");
+    const sigma = isFiba ? 11.5 : 13.5;
+    let overProbForLine;
+    if (hasRealBookieTotal) {
+      const z = (projectedTotal - totalLine) / sigma;
+      const rawOver = 100 / (1 + Math.exp(-Math.max(-10, Math.min(10, z))));
+      overProbForLine = Number((rawOver * 0.72 + 50 * 0.28).toFixed(1));
+    } else {
       const z = (projectedTotal - totalLine) / sigma;
       const rawOver = 100 / (1 + Math.exp(-Math.max(-10, Math.min(10, z))));
       overProbForLine = Number((rawOver * 0.8 + 50 * 0.2).toFixed(1));
@@ -3699,14 +3776,16 @@ function recordNBAModelPredictionFromAnalysis(fixture, analysis) {
           matchId,
           `nba_over_${lineLabel}`,
           overProbForLine,
-          mo?.bookmakerOverOdds
+          hasRealBookieTotal && hasRealOverOdd ? realOverOdd : void 0,
+          Boolean(hasRealBookieTotal && hasRealOverOdd)
         );
       } else {
         enqueueMarketProbability(
           matchId,
           `nba_under_${lineLabel}`,
           underProbForLine,
-          mo?.bookmakerUnderOdds
+          hasRealBookieTotal && hasRealUnderOdd ? realUnderOdd : void 0,
+          Boolean(hasRealBookieTotal && hasRealUnderOdd)
         );
       }
     }
@@ -5708,7 +5787,7 @@ function calibrateGoalsMarketsWithLogisticRegression(raw, ctx) {
   const minXG = Math.min(lambdaHome, lambdaAway);
   const zBtts = -0.88 + minXG * 1.05 + (totalXG - 2.5) * 0.28;
   const logisticBttsYes = logisticSigmoid(zBtts) * 100;
-  const zOver15 = 0.45 + (totalXG - 1.5) * 1.1;
+  const zOver15 = 0.22 + (totalXG - 1.5) * 1;
   const logisticOver15 = logisticSigmoid(zOver15) * 100;
   const zOver25 = -0.12 + (totalXG - 2.5) * 1.32;
   const logisticOver25 = logisticSigmoid(zOver25) * 100;
@@ -5717,13 +5796,13 @@ function calibrateGoalsMarketsWithLogisticRegression(raw, ctx) {
   const blendBtts = raw.bttsYes * 0.72 + logisticBttsYes * 0.28;
   const bttsYes = Math.round((blendBtts * 0.8 + 50 * 0.2) * 10) / 10;
   const blendOver15 = raw.over15 * 0.72 + logisticOver15 * 0.28;
-  const over15 = Math.round((blendOver15 * 0.84 + 50 * 0.16) * 10) / 10;
+  const over15 = Math.round((blendOver15 * 0.76 + 50 * 0.24) * 10) / 10;
   const over25 = Math.round((raw.over25 * 0.75 + logisticOver25 * 0.25) * 10) / 10;
   const blendOver35 = raw.over35 * 0.72 + logisticOver35 * 0.28;
   const over35 = Math.round((blendOver35 * 0.82 + 50 * 0.18) * 10) / 10;
   return {
     bttsYes: Math.max(18, Math.min(78, bttsYes)),
-    over15: Math.max(25, Math.min(88, over15)),
+    over15: Math.max(25, Math.min(85, over15)),
     over25: Math.max(15, Math.min(86, over25)),
     over35: Math.max(12, Math.min(75, over35))
   };
@@ -5961,6 +6040,328 @@ function selectOptimalCardLineByDecisionTree(input) {
   };
 }
 
+// src/services/math/parlayAndSinglesEngine.ts
+function buildGMetricsSingleValueBetsWithAnalyzer(fixtures, analyzeFixture, includeFinished = false, limitPerCategory = 10, nbaFixtures) {
+  if ((!fixtures || fixtures.length === 0) && (!nbaFixtures || nbaFixtures.length === 0)) return [];
+  const activeFixtures = includeFinished ? (fixtures || []).filter((f) => f.status !== "CANCELLED" && f.status !== "POSTPONED") : (fixtures || []).filter(
+    (f) => f.status !== "FINISHED" && f.status !== "CANCELLED" && f.status !== "POSTPONED"
+  );
+  const sourceFixtures = activeFixtures.length > 0 ? activeFixtures : fixtures || [];
+  const singles = [];
+  for (const fixture of sourceFixtures) {
+    const analysis = analyzeFixture(fixture);
+    const { homeTeam, awayTeam, league } = fixture;
+    const homeName = homeTeam.shortName || homeTeam.name;
+    const awayName = awayTeam.shortName || awayTeam.name;
+    const matchTitle = `${homeName} vs ${awayName}`;
+    const addSingle = (item, catKey) => {
+      const bayes = evaluateBayesianCredibility({
+        category: catKey,
+        observedProbability: item.probability
+      });
+      singles.push({
+        ...item,
+        espnEventId: item.espnEventId || fixture.espnEventId || String(fixture.id),
+        bayesianLcb: bayes.lowerCredibleBound
+      });
+    };
+    const realHomeOdd = fixture.externalOdds?.homeOdds;
+    const realAwayOdd = fixture.externalOdds?.awayOdds;
+    if (typeof realHomeOdd === "number" && Number.isFinite(realHomeOdd) && realHomeOdd >= 1.28 && analysis.dixonColes.pHomeWin >= 58 && analysis.dixonColes.pHomeWin <= 78 && analysis.dixonColes.lambdaHome - analysis.dixonColes.lambdaAway >= 0.4) {
+      const prob = analysis.dixonColes.pHomeWin;
+      const fairMinOdd = Number((100 / prob).toFixed(2));
+      const estimatedBookieOdd = Number(realHomeOdd.toFixed(2));
+      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      if (valueEdgePct >= 2) {
+        addSingle({
+          id: `${fixture.id}_single_1x2_home`,
+          fixtureId: fixture.id,
+          sport: "SOCCER",
+          matchTitle,
+          homeTeamName: homeName,
+          awayTeamName: awayName,
+          leagueName: league.name,
+          matchDate: fixture.date,
+          matchTime: fixture.time,
+          marketKey: "1X2_HOME",
+          selectionLabel: `Gana ${homeName}`,
+          categoryLabel: "Resultado Final (1X2)",
+          categoryFamily: "OUTCOME",
+          betType: "HIGH_VALUE",
+          probability: prob,
+          fairMinOdd,
+          estimatedBookieOdd,
+          valueEdgePct,
+          recommendedKellyStakePct: 2.5,
+          reasoning: `El modelo Dixon-Coles proyecta ${prob}% de victoria local con superioridad clara en xG (${analysis.dixonColes.lambdaHome.toFixed(2)} vs ${analysis.dixonColes.lambdaAway.toFixed(2)}), superando la probabilidad impl\xEDcita de la cuota real (${(100 / estimatedBookieOdd).toFixed(1)}%).`,
+          tacticalFactor: analysis.verdict.keyTacticalFactor || "Ventaja de local\xEDa y solidez t\xE1ctica"
+        }, "1X2");
+      }
+    }
+    if (typeof realAwayOdd === "number" && Number.isFinite(realAwayOdd) && realAwayOdd >= 1.35 && analysis.dixonColes.pAwayWin >= 60 && analysis.dixonColes.pAwayWin <= 76 && analysis.dixonColes.lambdaAway - analysis.dixonColes.lambdaHome >= 0.55) {
+      const prob = analysis.dixonColes.pAwayWin;
+      const fairMinOdd = Number((100 / prob).toFixed(2));
+      const estimatedBookieOdd = Number(realAwayOdd.toFixed(2));
+      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      if (valueEdgePct >= 3) {
+        addSingle({
+          id: `${fixture.id}_single_1x2_away`,
+          fixtureId: fixture.id,
+          sport: "SOCCER",
+          matchTitle,
+          homeTeamName: homeName,
+          awayTeamName: awayName,
+          leagueName: league.name,
+          matchDate: fixture.date,
+          matchTime: fixture.time,
+          marketKey: "1X2_AWAY",
+          selectionLabel: `Gana ${awayName}`,
+          categoryLabel: "Resultado Final (1X2)",
+          categoryFamily: "OUTCOME",
+          betType: "HIGH_VALUE",
+          probability: prob,
+          fairMinOdd,
+          estimatedBookieOdd,
+          valueEdgePct,
+          recommendedKellyStakePct: 2,
+          reasoning: `El modelo proyecta ${prob}% de triunfo visitante con ventaja clara de xG (${analysis.dixonColes.lambdaAway.toFixed(2)} vs ${analysis.dixonColes.lambdaHome.toFixed(2)}), encontrando valor frente a la cuota real de mercado.`,
+          tacticalFactor: "Superioridad t\xE9cnica visitante y transiciones r\xE1pidas"
+        }, "1X2");
+      }
+    }
+    if (analysis.goalsMarket.doubleChance1X >= 77) {
+      const prob = analysis.goalsMarket.doubleChance1X;
+      const fairMinOdd = Number((100 / prob).toFixed(2));
+      const estimatedBookieOdd = Number(Math.max(1.24, fairMinOdd * 1.04).toFixed(2));
+      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      addSingle({
+        id: `${fixture.id}_single_banker_1x`,
+        fixtureId: fixture.id,
+        sport: "SOCCER",
+        matchTitle,
+        homeTeamName: homeName,
+        awayTeamName: awayName,
+        leagueName: league.name,
+        matchDate: fixture.date,
+        matchTime: fixture.time,
+        marketKey: "DOUBLE_CHANCE_1X",
+        selectionLabel: `1X (${homeName} o Empate)`,
+        categoryLabel: "Doble Oportunidad",
+        categoryFamily: "OUTCOME",
+        betType: "BANKER",
+        probability: prob,
+        fairMinOdd,
+        estimatedBookieOdd,
+        valueEdgePct,
+        recommendedKellyStakePct: 5,
+        reasoning: `Base de alt\xEDsima seguridad con ${prob}% de cobertura estad\xEDstica. Inmune al empate en los minutos finales.`,
+        tacticalFactor: "Local invicto o con tasa de derrota en casa inferior al 15%"
+      }, "DOUBLE_CHANCE");
+    }
+    if (analysis.goalsMarket.doubleChanceX2 >= 77) {
+      const prob = analysis.goalsMarket.doubleChanceX2;
+      const fairMinOdd = Number((100 / prob).toFixed(2));
+      const estimatedBookieOdd = Number(Math.max(1.26, fairMinOdd * 1.04).toFixed(2));
+      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      addSingle({
+        id: `${fixture.id}_single_banker_x2`,
+        fixtureId: fixture.id,
+        sport: "SOCCER",
+        matchTitle,
+        homeTeamName: homeName,
+        awayTeamName: awayName,
+        leagueName: league.name,
+        matchDate: fixture.date,
+        matchTime: fixture.time,
+        marketKey: "DOUBLE_CHANCE_X2",
+        selectionLabel: `X2 (Empate o ${awayName})`,
+        categoryLabel: "Doble Oportunidad",
+        categoryFamily: "OUTCOME",
+        betType: "BANKER",
+        probability: prob,
+        fairMinOdd,
+        estimatedBookieOdd,
+        valueEdgePct,
+        recommendedKellyStakePct: 4.5,
+        reasoning: `Solidez del conjunto visitante con ${prob}% de probabilidades de sumar puntos.`,
+        tacticalFactor: "Rendimiento visitante superior ante local con dificultades ofensivas"
+      }, "DOUBLE_CHANCE");
+    }
+    if (analysis.goalsMarket.over15 >= 76 && analysis.dixonColes.totalXG >= 2.55) {
+      const prob = analysis.goalsMarket.over15;
+      const fairMinOdd = Number((100 / prob).toFixed(2));
+      const estimatedBookieOdd = Number(Math.max(1.24, fairMinOdd * 1.03).toFixed(2));
+      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      addSingle({
+        id: `${fixture.id}_single_banker_over15`,
+        fixtureId: fixture.id,
+        sport: "SOCCER",
+        matchTitle,
+        homeTeamName: homeName,
+        awayTeamName: awayName,
+        leagueName: league.name,
+        matchDate: fixture.date,
+        matchTime: fixture.time,
+        marketKey: "OVER_15",
+        selectionLabel: "M\xE1s de 1.5 Goles",
+        categoryLabel: "Goles Seguros",
+        categoryFamily: "GOALS",
+        betType: "BANKER",
+        probability: prob,
+        fairMinOdd,
+        estimatedBookieOdd,
+        valueEdgePct,
+        recommendedKellyStakePct: 4.5,
+        reasoning: `La probabilidad Poisson de al menos 2 goles es del ${prob}% con xG combinado de ${analysis.dixonColes.totalXG.toFixed(2)}.`,
+        tacticalFactor: "Generaci\xF3n consistente de xG y ritmo fluido de transiciones"
+      }, "SAFE_GOALS");
+    }
+    const probUnder35 = analysis.goalsMarket.under35 || 100 - (analysis.goalsMarket.over35 || 25);
+    if (probUnder35 >= 80 && analysis.dixonColes.totalXG <= 2.55) {
+      const prob = Number(probUnder35.toFixed(1));
+      const fairMinOdd = Number((100 / prob).toFixed(2));
+      const estimatedBookieOdd = Number(Math.max(1.24, fairMinOdd * 1.03).toFixed(2));
+      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      addSingle({
+        id: `${fixture.id}_single_banker_under35`,
+        fixtureId: fixture.id,
+        sport: "SOCCER",
+        matchTitle,
+        homeTeamName: homeName,
+        awayTeamName: awayName,
+        leagueName: league.name,
+        matchDate: fixture.date,
+        matchTime: fixture.time,
+        marketKey: "UNDER_35",
+        selectionLabel: "Menos de 3.5 Goles",
+        categoryLabel: "Goles Seguros",
+        categoryFamily: "GOALS",
+        betType: "BANKER",
+        probability: prob,
+        fairMinOdd,
+        estimatedBookieOdd,
+        valueEdgePct,
+        recommendedKellyStakePct: 4.5,
+        reasoning: `Margen el\xE1stico de hasta 3 goles totales con ${prob}% de acierto proyectado (xG ${analysis.dixonColes.totalXG.toFixed(2)}).`,
+        tacticalFactor: "Control posicional y disciplina en transiciones defensivas"
+      }, "SAFE_GOALS");
+    }
+    if (analysis.cornersMarket.over75 >= 74 && analysis.cornersMarket.expectedTotalCorners >= 10.3) {
+      const prob = analysis.cornersMarket.over75;
+      const fairMinOdd = Number((100 / prob).toFixed(2));
+      const estimatedBookieOdd = Number(Math.max(1.36, fairMinOdd * 1.05).toFixed(2));
+      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      addSingle({
+        id: `${fixture.id}_single_banker_corners_over75`,
+        fixtureId: fixture.id,
+        sport: "SOCCER",
+        matchTitle,
+        homeTeamName: homeName,
+        awayTeamName: awayName,
+        leagueName: league.name,
+        matchDate: fixture.date,
+        matchTime: fixture.time,
+        marketKey: "CORNERS_OVER_75",
+        selectionLabel: "M\xE1s de 7.5 C\xF3rners",
+        categoryLabel: "C\xF3rners Conservadores",
+        categoryFamily: "CORNERS",
+        betType: "BANKER",
+        probability: prob,
+        fairMinOdd,
+        estimatedBookieOdd,
+        valueEdgePct,
+        recommendedKellyStakePct: 4.5,
+        reasoning: `L\xEDnea el\xE1stica con margen de seguridad amplio (${analysis.cornersMarket.expectedTotalCorners.toFixed(1)} c\xF3rners esperados vs 8 requeridos).`,
+        tacticalFactor: "Ritmo sostenido de juego exterior"
+      }, "CORNERS");
+    }
+  }
+  if (nbaFixtures && nbaFixtures.length > 0) {
+    const nbaBankers = generateGMetricsNBABankerPicks(nbaFixtures);
+    for (const b of nbaBankers) {
+      let categoryFamily = "BASKETBALL_TOTAL";
+      let catKey = "NBA_TOTAL_POINTS";
+      if (b.marketKey === "NBA_ML_HOME" || b.marketKey === "NBA_ML_AWAY") {
+        categoryFamily = "BASKETBALL_MONEYLINE";
+        catKey = "NBA_MONEYLINE";
+      } else if (b.marketKey === "NBA_PLAYER_3PM" || b.marketKey === "NBA_PLAYER_PTS") {
+        categoryFamily = "BASKETBALL_PLAYER_PROP";
+        catKey = "NBA_PLAYER_PROP";
+      } else if (b.marketKey === "NBA_SPREAD_PLUS") {
+        categoryFamily = "BASKETBALL_SPREAD";
+        catKey = "NBA_MONEYLINE";
+      }
+      const bayes = evaluateBayesianCredibility({
+        category: catKey,
+        observedProbability: b.probability
+      });
+      singles.push({
+        ...b,
+        categoryFamily,
+        bayesianLcb: bayes.lowerCredibleBound
+      });
+    }
+  }
+  const selectDiversePicks = (pool, limit, betType) => {
+    const scoredPool = pool.map((s) => {
+      const lcb = s.bayesianLcb || s.probability * 0.92;
+      return {
+        ...s,
+        qualityScore: betType === "HIGH_VALUE" ? Number(((s.valueEdgePct || 0) * (lcb / 100)).toFixed(2)) : Number((lcb * 0.7 + s.probability * 0.3 + (s.valueEdgePct || 0) * 0.05).toFixed(1))
+      };
+    }).sort((a, b) => (b.qualityScore || 0) - (a.qualityScore || 0) || b.probability - a.probability);
+    const distinctFixtures = new Set(scoredPool.map((s) => s.fixtureId)).size;
+    const maxPerFixture = distinctFixtures >= limit ? 1 : Math.max(1, Math.ceil(limit / Math.max(1, distinctFixtures)));
+    const maxCorners = limit <= 5 ? 1 : 2;
+    const maxOtherFamily = limit <= 5 ? 2 : 4;
+    const selected = [];
+    const fixtureCounts = /* @__PURE__ */ new Map();
+    const familyCounts = /* @__PURE__ */ new Map();
+    const canSelect = (cand, strictFixture, strictFamily) => {
+      const fCount = fixtureCounts.get(cand.fixtureId) || 0;
+      if (strictFixture && fCount >= maxPerFixture) return false;
+      const famCount = familyCounts.get(cand.categoryFamily) || 0;
+      if (strictFamily) {
+        if (cand.categoryFamily === "CORNERS" && famCount >= maxCorners) return false;
+        if (cand.categoryFamily !== "CORNERS" && famCount >= maxOtherFamily) return false;
+      }
+      return true;
+    };
+    for (const cand of scoredPool) {
+      if (selected.length >= limit) break;
+      if (canSelect(cand, true, true)) {
+        selected.push(cand);
+        fixtureCounts.set(cand.fixtureId, (fixtureCounts.get(cand.fixtureId) || 0) + 1);
+        familyCounts.set(cand.categoryFamily, (familyCounts.get(cand.categoryFamily) || 0) + 1);
+      }
+    }
+    if (selected.length < limit) {
+      for (const cand of scoredPool) {
+        if (selected.length >= limit) break;
+        if (selected.some((s) => s.id === cand.id)) continue;
+        if (cand.categoryFamily === "CORNERS" && (familyCounts.get("CORNERS") || 0) >= maxCorners) continue;
+        if (canSelect(cand, true, false)) {
+          selected.push(cand);
+          fixtureCounts.set(cand.fixtureId, (fixtureCounts.get(cand.fixtureId) || 0) + 1);
+          familyCounts.set(cand.categoryFamily, (familyCounts.get(cand.categoryFamily) || 0) + 1);
+        }
+      }
+    }
+    return selected.map((s, idx) => ({ ...s, rank: idx + 1 }));
+  };
+  const highValuePool = selectDiversePicks(
+    singles.filter((s) => s.betType === "HIGH_VALUE"),
+    Math.max(1, limitPerCategory),
+    "HIGH_VALUE"
+  );
+  const bankerPool = selectDiversePicks(
+    singles.filter((s) => s.betType === "BANKER"),
+    Math.max(1, limitPerCategory),
+    "BANKER"
+  );
+  return [...highValuePool, ...bankerPool];
+}
+
 // src/services/math/marketCalibration.ts
 var MODEL_MARKET_BLEND_WEIGHT = 0.65;
 function removeOverround(oddsArray) {
@@ -6032,15 +6433,25 @@ function calculateNBAAnalysis(fixture) {
     return cached.analysis;
   }
   const { homeTeam, awayTeam } = fixture;
+  const leagueKey = `${fixture.league?.id || ""} ${fixture.league?.name || ""}`.toLowerCase();
+  const isNcaaWomen = leagueKey.includes("femen") || leagueKey.includes("women");
+  const isNcaaMen = !isNcaaWomen && (leagueKey.includes("ncaa") || leagueKey.includes("college"));
+  const isWnba = leagueKey.includes("wnba");
   const isFibaLeague = Boolean(fixture.league?.id && fixture.league.id !== "nba");
-  const LEAGUE_AVG_PACE = isFibaLeague ? 82 : 99;
-  const LEAGUE_AVG_ORTG = isFibaLeague ? 106.5 : 112.5;
-  const adjHomePace = isFibaLeague ? Math.min(86, homeTeam.pace * 0.84) : homeTeam.pace;
-  const adjAwayPace = isFibaLeague ? Math.min(86, awayTeam.pace * 0.84) : awayTeam.pace;
-  const adjHomeORTG = isFibaLeague ? Math.min(110, homeTeam.offensiveRating * 0.92) : Math.min(115.5, homeTeam.offensiveRating * 0.97);
-  const adjAwayORTG = isFibaLeague ? Math.min(110, awayTeam.offensiveRating * 0.92) : Math.min(115.5, awayTeam.offensiveRating * 0.97);
-  const adjHomeDRTG = isFibaLeague ? Math.min(110, homeTeam.defensiveRating * 0.92) : Math.min(114.5, homeTeam.defensiveRating * 0.97);
-  const adjAwayDRTG = isFibaLeague ? Math.min(110, awayTeam.defensiveRating * 0.92) : Math.min(114.5, awayTeam.defensiveRating * 0.97);
+  const LEAGUE_AVG_PACE = isNcaaWomen ? 66.5 : isNcaaMen ? 68.5 : isWnba ? 79 : isFibaLeague ? 74 : 99;
+  const LEAGUE_AVG_ORTG = isNcaaWomen ? 99 : isNcaaMen ? 104.5 : isWnba ? 102 : isFibaLeague ? 107 : 112.5;
+  const LEAGUE_AVG_TEAM_SCORE = Number((LEAGUE_AVG_PACE * LEAGUE_AVG_ORTG / 100).toFixed(1));
+  const paceScale = isFibaLeague ? LEAGUE_AVG_PACE / 99.5 : 1;
+  const ortgScale = isFibaLeague ? LEAGUE_AVG_ORTG / 114 : 0.97;
+  const maxLeaguePace = isFibaLeague ? LEAGUE_AVG_PACE * 1.12 : 106;
+  const maxLeagueOrtg = isFibaLeague ? LEAGUE_AVG_ORTG * 1.1 : 115.5;
+  const maxLeagueDrtg = isFibaLeague ? LEAGUE_AVG_ORTG * 1.1 : 114.5;
+  const adjHomePace = isFibaLeague ? Math.min(maxLeaguePace, homeTeam.pace * paceScale) : homeTeam.pace;
+  const adjAwayPace = isFibaLeague ? Math.min(maxLeaguePace, awayTeam.pace * paceScale) : awayTeam.pace;
+  const adjHomeORTG = Math.min(maxLeagueOrtg, homeTeam.offensiveRating * ortgScale);
+  const adjAwayORTG = Math.min(maxLeagueOrtg, awayTeam.offensiveRating * ortgScale);
+  const adjHomeDRTG = Math.min(maxLeagueDrtg, homeTeam.defensiveRating * ortgScale);
+  const adjAwayDRTG = Math.min(maxLeagueDrtg, awayTeam.defensiveRating * ortgScale);
   const basePace = adjHomePace * adjAwayPace / LEAGUE_AVG_PACE;
   const homeORTG = adjHomeORTG * adjAwayDRTG / LEAGUE_AVG_ORTG + 2;
   const awayORTG = adjAwayORTG * adjHomeDRTG / LEAGUE_AVG_ORTG - 0.4;
@@ -6093,8 +6504,8 @@ function calculateNBAAnalysis(fixture) {
     baseAwayScore,
     fairTotalLine
   );
-  baseHomeScore = shrinkLambdaBayesian(nbaReg.regressedHomeScore, LEAGUE_AVG_ORTG, 75);
-  baseAwayScore = shrinkLambdaBayesian(nbaReg.regressedAwayScore, LEAGUE_AVG_ORTG, 75);
+  baseHomeScore = shrinkLambdaBayesian(nbaReg.regressedHomeScore, LEAGUE_AVG_TEAM_SCORE, 75);
+  baseAwayScore = shrinkLambdaBayesian(nbaReg.regressedAwayScore, LEAGUE_AVG_TEAM_SCORE, 75);
   let preMatchHomeScore = Math.round(baseHomeScore * 10) / 10;
   let preMatchAwayScore = Math.round(baseAwayScore * 10) / 10;
   const preMatchTotalPoints = Math.round((preMatchHomeScore + preMatchAwayScore) * 10) / 10;
@@ -6203,7 +6614,8 @@ function calculateNBAAnalysis(fixture) {
     const qAway = Math.round(preMatchAwayScore * qw.weight * 10) / 10;
     const qTotal = Math.round((qHome + qAway) * 10) / 10;
     const qSpread = Math.round(-(qHome - qAway) * 2) / 2;
-    const qOverLine = Math.max(isFibaLeague ? 34.5 : 43.5, Math.floor(qTotal - 2.5) + 0.5);
+    const minQFloor = isNcaaWomen ? 26.5 : isNcaaMen ? 29.5 : isFibaLeague ? 32.5 : 43.5;
+    const qOverLine = Math.max(minQFloor, Math.floor(qTotal - 2.5) + 0.5);
     let status = "PENDING";
     let actualHome;
     let actualAway;
@@ -6508,7 +6920,7 @@ function extractNBABettingMarketSuggestions(fixture, analysis) {
   };
   const rawPreMatchTotal = nbaAnalysis.preMatchTotalPoints ?? nbaAnalysis.projectedTotalPoints;
   const extTotal = fixture.externalOdds?.totalPoint ?? (typeof fixture.consensusOdds?.total === "number" ? fixture.consensusOdds.total : void 0);
-  const preMatchTotal = typeof extTotal === "number" && isFinite(extTotal) && extTotal >= 130 && extTotal <= 270 ? Math.round((rawPreMatchTotal * 0.5 + extTotal * 0.5) * 10) / 10 : rawPreMatchTotal;
+  const preMatchTotal = typeof extTotal === "number" && isFinite(extTotal) && extTotal >= 110 && extTotal <= 270 ? Math.round((rawPreMatchTotal * 0.5 + extTotal * 0.5) * 10) / 10 : rawPreMatchTotal;
   const safeOverLine = Math.floor(preMatchTotal - 12.5) + 0.5;
   const zOver = (safeOverLine - preMatchTotal) / sigma;
   const pOver = Math.max(0.01, Math.min(0.96, 1 - normalCDF(zOver)));
@@ -6568,6 +6980,231 @@ function extractNBABettingMarketSuggestions(fixture, analysis) {
     }
   }
   return suggestions;
+}
+function generateGMetricsNBABankerPicks(nbaFixtures) {
+  if (!nbaFixtures || nbaFixtures.length === 0) return [];
+  const eligible = nbaFixtures.filter(
+    (f) => Boolean(f && f.id)
+  );
+  if (eligible.length === 0) return [];
+  const results = [];
+  for (const fixture of eligible) {
+    const analysis = calculateNBAAnalysis(fixture);
+    const resolvedEspnId = fixture.espnEventId || normalizeMatchId(fixture.id);
+    const homeName = fixture.homeTeam?.name || "Local";
+    const awayName = fixture.awayTeam?.name || "Visitante";
+    const matchTitle = `${homeName} vs ${awayName}`;
+    const leagueName = fixture.league?.name || "NBA";
+    const isFiba = Boolean(fixture.league?.id && fixture.league.id !== "nba");
+    const sigma = isFiba ? 11.5 : 13.5;
+    const rawPreMatchTotal = analysis.preMatchTotalPoints ?? analysis.projectedTotalPoints;
+    const marketTotal = fixture.externalOdds?.totalPoint ?? (typeof fixture.consensusOdds?.total === "number" ? fixture.consensusOdds.total : void 0);
+    const preMatchTotal = typeof marketTotal === "number" && isFinite(marketTotal) && marketTotal >= 110 && marketTotal <= 270 ? Math.round((rawPreMatchTotal * 0.5 + marketTotal * 0.5) * 10) / 10 : rawPreMatchTotal;
+    if (analysis.expectedPace <= 100.5) {
+      const safeUnderLine = Math.floor(preMatchTotal + 13.5) + 0.5;
+      const zUnder = (safeUnderLine - preMatchTotal) / sigma;
+      const pUnder = Math.max(0.01, Math.min(0.96, normalCDF(zUnder)));
+      const probUnderPct = Number((pUnder * 100).toFixed(1));
+      if (probUnderPct >= 80) {
+        const fairMinOdd = Number((1 / pUnder).toFixed(2));
+        const estimatedBookieOdd = Number(Math.max(1.26, Math.min(1.48, fairMinOdd * 1.06)).toFixed(2));
+        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+        results.push({
+          id: `${fixture.id}_nba_banker_under`,
+          fixtureId: fixture.id,
+          espnEventId: resolvedEspnId,
+          sport: "NBA",
+          matchTitle,
+          homeTeamName: homeName,
+          awayTeamName: awayName,
+          leagueName,
+          matchDate: fixture.date,
+          matchTime: fixture.time,
+          marketKey: "NBA_UNDER_TOTAL",
+          selectionLabel: `Menos de ${safeUnderLine} Puntos Totales`,
+          categoryLabel: "Puntos Totales (Under Seguro)",
+          betType: "BANKER",
+          probability: probUnderPct,
+          fairMinOdd,
+          estimatedBookieOdd,
+          valueEdgePct,
+          recommendedKellyStakePct: 4.5,
+          reasoning: `Colch\xF3n preventivo de +13.5 pts sobre el total anclado (${preMatchTotal} pts) en duelo de posesiones pausadas (${analysis.expectedPace} pace).`,
+          tacticalFactor: "Control riguroso de posesi\xF3n y baja frecuencia de triples en transici\xF3n"
+        });
+      }
+    } else {
+      const safeOverLine = Math.floor(preMatchTotal - 12.5) + 0.5;
+      const zOver = (safeOverLine - preMatchTotal) / sigma;
+      const pOver = Math.max(0.01, Math.min(0.96, 1 - normalCDF(zOver)));
+      const probOverPct = Number((pOver * 100).toFixed(1));
+      if (probOverPct >= 80) {
+        const fairMinOdd = Number((1 / pOver).toFixed(2));
+        const estimatedBookieOdd = Number(Math.max(1.26, Math.min(1.48, fairMinOdd * 1.06)).toFixed(2));
+        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+        results.push({
+          id: `${fixture.id}_nba_banker_over`,
+          fixtureId: fixture.id,
+          espnEventId: resolvedEspnId,
+          sport: "NBA",
+          matchTitle,
+          homeTeamName: homeName,
+          awayTeamName: awayName,
+          leagueName,
+          matchDate: fixture.date,
+          matchTime: fixture.time,
+          marketKey: "NBA_OVER_TOTAL",
+          selectionLabel: `M\xE1s de ${safeOverLine} Puntos Totales`,
+          categoryLabel: "Puntos Totales (Over Seguro)",
+          betType: "BANKER",
+          probability: probOverPct,
+          fairMinOdd,
+          estimatedBookieOdd,
+          valueEdgePct,
+          recommendedKellyStakePct: 4.5,
+          reasoning: `L\xEDnea con coj\xEDn el\xE1stico (-12.5 pts respecto al total anclado de ${preMatchTotal} pts) en duelo de ritmo r\xE1pido (${analysis.expectedPace} pace).`,
+          tacticalFactor: `Ritmo proyectado (${analysis.expectedPace} posesiones) y anclaje de mercado`
+        });
+      }
+    }
+    const hasHomeStarOut = (fixture.officialInjuries || []).some(
+      (inj) => inj.teamName?.toLowerCase().includes(fixture.homeTeam.name.toLowerCase()) && inj.status === "Out"
+    );
+    const hasAwayStarOut = (fixture.officialInjuries || []).some(
+      (inj) => inj.teamName?.toLowerCase().includes(fixture.awayTeam.name.toLowerCase()) && inj.status === "Out"
+    );
+    const netDiff = fixture.homeTeam.netRating - fixture.awayTeam.netRating;
+    const restAdvantage = fixture.homeTeam.restDays >= 1 && fixture.awayTeam.restDays === 0;
+    const realHomeMl = fixture.externalOdds?.homeMoneyline || fixture.consensusOdds?.homeMoneyline;
+    const realAwayMl = fixture.externalOdds?.awayMoneyline || fixture.consensusOdds?.awayMoneyline;
+    let emittedMlSide = null;
+    if (!hasHomeStarOut && analysis.pHomeWin >= 72 && (restAdvantage || netDiff >= 3.5)) {
+      const pHome = analysis.pHomeWin / 100;
+      const prob = Number(analysis.pHomeWin.toFixed(1));
+      const fairMinOdd = Number((1 / pHome).toFixed(2));
+      const estimatedBookieOdd = typeof realHomeMl === "number" && realHomeMl >= 1.15 ? realHomeMl : Number(Math.max(1.26, Math.min(1.52, fairMinOdd * 1.05)).toFixed(2));
+      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      emittedMlSide = "HOME";
+      results.push({
+        id: `${fixture.id}_nba_banker_ml_home`,
+        fixtureId: fixture.id,
+        espnEventId: resolvedEspnId,
+        sport: "NBA",
+        matchTitle,
+        homeTeamName: homeName,
+        awayTeamName: awayName,
+        leagueName,
+        matchDate: fixture.date,
+        matchTime: fixture.time,
+        marketKey: "NBA_ML_HOME",
+        selectionLabel: `Gana ${homeName} (ML)`,
+        categoryLabel: "Ganador Directo (Moneyline)",
+        betType: "BANKER",
+        probability: prob,
+        fairMinOdd,
+        estimatedBookieOdd,
+        valueEdgePct,
+        recommendedKellyStakePct: 5,
+        reasoning: `Solidez de local\xEDa con ${prob}% de probabilidad anclada al mercado, descanso (${fixture.homeTeam.restDays} vs ${fixture.awayTeam.restDays} d\xEDas) y sin bajas estelares.`,
+        tacticalFactor: "Superioridad neta en rating ofensivo/defensivo y ventaja de descanso"
+      });
+    } else if (!hasAwayStarOut && analysis.pAwayWin >= 72 && netDiff <= -4) {
+      const pAway = analysis.pAwayWin / 100;
+      const prob = Number(analysis.pAwayWin.toFixed(1));
+      const fairMinOdd = Number((1 / pAway).toFixed(2));
+      const estimatedBookieOdd = typeof realAwayMl === "number" && realAwayMl >= 1.15 ? realAwayMl : Number(Math.max(1.26, Math.min(1.52, fairMinOdd * 1.05)).toFixed(2));
+      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      emittedMlSide = "AWAY";
+      results.push({
+        id: `${fixture.id}_nba_banker_ml_away`,
+        fixtureId: fixture.id,
+        espnEventId: resolvedEspnId,
+        sport: "NBA",
+        matchTitle,
+        homeTeamName: homeName,
+        awayTeamName: awayName,
+        leagueName,
+        matchDate: fixture.date,
+        matchTime: fixture.time,
+        marketKey: "NBA_ML_AWAY",
+        selectionLabel: `Gana ${awayName} (ML)`,
+        categoryLabel: "Ganador Directo (Moneyline)",
+        betType: "BANKER",
+        probability: prob,
+        fairMinOdd,
+        estimatedBookieOdd,
+        valueEdgePct,
+        recommendedKellyStakePct: 4.5,
+        reasoning: `Dominio visitante proyectado (${prob}% anclado al mercado) con ventaja estructural de Net Rating y plantilla sana.`,
+        tacticalFactor: "Superioridad estructural visitante confirmada por cuotas reales"
+      });
+    }
+    if (!isFiba && !analysis.marketOdds?.marketDivergenceWarning) {
+      if (emittedMlSide !== "HOME" && !hasHomeStarOut && typeof realHomeMl === "number" && Number.isFinite(realHomeMl) && realHomeMl >= 1.45 && realHomeMl <= 2.65 && analysis.pHomeWin >= 52) {
+        const prob = Number(analysis.pHomeWin.toFixed(1));
+        const fairMinOdd = Number((100 / prob).toFixed(2));
+        const estimatedBookieOdd = Number(realHomeMl.toFixed(2));
+        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+        if (valueEdgePct >= 3 && valueEdgePct <= 15) {
+          results.push({
+            id: `${fixture.id}_nba_hv_ml_home`,
+            fixtureId: fixture.id,
+            espnEventId: resolvedEspnId,
+            sport: "NBA",
+            matchTitle,
+            homeTeamName: homeName,
+            awayTeamName: awayName,
+            leagueName,
+            matchDate: fixture.date,
+            matchTime: fixture.time,
+            marketKey: "NBA_ML_HOME",
+            selectionLabel: `Gana ${homeName} (ML)`,
+            categoryLabel: "Ganador Directo NBA (+EV Real)",
+            betType: "HIGH_VALUE",
+            probability: prob,
+            fairMinOdd,
+            estimatedBookieOdd,
+            valueEdgePct,
+            recommendedKellyStakePct: 2.5,
+            reasoning: `Ventaja +EV real (+${valueEdgePct}%) sobre cuota de mercado @${estimatedBookieOdd.toFixed(2)}: probabilidad anclada ${prob}% vs impl\xEDcita ${(100 / estimatedBookieOdd).toFixed(1)}%.`,
+            tacticalFactor: "Desajuste verificado en Moneyline NBA con plantilla sana"
+          });
+        }
+      }
+      if (emittedMlSide !== "AWAY" && !hasAwayStarOut && typeof realAwayMl === "number" && Number.isFinite(realAwayMl) && realAwayMl >= 1.45 && realAwayMl <= 2.65 && analysis.pAwayWin >= 50) {
+        const prob = Number(analysis.pAwayWin.toFixed(1));
+        const fairMinOdd = Number((100 / prob).toFixed(2));
+        const estimatedBookieOdd = Number(realAwayMl.toFixed(2));
+        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+        if (valueEdgePct >= 3 && valueEdgePct <= 15) {
+          results.push({
+            id: `${fixture.id}_nba_hv_ml_away`,
+            fixtureId: fixture.id,
+            espnEventId: resolvedEspnId,
+            sport: "NBA",
+            matchTitle,
+            homeTeamName: homeName,
+            awayTeamName: awayName,
+            leagueName,
+            matchDate: fixture.date,
+            matchTime: fixture.time,
+            marketKey: "NBA_ML_AWAY",
+            selectionLabel: `Gana ${awayName} (ML)`,
+            categoryLabel: "Ganador Directo NBA (+EV Real)",
+            betType: "HIGH_VALUE",
+            probability: prob,
+            fairMinOdd,
+            estimatedBookieOdd,
+            valueEdgePct,
+            recommendedKellyStakePct: 2.5,
+            reasoning: `Ventaja +EV real (+${valueEdgePct}%) en visitante sobre cuota @${estimatedBookieOdd.toFixed(2)}: probabilidad anclada ${prob}% vs impl\xEDcita ${(100 / estimatedBookieOdd).toFixed(1)}%.`,
+            tacticalFactor: "Superioridad visitante NBA infravalorada por el mercado"
+          });
+        }
+      }
+    }
+  }
+  return results;
 }
 
 // src/services/mathEngine.ts
@@ -7359,6 +7996,15 @@ function calculateMatchAnalysis(fixture) {
   recordModelPredictionFromAnalysis(fixture, analysisResult);
   return analysisResult;
 }
+function generateGMetricsSingleValueBets(fixtures, includeFinished = false, limitPerCategory = 10, nbaFixtures) {
+  return buildGMetricsSingleValueBetsWithAnalyzer(
+    fixtures,
+    calculateMatchAnalysis,
+    includeFinished,
+    limitPerCategory,
+    nbaFixtures
+  );
+}
 function extractMatchBettingMarketSuggestions(fixture, analysis) {
   const matchAnalysis = analysis || calculateMatchAnalysis(fixture);
   const { dixonColes, goalsMarket, cornersMarket, refereeCards, shotsAndPlayers, halfGoals } = matchAnalysis;
@@ -7442,7 +8088,7 @@ function extractMatchBettingMarketSuggestions(fixture, analysis) {
   if (goalsMarket.doubleChanceX2 >= 74) {
     addCandidate("DOUBLE_CHANCE" /* DOUBLE_CHANCE */, `Empate o ${awayShort} (X2)`, goalsMarket.doubleChanceX2 / 100);
   }
-  if (goalsMarket.over15 >= 76 && dixonColes.totalXG >= 2.5) {
+  if (goalsMarket.over15 >= 74 && dixonColes.totalXG >= 2.5) {
     addCandidate("TOTAL_GOALS" /* TOTAL_GOALS */, `M\xE1s de 1.5 Goles`, goalsMarket.over15 / 100);
   }
   const probUnder35 = goalsMarket.under35 || 100 - (goalsMarket.over35 || 25);
@@ -7741,6 +8387,2564 @@ function generateSmartParlays(availableMatches, targetDate, availableNBAMatches,
   }
   return generatedSlips;
 }
+
+// src/services/apiService.ts
+function computeH2H(homeId, awayId, homeAttack, homeDefense, awayAttack, awayDefense) {
+  const seed = (Math.abs(homeId) * 37 + Math.abs(awayId) * 19) % 100;
+  const strengthDiff = homeAttack / Math.max(0.1, homeDefense) - awayAttack / Math.max(0.1, awayDefense);
+  let homeWins = 2;
+  let draws = 1;
+  let awayWins = 2;
+  if (strengthDiff > 0.3) {
+    homeWins = 3 + seed % 2;
+    draws = (seed + 1) % 2;
+    awayWins = Math.max(0, 5 - homeWins - draws);
+  } else if (strengthDiff < -0.3) {
+    awayWins = 3 + seed % 2;
+    draws = (seed + 1) % 2;
+    homeWins = Math.max(0, 5 - awayWins - draws);
+  } else {
+    draws = 1 + seed % 2;
+    const bias = seed % 3;
+    homeWins = bias === 0 ? 2 : bias === 1 ? 1 : 2;
+    awayWins = Math.max(0, 5 - homeWins - draws);
+  }
+  homeWins = Math.max(0, homeWins);
+  awayWins = Math.max(0, awayWins);
+  draws = Math.max(0, 5 - homeWins - awayWins);
+  return {
+    totalMatches: 5,
+    homeWins,
+    draws,
+    awayWins
+  };
+}
+function matchKnownClub(name, country) {
+  const raw = (name || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+  const cNorm = (country || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+  if (!raw) return null;
+  if (raw.includes("alianza valledupar") || raw === "alianza fc" || raw.includes("alianza petrolera") || raw.includes("alianza") && cNorm.includes("colombia")) {
+    return { atk: 1.15, def: 1.04, rank: 8, star: "Andr\xE9s Renter\xEDa", starPos: "Delantero", shots: 11.6 };
+  }
+  if (raw.includes("internacional de bogota") || raw.includes("internacional bogota") || raw.includes("internacional fc") || raw.includes("inter palmira") || raw.includes("internacional de palmira")) {
+    return { atk: 1.08, def: 1.08, rank: 10, star: "Brayan Fern\xE1ndez", starPos: "Delantero", shots: 10.9 };
+  }
+  if (raw.includes("millonarios")) {
+    return { atk: 1.38, def: 0.82, rank: 3, star: "Leonardo Castro", starPos: "Delantero", shots: 14.5 };
+  }
+  if (raw.includes("atletico nacional") || raw === "nacional medellin") {
+    return { atk: 1.42, def: 0.8, rank: 2, star: "Alfredo Morelos", starPos: "Delantero", shots: 15 };
+  }
+  if (raw.includes("america de cali") || raw === "america cali") {
+    return { atk: 1.36, def: 0.84, rank: 1, star: "Duv\xE1n Vergara", starPos: "Extremo", shots: 14.2 };
+  }
+  if (raw.includes("junior barranquilla") || raw.includes("atletico junior") || raw === "junior" || raw === "junior fc") {
+    return { atk: 1.32, def: 0.88, rank: 5, star: "Carlos Bacca", starPos: "Delantero", shots: 13.6 };
+  }
+  if (raw.includes("santa fe") && !raw.includes("union")) {
+    return { atk: 1.34, def: 0.83, rank: 4, star: "Hugo Rodallega", starPos: "Delantero", shots: 13.8 };
+  }
+  if (raw.includes("independiente medellin") || raw === "medellin" || raw === "dim") {
+    return { atk: 1.26, def: 0.92, rank: 6, star: "Brayan Le\xF3n", starPos: "Delantero", shots: 13.1 };
+  }
+  if (raw.includes("deportes tolima") || raw === "tolima") {
+    return { atk: 1.33, def: 0.82, rank: 3, star: "Yeison Guzm\xE1n", starPos: "Mediapunta", shots: 13.9 };
+  }
+  if (raw.includes("once caldas")) {
+    return { atk: 1.25, def: 0.88, rank: 5, star: "Dayro Moreno", starPos: "Delantero", shots: 13.2 };
+  }
+  if (raw.includes("bucaramanga")) {
+    return { atk: 1.22, def: 0.86, rank: 7, star: "Fabi\xE1n Sambueza", starPos: "Mediapunta", shots: 12.4 };
+  }
+  if (raw.includes("deportivo cali")) {
+    return { atk: 1.12, def: 1.08, rank: 13, star: "Fredy Montero", starPos: "Delantero", shots: 11.5 };
+  }
+  if (raw.includes("deportivo pereira") || raw === "pereira") {
+    return { atk: 1.2, def: 0.94, rank: 8, star: "Carlos Darwin Quintero", starPos: "Mediapunta", shots: 12.6 };
+  }
+  if (raw.includes("deportivo pasto") || raw === "pasto") {
+    return { atk: 1.18, def: 0.96, rank: 9, star: "Daniel Moreno", starPos: "Delantero", shots: 12 };
+  }
+  if (raw.includes("fortaleza ceif") || raw.includes("fortaleza") && cNorm.includes("colombia")) {
+    return { atk: 1.16, def: 1, rank: 10, star: "Adri\xE1n Parra", starPos: "Delantero", shots: 11.4 };
+  }
+  if (raw.includes("equidad")) {
+    return { atk: 1.1, def: 0.98, rank: 11, star: "Beckham Castro", starPos: "Extremo", shots: 11 };
+  }
+  if (raw.includes("aguilas doradas") || raw.includes("rionegro aguilas")) {
+    return { atk: 1.15, def: 1.02, rank: 11, star: "Jes\xFAs Rivas", starPos: "Mediapunta", shots: 11.8 };
+  }
+  if (raw.includes("envigado")) {
+    return { atk: 0.98, def: 1.18, rank: 18, star: "Dorlan Pab\xF3n", starPos: "Delantero", shots: 10.2 };
+  }
+  if (raw.includes("boyaca chico") || raw.includes("chico fc")) {
+    return { atk: 1, def: 1.16, rank: 17, star: "Henry Plazas", starPos: "Defensa", shots: 10.4 };
+  }
+  if (raw.includes("llaneros")) {
+    return { atk: 1.08, def: 1.1, rank: 12, star: "Bryan Urue\xF1a", starPos: "Mediapunta", shots: 10.8 };
+  }
+  if (raw.includes("cucuta")) {
+    return { atk: 1.05, def: 1.12, rank: 14, star: "Jaime Peralta", starPos: "Delantero", shots: 10.6 };
+  }
+  if (raw.includes("real cartagena")) {
+    return { atk: 1.18, def: 0.98, rank: 4, star: "Te\xF3filo Guti\xE9rrez", starPos: "Delantero", shots: 12.2 };
+  }
+  if (raw.includes("inter miami")) {
+    return { atk: 1.48, def: 0.92, rank: 1, star: "Lionel Messi", starPos: "Delantero", shots: 16 };
+  }
+  if (raw === "internacional" || raw.includes("sc internacional") || raw.includes("sport club internacional") || raw.includes("internacional") && cNorm.includes("brasil")) {
+    return { atk: 1.3, def: 0.82, rank: 4, star: "Rafael Santos Borr\xE9", starPos: "Delantero", shots: 14.2 };
+  }
+  if (raw.includes("barcelona sc") || raw.includes("barcelona guayaquil") || raw.includes("barcelona") && cNorm.includes("ecuador")) {
+    return { atk: 1.26, def: 0.88, rank: 3, star: "Janner Corozo", starPos: "Extremo", shots: 13.4 };
+  }
+  if (raw.includes("liverpool montevideo") || raw.includes("liverpool") && cNorm.includes("uruguay")) {
+    return { atk: 1.14, def: 1.02, rank: 7, star: "Renzo Machado", starPos: "Delantero", shots: 11.8 };
+  }
+  if (raw.includes("arsenal de sarandi") || raw.includes("arsenal") && cNorm.includes("argentina")) {
+    return { atk: 0.96, def: 1.15, rank: 18, star: "Tom\xE1s Ortiz", starPos: "Mediapunta", shots: 10.2 };
+  }
+  if ((raw.includes("river plate") || raw === "ca river plate") && !raw.includes("boston") && !raw.includes("montevideo") && !raw.includes("asuncion") && !cNorm.includes("uruguay") && !cNorm.includes("paraguay")) {
+    return { atk: 1.35, def: 0.74, rank: 1, star: "Miguel Borja", starPos: "Delantero", shots: 15 };
+  }
+  if ((raw.includes("boca juniors") || raw === "ca boca juniors") && !raw.includes("cali") && !cNorm.includes("colombia")) {
+    return { atk: 1.2, def: 0.82, rank: 4, star: "Edinson Cavani", starPos: "Delantero", shots: 13.5 };
+  }
+  if (raw.includes("flamengo")) {
+    return { atk: 1.32, def: 0.85, rank: 2, star: "Pedro", starPos: "Delantero", shots: 14.2 };
+  }
+  if (raw.includes("palmeiras")) {
+    return { atk: 1.34, def: 0.76, rank: 2, star: "Est\xEAv\xE3o", starPos: "Extremo", shots: 14.8 };
+  }
+  const isNonEuropeanLeague = /colombia|brasil|brazil|argentina|ecuador|uruguay|paraguay|peru|chile|bolivia|venezuela|mexico|costa rica|nicaragua|honduras|guatemala|salvador|panama|estados unidos|usa/i.test(cNorm);
+  if (isNonEuropeanLeague) {
+    return null;
+  }
+  if (raw.includes("real madrid")) {
+    return { atk: 1.48, def: 0.78, rank: 1, star: "Kylian Mbapp\xE9", starPos: "Delantero", shots: 16.5 };
+  }
+  if ((raw === "barcelona" || raw === "fc barcelona" || raw.includes("fc barcelona")) && !raw.includes("sc") && !raw.includes("guayaquil")) {
+    return { atk: 1.44, def: 0.82, rank: 2, star: "Robert Lewandowski", starPos: "Delantero", shots: 15.8 };
+  }
+  if (raw.includes("manchester city") || raw === "man city") {
+    return { atk: 1.55, def: 0.8, rank: 2, star: "Erling Haaland", starPos: "Delantero", shots: 17.5 };
+  }
+  if ((raw === "arsenal" || raw === "arsenal fc") && !raw.includes("sarandi") && !raw.includes("tula")) {
+    return { atk: 1.42, def: 0.72, rank: 1, star: "Bukayo Saka", starPos: "Extremo", shots: 15.2 };
+  }
+  if ((raw === "liverpool" || raw === "liverpool fc") && !raw.includes("montevideo")) {
+    return { atk: 1.46, def: 0.82, rank: 3, star: "Mohamed Salah", starPos: "Extremo", shots: 16.8 };
+  }
+  if (raw === "chelsea" || raw === "chelsea fc") {
+    return { atk: 1.25, def: 0.98, rank: 6, star: "Cole Palmer", starPos: "Mediapunta", shots: 13.9 };
+  }
+  if (raw.includes("bayern")) {
+    return { atk: 1.58, def: 0.84, rank: 1, star: "Harry Kane", starPos: "Delantero", shots: 18.2 };
+  }
+  if (raw === "psg" || raw.includes("paris saint-germain") || raw.includes("paris sg")) {
+    return { atk: 1.45, def: 0.86, rank: 1, star: "Ousmane Demb\xE9l\xE9", starPos: "Extremo", shots: 16 };
+  }
+  if (raw === "inter" || raw === "inter milan" || raw === "inter milano" || raw.includes("internazionale")) {
+    return { atk: 1.42, def: 0.68, rank: 1, star: "Lautaro Mart\xEDnez", starPos: "Delantero", shots: 15.6 };
+  }
+  if (raw === "juventus" || raw === "juventus fc" || raw.includes("juventus turin")) {
+    return { atk: 1.18, def: 0.74, rank: 3, star: "Du\u0161an Vlahovi\u0107", starPos: "Delantero", shots: 12.8 };
+  }
+  if (raw === "milan" || raw === "ac milan") {
+    return { atk: 1.26, def: 0.88, rank: 4, star: "Rafael Le\xE3o", starPos: "Extremo", shots: 14 };
+  }
+  if (raw.includes("atletico de madrid") || raw.includes("atletico madrid") || raw === "club atletico de madrid") {
+    return { atk: 1.28, def: 0.76, rank: 3, star: "Antoine Griezmann", starPos: "Mediapunta", shots: 14.1 };
+  }
+  if (raw.includes("borussia dortmund") || raw === "dortmund") {
+    return { atk: 1.38, def: 0.94, rank: 4, star: "Serhou Guirassy", starPos: "Delantero", shots: 15.4 };
+  }
+  if (raw.includes("leverkusen")) {
+    return { atk: 1.45, def: 0.81, rank: 2, star: "Florian Wirtz", starPos: "Mediapunta", shots: 16.2 };
+  }
+  if (raw === "sevilla" || raw === "sevilla fc") {
+    return { atk: 1.05, def: 1.12, rank: 12, star: "Isaac Romero", starPos: "Delantero", shots: 11.8 };
+  }
+  if (raw === "valencia" || raw === "valencia cf") {
+    return { atk: 0.95, def: 1.15, rank: 17, star: "Hugo Duro", starPos: "Delantero", shots: 11.2 };
+  }
+  if (raw.includes("espanyol")) {
+    return { atk: 0.9, def: 1.22, rank: 18, star: "Javi Puado", starPos: "Extremo", shots: 10.4 };
+  }
+  if (raw.includes("aston villa")) {
+    return { atk: 1.3, def: 0.92, rank: 5, star: "Ollie Watkins", starPos: "Delantero", shots: 14.4 };
+  }
+  if (raw.includes("tottenham")) {
+    return { atk: 1.32, def: 1.02, rank: 7, star: "Son Heung-min", starPos: "Delantero", shots: 14.8 };
+  }
+  return null;
+}
+function parseEspnFormString(rawForm) {
+  if (!rawForm || typeof rawForm !== "string") return null;
+  const cleaned = rawForm.toUpperCase().replace(/[^WDL]/g, "").split("").slice(-5);
+  return cleaned.length >= 2 ? cleaned : null;
+}
+function parseEspnSoccerRecord(rawRecord) {
+  if (!rawRecord || typeof rawRecord !== "string") return null;
+  const parts = rawRecord.trim().split("-").map((n) => parseInt(n, 10));
+  if (parts.length < 2 || parts.some((n) => isNaN(n) || n < 0)) return null;
+  const wins = parts[0] || 0;
+  const draws = parts.length >= 3 ? parts[1] || 0 : 0;
+  const losses = parts.length >= 3 ? parts[2] || 0 : parts[1] || 0;
+  const total = wins + draws + losses;
+  if (total < 2) return null;
+  return { wins, draws, losses, total, ppg: (wins * 3 + draws) / total };
+}
+function getTeamRating(name, _id, isHome, country, espnForm, espnRecord) {
+  const matched = matchKnownClub(name, country);
+  const realForm = parseEspnFormString(espnForm);
+  const realRecord = parseEspnSoccerRecord(espnRecord);
+  const formPpg = realForm ? realForm.reduce((acc, r) => acc + (r === "W" ? 3 : r === "D" ? 1 : 0), 0) / realForm.length : null;
+  const realSignalPpg = realRecord && formPpg !== null ? realRecord.ppg * 0.65 + formPpg * 0.35 : realRecord ? realRecord.ppg : formPpg;
+  if (matched) {
+    let atk = matched.atk;
+    let def = matched.def;
+    let rank = matched.rank;
+    const points = realRecord ? realRecord.wins * 3 + realRecord.draws : Math.max(15, 75 - matched.rank * 3);
+    if (realSignalPpg !== null) {
+      const delta = (realSignalPpg - 1.5) * 0.14;
+      atk = Math.max(0.78, Math.min(1.75, Math.round((atk + delta) * 100) / 100));
+      def = Math.max(0.62, Math.min(1.42, Math.round((def - delta * 0.85) * 100) / 100));
+      if (realRecord && realRecord.total >= 6) rank = Math.max(1, Math.min(20, Math.round(20 - realRecord.ppg / 3 * 19)));
+    }
+    return {
+      rank,
+      points,
+      form: realForm || ["W", "D", "W", "D", "W"],
+      attackStrength: atk,
+      defenseStrength: def,
+      shots: matched.shots,
+      starName: matched.star,
+      starPos: matched.starPos
+    };
+  }
+  if (realSignalPpg !== null) {
+    const normalized = (realSignalPpg - 1.38) / 1.62;
+    return {
+      rank: Math.max(1, Math.min(20, Math.round(20 - realSignalPpg / 3 * 19))),
+      points: realRecord ? realRecord.wins * 3 + realRecord.draws : Math.max(12, Math.round(realSignalPpg * 16)),
+      form: realForm || ["D", "W", "D", "L", "D"],
+      attackStrength: Math.max(0.78, Math.min(1.52, Math.round((1.05 + normalized * 0.34) * 100) / 100)),
+      defenseStrength: Math.max(0.72, Math.min(1.38, Math.round((1.02 - normalized * 0.28) * 100) / 100)),
+      shots: Math.max(8.5, Math.min(16, Math.round((11.6 + normalized * 2.8) * 10) / 10)),
+      starName: resolveTeamStarPlayerName(name),
+      starPos: "Delantero"
+    };
+  }
+  return {
+    rank: 10,
+    points: 25,
+    form: isHome ? ["D", "W", "D", "L", "D"] : ["L", "D", "W", "D", "L"],
+    attackStrength: 1.02,
+    defenseStrength: 1,
+    shots: 11.4,
+    starName: resolveTeamStarPlayerName(name),
+    starPos: "Delantero"
+  };
+}
+function getUserTimeZone() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && tz.trim().length > 0) {
+      return tz.trim();
+    }
+  } catch {
+  }
+  return "America/Bogota";
+}
+function formatToColombiaTime(isoOrTimestamp) {
+  const userTz = getUserTimeZone();
+  if (!isoOrTimestamp) {
+    return { date: getColombiaDateString(0), time: "19:00", fullLabel: "19:00" };
+  }
+  const d = typeof isoOrTimestamp === "number" ? new Date(isoOrTimestamp < 1e12 ? isoOrTimestamp * 1e3 : isoOrTimestamp) : new Date(isoOrTimestamp);
+  if (isNaN(d.getTime())) {
+    return { date: getColombiaDateString(0), time: "19:00", fullLabel: "19:00" };
+  }
+  let date = "";
+  let time = "19:00";
+  try {
+    date = new Intl.DateTimeFormat("en-CA", {
+      timeZone: userTz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(d);
+    time = new Intl.DateTimeFormat("es-CO", {
+      timeZone: userTz,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    }).format(d);
+  } catch {
+    date = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Bogota",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(d);
+    time = new Intl.DateTimeFormat("es-CO", {
+      timeZone: "America/Bogota",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    }).format(d);
+  }
+  return { date, time, fullLabel: time };
+}
+function getColombiaDateString(offsetDays = 0) {
+  const userTz = getUserTimeZone();
+  const d = /* @__PURE__ */ new Date();
+  if (offsetDays !== 0) {
+    d.setDate(d.getDate() + offsetDays);
+  }
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: userTz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(d);
+  } catch {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Bogota",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(d);
+  }
+}
+function resolveRecognizableTeamShortName(fullName, rawShort) {
+  if (!fullName) return rawShort || "Equipo";
+  const cleanFull = fullName.trim();
+  const INVALID_STANDALONE = /* @__PURE__ */ new Set([
+    "san",
+    "st",
+    "st.",
+    "sta",
+    "sta.",
+    "santa",
+    "santo",
+    "real",
+    "club",
+    "cd",
+    "cf",
+    "ca",
+    "cs",
+    "deportivo",
+    "atletico",
+    "atl\xE9tico",
+    "sporting",
+    "inter",
+    "racing",
+    "boca",
+    "river",
+    "union",
+    "uni\xF3n",
+    "independiente",
+    "estudiantes",
+    "leones",
+    "la",
+    "los",
+    "el",
+    "las",
+    "al"
+  ]);
+  if (rawShort && typeof rawShort === "string") {
+    const sTrim = rawShort.trim();
+    if (sTrim.length >= 4 && !INVALID_STANDALONE.has(sTrim.toLowerCase())) {
+      return sTrim;
+    }
+  }
+  if (cleanFull.length <= 24) {
+    return cleanFull;
+  }
+  const words = cleanFull.split(/\s+/);
+  if (words.length <= 2) {
+    return cleanFull;
+  }
+  const firstWordLower = words[0].toLowerCase().replace(/[.,]/g, "");
+  if (INVALID_STANDALONE.has(firstWordLower)) {
+    return `${words[0]} ${words[1]}`;
+  }
+  const lastWordLower = words[words.length - 1].toLowerCase().replace(/[.,]/g, "");
+  if (["fc", "cf", "sc", "sad", "cd", "ca"].includes(lastWordLower)) {
+    return words.slice(0, -1).join(" ");
+  }
+  return cleanFull;
+}
+function mapApiSportsFixture(raw, fallbackTargetDate) {
+  const fixtureId = String(raw.fixture?.id || Math.random());
+  const rawDateOrTimestamp = raw.fixture?.timestamp ? raw.fixture.timestamp * 1e3 : raw.fixture?.date;
+  const localTimeInfo = formatToColombiaTime(rawDateOrTimestamp);
+  const kickoff = localTimeInfo.time;
+  const matchDate = localTimeInfo.date || fallbackTargetDate;
+  const statusShort = String(raw.fixture?.status?.short || "").toUpperCase();
+  const elapsed = raw.fixture?.status?.elapsed;
+  const hasGoalsReported = raw.goals?.home !== null && raw.goals?.home !== void 0 || raw.score?.fulltime?.home !== null && raw.score?.fulltime?.home !== void 0;
+  const homeGoals = raw.goals?.home ?? raw.score?.fulltime?.home ?? 0;
+  const awayGoals = raw.goals?.away ?? raw.score?.fulltime?.away ?? 0;
+  const matchTimestampMs = raw.fixture?.timestamp ? raw.fixture.timestamp * 1e3 : raw.fixture?.date ? new Date(raw.fixture.date).getTime() : 0;
+  const nowMs = Date.now();
+  const minutesSinceKickoff = matchTimestampMs > 0 ? (nowMs - matchTimestampMs) / 6e4 : -1;
+  let status = "SCHEDULED";
+  if (["FT", "AET", "AWD", "WO", "ABD"].includes(statusShort)) {
+    status = "FINISHED";
+  } else if (statusShort === "PST") {
+    status = "POSTPONED";
+  } else if (statusShort === "CANC") {
+    status = "CANCELLED";
+  } else if (statusShort === "SUSP") {
+    status = "SUSPENDED";
+  } else if (matchTimestampMs > 0 && minutesSinceKickoff >= 130) {
+    status = "FINISHED";
+  } else if (statusShort === "PEN" || statusShort === "P") {
+    status = "PENALTY_SHOOTOUT";
+  } else if (["ET", "1ET", "2ET"].includes(statusShort)) {
+    status = "EXTRA_TIME";
+  } else if (["1H", "2H", "HT", "BT", "LIVE", "INT"].includes(statusShort)) {
+    status = "IN_PLAY";
+  } else if (hasGoalsReported && (elapsed >= 90 || minutesSinceKickoff >= 110)) {
+    status = "FINISHED";
+  } else if (hasGoalsReported && minutesSinceKickoff > 0 && minutesSinceKickoff < 115) {
+    status = "IN_PLAY";
+  } else {
+    status = "SCHEDULED";
+  }
+  const isExplicitHT = statusShort === "HT" || statusShort === "BT" || statusShort === "INT";
+  const isSimulatedHT = status === "IN_PLAY" && !isExplicitHT && (statusShort === "NS" || !elapsed) && minutesSinceKickoff >= 48 && minutesSinceKickoff <= 64;
+  const isHalfTime = isExplicitHT || isSimulatedHT;
+  let resolvedMinute = 90;
+  if (status === "IN_PLAY" || status === "EXTRA_TIME" || status === "PENALTY_SHOOTOUT") {
+    if (isHalfTime) {
+      resolvedMinute = 45;
+    } else if (status === "PENALTY_SHOOTOUT") {
+      resolvedMinute = 120;
+    } else if (typeof elapsed === "number" && elapsed > 0 && statusShort !== "NS") {
+      resolvedMinute = Math.min(125, Math.max(1, elapsed));
+    } else if (minutesSinceKickoff > 0) {
+      resolvedMinute = minutesSinceKickoff <= 48 ? Math.min(45, Math.max(1, Math.floor(minutesSinceKickoff - 1))) : Math.min(90, Math.max(46, 45 + Math.floor(minutesSinceKickoff - 66)));
+    } else {
+      resolvedMinute = 45;
+    }
+    if (!isHalfTime && Array.isArray(raw.liveEvents)) {
+      const maxEventMin = raw.liveEvents.reduce((acc, ev) => {
+        if (ev.type === "PERIOD_HALF" || ev.type === "PERIOD_END" || ev.type === "PERIOD_START") {
+          return acc;
+        }
+        return Math.max(acc, Number(ev.minute || 0));
+      }, 0);
+      if (maxEventMin > resolvedMinute) {
+        resolvedMinute = maxEventMin;
+      }
+    }
+  }
+  const currentScore = status !== "SCHEDULED" || hasGoalsReported ? {
+    home: Number(homeGoals),
+    away: Number(awayGoals),
+    minute: resolvedMinute,
+    isHalfTime,
+    statusShort: isHalfTime ? "HT" : statusShort || (status === "IN_PLAY" ? "2H" : "FT")
+  } : void 0;
+  const refName = raw.fixture?.referee || "\xC1rbitro Principal Oficial";
+  const rigor = refName.toLowerCase().includes("manzano") || refName.toLowerCase().includes("lahoz") || refName.toLowerCase().includes("marciniak") || refName.toLowerCase().includes("sampaio") ? "Severo" : refName.toLowerCase().includes("turpin") || refName.toLowerCase().includes("taylor") || refName.toLowerCase().includes("zwayer") ? "Flexible" : "Moderado";
+  const homeTeamName = raw.teams?.home?.name || "Equipo Local";
+  const homeTeamId = raw.teams?.home?.id || 1;
+  const awayTeamName = raw.teams?.away?.name || "Equipo Visitante";
+  const awayTeamId = raw.teams?.away?.id || 2;
+  const leagueCountry = raw.league?.country || "Internacional";
+  const homeRating = getTeamRating(homeTeamName, homeTeamId, true, leagueCountry, raw.espnForm?.home, raw.espnRecords?.home);
+  const awayRating = getTeamRating(awayTeamName, awayTeamId, false, leagueCountry, raw.espnForm?.away, raw.espnRecords?.away);
+  return {
+    id: fixtureId,
+    espnEventId: raw.espnEventId ? String(raw.espnEventId) : void 0,
+    sourceProviders: Array.isArray(raw.sourceProviders) ? raw.sourceProviders.map(String) : void 0,
+    footballDataCrossCheck: raw.footballDataCrossCheck || void 0,
+    externalOdds: raw.externalOdds || void 0,
+    date: matchDate,
+    time: kickoff,
+    startTimestamp: matchTimestampMs > 0 ? matchTimestampMs : void 0,
+    status,
+    currentScore,
+    liveStats: raw.liveStats,
+    liveEvents: Array.isArray(raw.liveEvents) ? raw.liveEvents : void 0,
+    liveRosters: raw.liveRosters,
+    league: {
+      id: raw.league?.id || 1,
+      name: raw.league?.name || "Liga de Primera Divisi\xF3n",
+      country: raw.league?.country || "Internacional",
+      flag: raw.league?.flag || "\u26BD",
+      round: raw.league?.round || "Jornada Regular",
+      avgGoalsPerMatch: 2.75,
+      avgCardsPerMatch: 4.5
+    },
+    homeTeam: {
+      id: homeTeamId,
+      name: homeTeamName,
+      shortName: resolveRecognizableTeamShortName(homeTeamName, raw.teams?.home?.shortName),
+      logo: raw.teams?.home?.logo || "",
+      rank: homeRating.rank,
+      points: homeRating.points,
+      form: homeRating.form,
+      attackStrength: homeRating.attackStrength,
+      defenseStrength: homeRating.defenseStrength,
+      avgShotsPerMatch: homeRating.shots,
+      avgShotsOnTarget: Math.round(homeRating.shots * 0.42 * 10) / 10,
+      restHours: 96,
+      starPlayer: {
+        name: resolveTeamStarPlayerName(
+          homeTeamName,
+          homeRating.starName,
+          raw.liveRosters?.homeStarters
+        ),
+        position: homeRating.starPos,
+        goalsSeason: Math.max(6, Math.floor(homeRating.attackStrength * 12)),
+        expectedShots: Math.round(homeRating.shots * 0.26 * 10) / 10,
+        expectedShotsOnTarget: Math.round(homeRating.shots * 0.12 * 10) / 10,
+        goalConversionRate: 0.28
+      }
+    },
+    awayTeam: {
+      id: awayTeamId,
+      name: awayTeamName,
+      shortName: resolveRecognizableTeamShortName(awayTeamName, raw.teams?.away?.shortName),
+      logo: raw.teams?.away?.logo || "",
+      rank: awayRating.rank,
+      points: awayRating.points,
+      form: awayRating.form,
+      attackStrength: awayRating.attackStrength,
+      defenseStrength: awayRating.defenseStrength,
+      avgShotsPerMatch: awayRating.shots,
+      avgShotsOnTarget: Math.round(awayRating.shots * 0.39 * 10) / 10,
+      restHours: 72,
+      starPlayer: {
+        name: resolveTeamStarPlayerName(
+          awayTeamName,
+          awayRating.starName,
+          raw.liveRosters?.awayStarters
+        ),
+        position: awayRating.starPos,
+        goalsSeason: Math.max(5, Math.floor(awayRating.attackStrength * 10)),
+        expectedShots: Math.round(awayRating.shots * 0.24 * 10) / 10,
+        expectedShotsOnTarget: Math.round(awayRating.shots * 0.11 * 10) / 10,
+        goalConversionRate: 0.25
+      }
+    },
+    referee: {
+      name: refName,
+      nationality: raw.league?.country || "Internacional",
+      rigor,
+      avgYellowCards: rigor === "Severo" ? 4.8 : rigor === "Flexible" ? 3.4 : 4,
+      avgRedCards: rigor === "Severo" ? 0.22 : 0.12,
+      foulsPerCard: 5.2
+    },
+    venue: {
+      name: raw.fixture?.venue?.name || "Estadio Principal",
+      city: raw.fixture?.venue?.city || "Sede",
+      capacity: 5e4
+    },
+    travel: {
+      awayDistanceKm: 420,
+      awayFlightHours: 1.2
+    },
+    derbyOrRivalry: Boolean(homeRating.rank <= 4 && awayRating.rank <= 4),
+    h2h: computeH2H(
+      homeTeamId,
+      awayTeamId,
+      homeRating.attackStrength,
+      homeRating.defenseStrength,
+      awayRating.attackStrength,
+      awayRating.defenseStrength
+    )
+  };
+}
+var UPCOMING_CACHE_TTL_MS = 5 * 60 * 1e3;
+var UPCOMING_LIVE_CACHE_TTL_MS = 20 * 1e3;
+var SESSION_CACHE_TTL_MS = 20 * 1e3;
+
+// src/services/nbaApiService.ts
+function americanToDecimal(americanStr) {
+  if (americanStr === void 0 || americanStr === null || americanStr === "") return void 0;
+  if (typeof americanStr === "string") {
+    const clean = americanStr.trim().toUpperCase();
+    if (clean === "EVEN" || clean === "EV" || clean === "PK" || clean === "PICK") {
+      return 2;
+    }
+  }
+  const num = typeof americanStr === "number" ? americanStr : parseFloat(String(americanStr).replace("+", ""));
+  if (isNaN(num) || num === 0) return void 0;
+  const dec = num > 0 ? Math.round((1 + num / 100) * 100) / 100 : Math.round((1 + 100 / Math.abs(num)) * 100) / 100;
+  if (!isFinite(dec) || dec < 1.01 || dec > 35) return void 0;
+  return dec;
+}
+function parseWinLossSummary(summary) {
+  if (!summary || typeof summary !== "string") return {};
+  const m = summary.trim().match(/^(\d+)\s*-\s*(\d+)/);
+  if (!m) return {};
+  const w = parseInt(m[1], 10);
+  const l = parseInt(m[2], 10);
+  if (isNaN(w) || isNaN(l) || w + l === 0) return {};
+  return { wins: w, losses: l };
+}
+var NBA_TEAMS = {
+  celtics: {
+    id: 1,
+    name: "Boston Celtics",
+    shortName: "BOS Celtics",
+    city: "Boston",
+    logo: "https://media.api-sports.io/basketball/teams/133.png",
+    conference: "Este",
+    division: "Atlantic",
+    wins: 48,
+    losses: 14,
+    streak: "W4",
+    pace: 98.4,
+    offensiveRating: 122.2,
+    defensiveRating: 110.4,
+    netRating: 11.8,
+    threePointAttemptRate: 0.472,
+    threePointPct: 38.6,
+    restDays: 2,
+    keyPlayers: [
+      {
+        id: "tatum",
+        name: "Jayson Tatum",
+        team: "Boston Celtics",
+        position: "SF",
+        seasonPpg: 27.4,
+        season3pm: 3.2,
+        seasonApg: 4.9,
+        seasonRpg: 8.3,
+        projectedMinutes: 36,
+        usageRate: 29.8,
+        projectedPoints: 28.1,
+        pointsLine: 27.5,
+        overPointsProb: 56.4,
+        underPointsProb: 43.6,
+        projected3pm: 3.4,
+        threePointersLine: 3.5,
+        over3pmProb: 52.8,
+        under3pmProb: 47.2
+      },
+      {
+        id: "brown",
+        name: "Jaylen Brown",
+        team: "Boston Celtics",
+        position: "SG",
+        seasonPpg: 23.2,
+        season3pm: 2.3,
+        seasonApg: 3.6,
+        seasonRpg: 5.5,
+        projectedMinutes: 34,
+        usageRate: 27.1,
+        projectedPoints: 23.8,
+        pointsLine: 23.5,
+        overPointsProb: 54.2,
+        underPointsProb: 45.8,
+        projected3pm: 2.4,
+        threePointersLine: 2.5,
+        over3pmProb: 48.6,
+        under3pmProb: 51.4
+      }
+    ]
+  },
+  lakers: {
+    id: 2,
+    name: "Los Angeles Lakers",
+    shortName: "LA Lakers",
+    city: "Los Angeles",
+    logo: "https://media.api-sports.io/basketball/teams/145.png",
+    conference: "Oeste",
+    division: "Pacific",
+    wins: 38,
+    losses: 25,
+    streak: "W2",
+    pace: 101.2,
+    offensiveRating: 115.8,
+    defensiveRating: 113.6,
+    netRating: 2.2,
+    threePointAttemptRate: 0.354,
+    threePointPct: 36.4,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "lebron",
+        name: "LeBron James",
+        team: "Los Angeles Lakers",
+        position: "SF",
+        seasonPpg: 25.1,
+        season3pm: 2.2,
+        seasonApg: 8.2,
+        seasonRpg: 7.3,
+        projectedMinutes: 35,
+        usageRate: 28.4,
+        projectedPoints: 25.6,
+        pointsLine: 25.5,
+        overPointsProb: 53.8,
+        underPointsProb: 46.2,
+        projected3pm: 2.3,
+        threePointersLine: 2.5,
+        over3pmProb: 46.2,
+        under3pmProb: 53.8
+      },
+      {
+        id: "ad",
+        name: "Anthony Davis",
+        team: "Los Angeles Lakers",
+        position: "C",
+        seasonPpg: 24.8,
+        season3pm: 0.6,
+        seasonApg: 3.4,
+        seasonRpg: 12.4,
+        projectedMinutes: 36,
+        usageRate: 27.2,
+        projectedPoints: 26.2,
+        pointsLine: 25.5,
+        overPointsProb: 57.1,
+        underPointsProb: 42.9,
+        projected3pm: 0.6,
+        threePointersLine: 0.5,
+        over3pmProb: 45.1,
+        under3pmProb: 54.9
+      }
+    ]
+  },
+  warriors: {
+    id: 3,
+    name: "Golden State Warriors",
+    shortName: "GS Warriors",
+    city: "San Francisco",
+    logo: "https://media.api-sports.io/basketball/teams/141.png",
+    conference: "Oeste",
+    division: "Pacific",
+    wins: 36,
+    losses: 27,
+    streak: "W1",
+    pace: 100.8,
+    offensiveRating: 117.4,
+    defensiveRating: 114.2,
+    netRating: 3.2,
+    threePointAttemptRate: 0.442,
+    threePointPct: 37.9,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "curry",
+        name: "Stephen Curry",
+        team: "Golden State Warriors",
+        position: "PG",
+        seasonPpg: 27.2,
+        season3pm: 4.8,
+        seasonApg: 5.1,
+        seasonRpg: 4.4,
+        projectedMinutes: 34,
+        usageRate: 30.6,
+        projectedPoints: 28.4,
+        pointsLine: 27.5,
+        overPointsProb: 58.6,
+        underPointsProb: 41.4,
+        projected3pm: 4.7,
+        threePointersLine: 4.5,
+        over3pmProb: 55.4,
+        under3pmProb: 44.6
+      }
+    ]
+  },
+  nuggets: {
+    id: 4,
+    name: "Denver Nuggets",
+    shortName: "DEN Nuggets",
+    city: "Denver",
+    logo: "https://media.api-sports.io/basketball/teams/138.png",
+    conference: "Oeste",
+    division: "Northwest",
+    wins: 45,
+    losses: 19,
+    streak: "W3",
+    pace: 97.2,
+    offensiveRating: 118.9,
+    defensiveRating: 111.4,
+    netRating: 7.5,
+    threePointAttemptRate: 0.362,
+    threePointPct: 37.4,
+    restDays: 2,
+    keyPlayers: [
+      {
+        id: "jokic",
+        name: "Nikola Joki\u0107",
+        team: "Denver Nuggets",
+        position: "C",
+        seasonPpg: 26.3,
+        season3pm: 1.2,
+        seasonApg: 9.2,
+        seasonRpg: 12.2,
+        projectedMinutes: 35,
+        usageRate: 28.9,
+        projectedPoints: 27.1,
+        pointsLine: 26.5,
+        overPointsProb: 56.8,
+        underPointsProb: 43.2,
+        projected3pm: 1.3,
+        threePointersLine: 1.5,
+        over3pmProb: 43.2,
+        under3pmProb: 56.8
+      },
+      {
+        id: "murray",
+        name: "Jamal Murray",
+        team: "Denver Nuggets",
+        position: "PG",
+        seasonPpg: 21.2,
+        season3pm: 2.5,
+        seasonApg: 6.5,
+        seasonRpg: 4.1,
+        projectedMinutes: 34,
+        usageRate: 25.8,
+        projectedPoints: 21.8,
+        pointsLine: 21.5,
+        overPointsProb: 52.4,
+        underPointsProb: 47.6,
+        projected3pm: 2.6,
+        threePointersLine: 2.5,
+        over3pmProb: 53.6,
+        under3pmProb: 46.4
+      }
+    ]
+  },
+  mavericks: {
+    id: 5,
+    name: "Dallas Mavericks",
+    shortName: "DAL Mavericks",
+    city: "Dallas",
+    logo: "https://media.api-sports.io/basketball/teams/137.png",
+    conference: "Oeste",
+    division: "Southwest",
+    wins: 40,
+    losses: 23,
+    streak: "W2",
+    pace: 100.4,
+    offensiveRating: 118.5,
+    defensiveRating: 114.6,
+    netRating: 3.9,
+    threePointAttemptRate: 0.435,
+    threePointPct: 37.2,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "doncic",
+        name: "Luka Don\u010Di\u0107",
+        team: "Dallas Mavericks",
+        position: "PG",
+        seasonPpg: 33.9,
+        season3pm: 4.1,
+        seasonApg: 9.8,
+        seasonRpg: 9.2,
+        projectedMinutes: 37,
+        usageRate: 35.8,
+        projectedPoints: 34.6,
+        pointsLine: 33.5,
+        overPointsProb: 59.4,
+        underPointsProb: 40.6,
+        projected3pm: 4.2,
+        threePointersLine: 3.5,
+        over3pmProb: 62.4,
+        under3pmProb: 37.6
+      },
+      {
+        id: "kyrie",
+        name: "Kyrie Irving",
+        team: "Dallas Mavericks",
+        position: "SG",
+        seasonPpg: 25.6,
+        season3pm: 3,
+        seasonApg: 5.2,
+        seasonRpg: 5,
+        projectedMinutes: 35,
+        usageRate: 27.6,
+        projectedPoints: 25.8,
+        pointsLine: 25.5,
+        overPointsProb: 53.2,
+        underPointsProb: 46.8,
+        projected3pm: 3.1,
+        threePointersLine: 2.5,
+        over3pmProb: 58.2,
+        under3pmProb: 41.8
+      }
+    ]
+  },
+  bucks: {
+    id: 6,
+    name: "Milwaukee Bucks",
+    shortName: "MIL Bucks",
+    city: "Milwaukee",
+    logo: "https://media.api-sports.io/basketball/teams/146.png",
+    conference: "Este",
+    division: "Central",
+    wins: 42,
+    losses: 22,
+    streak: "W1",
+    pace: 100.9,
+    offensiveRating: 118.8,
+    defensiveRating: 115.1,
+    netRating: 3.7,
+    threePointAttemptRate: 0.408,
+    threePointPct: 37.6,
+    restDays: 2,
+    keyPlayers: [
+      {
+        id: "giannis",
+        name: "Giannis Antetokounmpo",
+        team: "Milwaukee Bucks",
+        position: "PF",
+        seasonPpg: 30.7,
+        season3pm: 0.5,
+        seasonApg: 6.4,
+        seasonRpg: 11.2,
+        projectedMinutes: 35,
+        usageRate: 33.2,
+        projectedPoints: 31.4,
+        pointsLine: 30.5,
+        overPointsProb: 58.2,
+        underPointsProb: 41.8,
+        projected3pm: 0.5,
+        threePointersLine: 0.5,
+        over3pmProb: 39.4,
+        under3pmProb: 60.6
+      },
+      {
+        id: "lillard",
+        name: "Damian Lillard",
+        team: "Milwaukee Bucks",
+        position: "PG",
+        seasonPpg: 24.4,
+        season3pm: 3.2,
+        seasonApg: 7,
+        seasonRpg: 4.4,
+        projectedMinutes: 35,
+        usageRate: 28.1,
+        projectedPoints: 24.9,
+        pointsLine: 24.5,
+        overPointsProb: 54.1,
+        underPointsProb: 45.9,
+        projected3pm: 3.3,
+        threePointersLine: 3.5,
+        over3pmProb: 49.5,
+        under3pmProb: 50.5
+      }
+    ]
+  },
+  thunder: {
+    id: 7,
+    name: "Oklahoma City Thunder",
+    shortName: "OKC Thunder",
+    city: "Oklahoma City",
+    logo: "https://media.api-sports.io/basketball/teams/149.png",
+    conference: "Oeste",
+    division: "Northwest",
+    wins: 46,
+    losses: 18,
+    streak: "W4",
+    pace: 100.2,
+    offensiveRating: 119.4,
+    defensiveRating: 111,
+    netRating: 8.4,
+    threePointAttemptRate: 0.388,
+    threePointPct: 39.2,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "shai",
+        name: "Shai Gilgeous-Alexander",
+        team: "Oklahoma City Thunder",
+        position: "PG",
+        seasonPpg: 31.1,
+        season3pm: 1.4,
+        seasonApg: 6.5,
+        seasonRpg: 5.6,
+        projectedMinutes: 35,
+        usageRate: 32.6,
+        projectedPoints: 31.8,
+        pointsLine: 30.5,
+        overPointsProb: 59.8,
+        underPointsProb: 40.2,
+        projected3pm: 1.5,
+        threePointersLine: 1.5,
+        over3pmProb: 48.2,
+        under3pmProb: 51.8
+      }
+    ]
+  },
+  knicks: {
+    id: 8,
+    name: "New York Knicks",
+    shortName: "NY Knicks",
+    city: "New York",
+    logo: "https://media.api-sports.io/basketball/teams/148.png",
+    conference: "Este",
+    division: "Atlantic",
+    wins: 39,
+    losses: 24,
+    streak: "W3",
+    pace: 96.4,
+    offensiveRating: 117.2,
+    defensiveRating: 112.5,
+    netRating: 4.7,
+    threePointAttemptRate: 0.402,
+    threePointPct: 37,
+    restDays: 2,
+    keyPlayers: [
+      {
+        id: "brunson",
+        name: "Jalen Brunson",
+        team: "New York Knicks",
+        position: "PG",
+        seasonPpg: 27.8,
+        season3pm: 2.8,
+        seasonApg: 6.7,
+        seasonRpg: 3.6,
+        projectedMinutes: 36,
+        usageRate: 31.4,
+        projectedPoints: 28.5,
+        pointsLine: 27.5,
+        overPointsProb: 57.6,
+        underPointsProb: 42.4,
+        projected3pm: 2.9,
+        threePointersLine: 2.5,
+        over3pmProb: 56.4,
+        under3pmProb: 43.6
+      }
+    ]
+  },
+  timberwolves: {
+    id: 9,
+    name: "Minnesota Timberwolves",
+    shortName: "MIN Timberwolves",
+    city: "Minneapolis",
+    logo: "https://media.api-sports.io/basketball/teams/147.png",
+    conference: "Oeste",
+    division: "Northwest",
+    wins: 46,
+    losses: 21,
+    streak: "W2",
+    pace: 97.8,
+    offensiveRating: 116.5,
+    defensiveRating: 108.9,
+    netRating: 7.6,
+    threePointAttemptRate: 0.384,
+    threePointPct: 37.8,
+    restDays: 2,
+    keyPlayers: [
+      {
+        id: "edwards",
+        name: "Anthony Edwards",
+        team: "Minnesota Timberwolves",
+        position: "SG",
+        seasonPpg: 26.8,
+        season3pm: 2.6,
+        seasonApg: 5.2,
+        seasonRpg: 5.4,
+        projectedMinutes: 35,
+        usageRate: 31.8,
+        projectedPoints: 27.4,
+        pointsLine: 26.5,
+        overPointsProb: 57.2,
+        underPointsProb: 42.8,
+        projected3pm: 2.8,
+        threePointersLine: 2.5,
+        over3pmProb: 54.8,
+        under3pmProb: 45.2
+      }
+    ]
+  },
+  pacers: {
+    id: 10,
+    name: "Indiana Pacers",
+    shortName: "IND Pacers",
+    city: "Indianapolis",
+    logo: "https://media.api-sports.io/basketball/teams/142.png",
+    conference: "Este",
+    division: "Central",
+    wins: 41,
+    losses: 26,
+    streak: "W3",
+    pace: 102.5,
+    offensiveRating: 121.8,
+    defensiveRating: 117.2,
+    netRating: 4.6,
+    threePointAttemptRate: 0.412,
+    threePointPct: 38.2,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "haliburton",
+        name: "Tyrese Haliburton",
+        team: "Indiana Pacers",
+        position: "PG",
+        seasonPpg: 21.4,
+        season3pm: 3.1,
+        seasonApg: 10.9,
+        seasonRpg: 3.9,
+        projectedMinutes: 34,
+        usageRate: 26.4,
+        projectedPoints: 22.1,
+        pointsLine: 21.5,
+        overPointsProb: 55.4,
+        underPointsProb: 44.6,
+        projected3pm: 3.3,
+        threePointersLine: 2.5,
+        over3pmProb: 59.2,
+        under3pmProb: 40.8
+      }
+    ]
+  },
+  grizzlies: {
+    id: 11,
+    name: "Memphis Grizzlies",
+    shortName: "MEM Grizzlies",
+    city: "Memphis",
+    logo: "https://media.api-sports.io/basketball/teams/146.png",
+    conference: "Oeste",
+    division: "Southwest",
+    wins: 36,
+    losses: 28,
+    streak: "W1",
+    pace: 99.4,
+    offensiveRating: 114.8,
+    defensiveRating: 112.4,
+    netRating: 2.4,
+    threePointAttemptRate: 0.395,
+    threePointPct: 36.2,
+    restDays: 2,
+    keyPlayers: [
+      {
+        id: "morant",
+        name: "Ja Morant",
+        team: "Memphis Grizzlies",
+        position: "PG",
+        seasonPpg: 25.1,
+        season3pm: 1.8,
+        seasonApg: 8.1,
+        seasonRpg: 5.6,
+        projectedMinutes: 34,
+        usageRate: 32.2,
+        projectedPoints: 26,
+        pointsLine: 25.5,
+        overPointsProb: 56.1,
+        underPointsProb: 43.9,
+        projected3pm: 1.9,
+        threePointersLine: 1.5,
+        over3pmProb: 51.5,
+        under3pmProb: 48.5
+      }
+    ]
+  },
+  magic: {
+    id: 12,
+    name: "Orlando Magic",
+    shortName: "ORL Magic",
+    city: "Orlando",
+    logo: "https://media.api-sports.io/basketball/teams/151.png",
+    conference: "Este",
+    division: "Southeast",
+    wins: 40,
+    losses: 26,
+    streak: "W2",
+    pace: 97.1,
+    offensiveRating: 113.9,
+    defensiveRating: 110.8,
+    netRating: 3.1,
+    threePointAttemptRate: 0.362,
+    threePointPct: 35.5,
+    restDays: 2,
+    keyPlayers: [
+      {
+        id: "banchero",
+        name: "Paolo Banchero",
+        team: "Orlando Magic",
+        position: "PF",
+        seasonPpg: 23,
+        season3pm: 1.6,
+        seasonApg: 5.4,
+        seasonRpg: 6.9,
+        projectedMinutes: 35,
+        usageRate: 29.7,
+        projectedPoints: 23.8,
+        pointsLine: 22.5,
+        overPointsProb: 56.4,
+        underPointsProb: 43.6,
+        projected3pm: 1.7,
+        threePointersLine: 1.5,
+        over3pmProb: 49.2,
+        under3pmProb: 50.8
+      }
+    ]
+  },
+  bulls: {
+    id: 13,
+    name: "Chicago Bulls",
+    shortName: "CHI Bulls",
+    city: "Chicago",
+    logo: "https://media.api-sports.io/basketball/teams/135.png",
+    conference: "Este",
+    division: "Central",
+    wins: 34,
+    losses: 32,
+    streak: "L1",
+    pace: 98.6,
+    offensiveRating: 114.2,
+    defensiveRating: 115.6,
+    netRating: -1.4,
+    threePointAttemptRate: 0.378,
+    threePointPct: 36.1,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "lavine",
+        name: "Zach LaVine",
+        team: "Chicago Bulls",
+        position: "SG",
+        seasonPpg: 22.6,
+        season3pm: 2.7,
+        seasonApg: 4.1,
+        seasonRpg: 4.8,
+        projectedMinutes: 34,
+        usageRate: 28.5,
+        projectedPoints: 23.2,
+        pointsLine: 22.5,
+        overPointsProb: 54.3,
+        underPointsProb: 45.7,
+        projected3pm: 2.8,
+        threePointersLine: 2.5,
+        over3pmProb: 52.8,
+        under3pmProb: 47.2
+      }
+    ]
+  },
+  suns: {
+    id: 14,
+    name: "Phoenix Suns",
+    shortName: "PHX Suns",
+    city: "Phoenix",
+    logo: "https://media.api-sports.io/basketball/teams/153.png",
+    conference: "Oeste",
+    division: "Pacific",
+    wins: 42,
+    losses: 25,
+    streak: "W2",
+    pace: 99.2,
+    offensiveRating: 118.4,
+    defensiveRating: 114.8,
+    netRating: 3.6,
+    threePointAttemptRate: 0.388,
+    threePointPct: 37.9,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "booker",
+        name: "Devin Booker",
+        team: "Phoenix Suns",
+        position: "SG",
+        seasonPpg: 27.1,
+        season3pm: 2.3,
+        seasonApg: 6.9,
+        seasonRpg: 4.5,
+        projectedMinutes: 36,
+        usageRate: 30.1,
+        projectedPoints: 27.8,
+        pointsLine: 26.5,
+        overPointsProb: 58.2,
+        underPointsProb: 41.8,
+        projected3pm: 2.5,
+        threePointersLine: 2.5,
+        over3pmProb: 51.2,
+        under3pmProb: 48.8
+      }
+    ]
+  },
+  pelicans: {
+    id: 15,
+    name: "New Orleans Pelicans",
+    shortName: "NOP Pelicans",
+    city: "New Orleans",
+    logo: "https://media.api-sports.io/basketball/teams/150.png",
+    conference: "Oeste",
+    division: "Southwest",
+    wins: 39,
+    losses: 27,
+    streak: "W1",
+    pace: 99.8,
+    offensiveRating: 117.1,
+    defensiveRating: 113.2,
+    netRating: 3.9,
+    threePointAttemptRate: 0.368,
+    threePointPct: 37.5,
+    restDays: 2,
+    keyPlayers: [
+      {
+        id: "zion",
+        name: "Zion Williamson",
+        team: "New Orleans Pelicans",
+        position: "PF",
+        seasonPpg: 24.2,
+        season3pm: 0.2,
+        seasonApg: 5.1,
+        seasonRpg: 6.2,
+        projectedMinutes: 33,
+        usageRate: 29.5,
+        projectedPoints: 24.8,
+        pointsLine: 23.5,
+        overPointsProb: 56.8,
+        underPointsProb: 43.2,
+        projected3pm: 0.2,
+        threePointersLine: 0.5,
+        over3pmProb: 24,
+        under3pmProb: 76
+      }
+    ]
+  },
+  jazz: {
+    id: 16,
+    name: "Utah Jazz",
+    shortName: "UTA Jazz",
+    city: "Salt Lake City",
+    logo: "https://media.api-sports.io/basketball/teams/158.png",
+    conference: "Oeste",
+    division: "Northwest",
+    wins: 30,
+    losses: 37,
+    streak: "L2",
+    pace: 101.4,
+    offensiveRating: 115.1,
+    defensiveRating: 119.5,
+    netRating: -4.4,
+    threePointAttemptRate: 0.428,
+    threePointPct: 36.4,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "markkanen",
+        name: "Lauri Markkanen",
+        team: "Utah Jazz",
+        position: "PF",
+        seasonPpg: 23.2,
+        season3pm: 3.2,
+        seasonApg: 2,
+        seasonRpg: 8.2,
+        projectedMinutes: 34,
+        usageRate: 27.2,
+        projectedPoints: 23.9,
+        pointsLine: 22.5,
+        overPointsProb: 57.5,
+        underPointsProb: 42.5,
+        projected3pm: 3.4,
+        threePointersLine: 2.5,
+        over3pmProb: 61.2,
+        under3pmProb: 38.8
+      }
+    ]
+  },
+  hornets: {
+    id: 17,
+    name: "Charlotte Hornets",
+    shortName: "CHA Hornets",
+    city: "Charlotte",
+    logo: "https://media.api-sports.io/basketball/teams/134.png",
+    conference: "Este",
+    division: "Southeast",
+    wins: 25,
+    losses: 42,
+    streak: "L1",
+    pace: 99.6,
+    offensiveRating: 111.8,
+    defensiveRating: 118.9,
+    netRating: -7.1,
+    threePointAttemptRate: 0.418,
+    threePointPct: 35.8,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "lamelo",
+        name: "LaMelo Ball",
+        team: "Charlotte Hornets",
+        position: "PG",
+        seasonPpg: 24.1,
+        season3pm: 3.3,
+        seasonApg: 8.2,
+        seasonRpg: 5.3,
+        projectedMinutes: 34,
+        usageRate: 31,
+        projectedPoints: 24.6,
+        pointsLine: 23.5,
+        overPointsProb: 55.8,
+        underPointsProb: 44.2,
+        projected3pm: 3.5,
+        threePointersLine: 3.5,
+        over3pmProb: 53.4,
+        under3pmProb: 46.6
+      }
+    ]
+  },
+  nets: {
+    id: 18,
+    name: "Brooklyn Nets",
+    shortName: "BKN Nets",
+    city: "Brooklyn",
+    logo: "https://media.api-sports.io/basketball/teams/132.png",
+    conference: "Este",
+    division: "Atlantic",
+    wins: 28,
+    losses: 39,
+    streak: "W1",
+    pace: 98.2,
+    offensiveRating: 112.9,
+    defensiveRating: 116.8,
+    netRating: -3.9,
+    threePointAttemptRate: 0.422,
+    threePointPct: 36.2,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "camthomas",
+        name: "Cam Thomas",
+        team: "Brooklyn Nets",
+        position: "SG",
+        seasonPpg: 22.8,
+        season3pm: 2.3,
+        seasonApg: 3.1,
+        seasonRpg: 3.4,
+        projectedMinutes: 33,
+        usageRate: 30.5,
+        projectedPoints: 23.5,
+        pointsLine: 22.5,
+        overPointsProb: 54.9,
+        underPointsProb: 45.1,
+        projected3pm: 2.4,
+        threePointersLine: 2.5,
+        over3pmProb: 48.9,
+        under3pmProb: 51.1
+      }
+    ]
+  },
+  blazers: {
+    id: 19,
+    name: "Portland Trail Blazers",
+    shortName: "POR Blazers",
+    city: "Portland",
+    logo: "https://media.api-sports.io/basketball/teams/156.png",
+    conference: "Oeste",
+    division: "Northwest",
+    wins: 21,
+    losses: 61,
+    streak: "L2",
+    pace: 98.7,
+    offensiveRating: 108.6,
+    defensiveRating: 116.8,
+    netRating: -8.2,
+    threePointAttemptRate: 0.382,
+    threePointPct: 34.5,
+    restDays: 2,
+    keyPlayers: [
+      {
+        id: "grant",
+        name: "Jerami Grant",
+        team: "Portland Trail Blazers",
+        position: "PF",
+        seasonPpg: 21,
+        season3pm: 2.1,
+        seasonApg: 2.8,
+        seasonRpg: 3.5,
+        projectedMinutes: 34,
+        usageRate: 25.4,
+        projectedPoints: 21.5,
+        pointsLine: 20.5,
+        overPointsProb: 53.4,
+        underPointsProb: 46.6,
+        projected3pm: 2.2,
+        threePointersLine: 2.5,
+        over3pmProb: 47.1,
+        under3pmProb: 52.9
+      },
+      {
+        id: "simons",
+        name: "Anfernee Simons",
+        team: "Portland Trail Blazers",
+        position: "SG",
+        seasonPpg: 22.6,
+        season3pm: 3.4,
+        seasonApg: 5.5,
+        seasonRpg: 3.6,
+        projectedMinutes: 34,
+        usageRate: 28.2,
+        projectedPoints: 23,
+        pointsLine: 22.5,
+        overPointsProb: 54.1,
+        underPointsProb: 45.9,
+        projected3pm: 3.3,
+        threePointersLine: 3.5,
+        over3pmProb: 49.2,
+        under3pmProb: 50.8
+      }
+    ]
+  },
+  sixers: {
+    id: 20,
+    name: "Philadelphia 76ers",
+    shortName: "PHI 76ers",
+    city: "Philadelphia",
+    logo: "https://media.api-sports.io/basketball/teams/152.png",
+    conference: "Este",
+    division: "Atlantic",
+    wins: 47,
+    losses: 35,
+    streak: "W2",
+    pace: 98.2,
+    offensiveRating: 116.5,
+    defensiveRating: 113.2,
+    netRating: 3.3,
+    threePointAttemptRate: 0.384,
+    threePointPct: 36.8,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "embiid",
+        name: "Joel Embiid",
+        team: "Philadelphia 76ers",
+        position: "C",
+        seasonPpg: 34.7,
+        season3pm: 1.4,
+        seasonApg: 5.6,
+        seasonRpg: 11,
+        projectedMinutes: 34,
+        usageRate: 38.2,
+        projectedPoints: 33.5,
+        pointsLine: 32.5,
+        overPointsProb: 56.8,
+        underPointsProb: 43.2,
+        projected3pm: 1.5,
+        threePointersLine: 1.5,
+        over3pmProb: 47.8,
+        under3pmProb: 52.2
+      },
+      {
+        id: "maxey",
+        name: "Tyrese Maxey",
+        team: "Philadelphia 76ers",
+        position: "PG",
+        seasonPpg: 25.9,
+        season3pm: 3,
+        seasonApg: 6.2,
+        seasonRpg: 3.7,
+        projectedMinutes: 37,
+        usageRate: 28,
+        projectedPoints: 26.4,
+        pointsLine: 25.5,
+        overPointsProb: 55.2,
+        underPointsProb: 44.8,
+        projected3pm: 3.1,
+        threePointersLine: 2.5,
+        over3pmProb: 57.4,
+        under3pmProb: 42.6
+      }
+    ]
+  },
+  cavaliers: {
+    id: 21,
+    name: "Cleveland Cavaliers",
+    shortName: "CLE Cavaliers",
+    city: "Cleveland",
+    logo: "https://media.api-sports.io/basketball/teams/136.png",
+    conference: "Este",
+    division: "Central",
+    wins: 48,
+    losses: 34,
+    streak: "W1",
+    pace: 97.6,
+    offensiveRating: 115.2,
+    defensiveRating: 111,
+    netRating: 4.2,
+    threePointAttemptRate: 0.412,
+    threePointPct: 36.7,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "mitchell",
+        name: "Donovan Mitchell",
+        team: "Cleveland Cavaliers",
+        position: "SG",
+        seasonPpg: 26.6,
+        season3pm: 3.3,
+        seasonApg: 6.1,
+        seasonRpg: 5.1,
+        projectedMinutes: 35,
+        usageRate: 31.5,
+        projectedPoints: 27.2,
+        pointsLine: 26.5,
+        overPointsProb: 56,
+        underPointsProb: 44,
+        projected3pm: 3.4,
+        threePointersLine: 3.5,
+        over3pmProb: 52.6,
+        under3pmProb: 47.4
+      },
+      {
+        id: "garland",
+        name: "Darius Garland",
+        team: "Cleveland Cavaliers",
+        position: "PG",
+        seasonPpg: 18,
+        season3pm: 2.3,
+        seasonApg: 6.5,
+        seasonRpg: 2.7,
+        projectedMinutes: 33,
+        usageRate: 24.8,
+        projectedPoints: 18.5,
+        pointsLine: 17.5,
+        overPointsProb: 52.4,
+        underPointsProb: 47.6,
+        projected3pm: 2.4,
+        threePointersLine: 2.5,
+        over3pmProb: 48.9,
+        under3pmProb: 51.1
+      }
+    ]
+  },
+  heat: {
+    id: 22,
+    name: "Miami Heat",
+    shortName: "MIA Heat",
+    city: "Miami",
+    logo: "https://media.api-sports.io/basketball/teams/146.png",
+    conference: "Este",
+    division: "Southeast",
+    wins: 46,
+    losses: 36,
+    streak: "W2",
+    pace: 96.8,
+    offensiveRating: 113.8,
+    defensiveRating: 111.5,
+    netRating: 2.3,
+    threePointAttemptRate: 0.385,
+    threePointPct: 37,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "butler",
+        name: "Jimmy Butler",
+        team: "Miami Heat",
+        position: "SF",
+        seasonPpg: 20.8,
+        season3pm: 1,
+        seasonApg: 5,
+        seasonRpg: 5.3,
+        projectedMinutes: 34,
+        usageRate: 25,
+        projectedPoints: 21.4,
+        pointsLine: 20.5,
+        overPointsProb: 54,
+        underPointsProb: 46,
+        projected3pm: 1.1,
+        threePointersLine: 0.5,
+        over3pmProb: 59.2,
+        under3pmProb: 40.8
+      },
+      {
+        id: "herro",
+        name: "Tyler Herro",
+        team: "Miami Heat",
+        position: "SG",
+        seasonPpg: 20.8,
+        season3pm: 3.1,
+        seasonApg: 4.5,
+        seasonRpg: 5.3,
+        projectedMinutes: 33,
+        usageRate: 27.5,
+        projectedPoints: 21,
+        pointsLine: 20.5,
+        overPointsProb: 53.5,
+        underPointsProb: 46.5,
+        projected3pm: 3.2,
+        threePointersLine: 2.5,
+        over3pmProb: 58.4,
+        under3pmProb: 41.6
+      }
+    ]
+  },
+  hawks: {
+    id: 23,
+    name: "Atlanta Hawks",
+    shortName: "ATL Hawks",
+    city: "Atlanta",
+    logo: "https://media.api-sports.io/basketball/teams/132.png",
+    conference: "Este",
+    division: "Southeast",
+    wins: 36,
+    losses: 46,
+    streak: "L1",
+    pace: 101.5,
+    offensiveRating: 116.4,
+    defensiveRating: 118.2,
+    netRating: -1.8,
+    threePointAttemptRate: 0.415,
+    threePointPct: 36.4,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "trae",
+        name: "Trae Young",
+        team: "Atlanta Hawks",
+        position: "PG",
+        seasonPpg: 25.7,
+        season3pm: 3.2,
+        seasonApg: 10.8,
+        seasonRpg: 2.8,
+        projectedMinutes: 36,
+        usageRate: 31.8,
+        projectedPoints: 26.5,
+        pointsLine: 25.5,
+        overPointsProb: 56.5,
+        underPointsProb: 43.5,
+        projected3pm: 3.3,
+        threePointersLine: 2.5,
+        over3pmProb: 59.5,
+        under3pmProb: 40.5
+      },
+      {
+        id: "bogdanovic",
+        name: "Bogdan Bogdanovi\u0107",
+        team: "Atlanta Hawks",
+        position: "SG",
+        seasonPpg: 16.9,
+        season3pm: 3,
+        seasonApg: 3.1,
+        seasonRpg: 3.4,
+        projectedMinutes: 30,
+        usageRate: 22,
+        projectedPoints: 17.2,
+        pointsLine: 16.5,
+        overPointsProb: 53,
+        underPointsProb: 47,
+        projected3pm: 3.1,
+        threePointersLine: 2.5,
+        over3pmProb: 56.8,
+        under3pmProb: 43.2
+      }
+    ]
+  },
+  kings: {
+    id: 24,
+    name: "Sacramento Kings",
+    shortName: "SAC Kings",
+    city: "Sacramento",
+    logo: "https://media.api-sports.io/basketball/teams/154.png",
+    conference: "Oeste",
+    division: "Pacific",
+    wins: 46,
+    losses: 36,
+    streak: "W1",
+    pace: 100.2,
+    offensiveRating: 116.8,
+    defensiveRating: 115,
+    netRating: 1.8,
+    threePointAttemptRate: 0.435,
+    threePointPct: 36.6,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "fox",
+        name: "De'Aaron Fox",
+        team: "Sacramento Kings",
+        position: "PG",
+        seasonPpg: 26.6,
+        season3pm: 2.7,
+        seasonApg: 5.6,
+        seasonRpg: 4.6,
+        projectedMinutes: 36,
+        usageRate: 30.5,
+        projectedPoints: 27,
+        pointsLine: 26.5,
+        overPointsProb: 55,
+        underPointsProb: 45,
+        projected3pm: 2.8,
+        threePointersLine: 2.5,
+        over3pmProb: 54,
+        under3pmProb: 46
+      },
+      {
+        id: "sabonis",
+        name: "Domantas Sabonis",
+        team: "Sacramento Kings",
+        position: "C",
+        seasonPpg: 19.4,
+        season3pm: 0.4,
+        seasonApg: 8.2,
+        seasonRpg: 13.7,
+        projectedMinutes: 35,
+        usageRate: 22.4,
+        projectedPoints: 20,
+        pointsLine: 19.5,
+        overPointsProb: 53.8,
+        underPointsProb: 46.2,
+        projected3pm: 0.4,
+        threePointersLine: 0.5,
+        over3pmProb: 36.5,
+        under3pmProb: 63.5
+      }
+    ]
+  },
+  spurs: {
+    id: 25,
+    name: "San Antonio Spurs",
+    shortName: "SAS Spurs",
+    city: "San Antonio",
+    logo: "https://media.api-sports.io/basketball/teams/155.png",
+    conference: "Oeste",
+    division: "Southwest",
+    wins: 22,
+    losses: 60,
+    streak: "W1",
+    pace: 101.4,
+    offensiveRating: 109.8,
+    defensiveRating: 115.6,
+    netRating: -5.8,
+    threePointAttemptRate: 0.405,
+    threePointPct: 34.7,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "wemby",
+        name: "Victor Wembanyama",
+        team: "San Antonio Spurs",
+        position: "C",
+        seasonPpg: 21.4,
+        season3pm: 1.8,
+        seasonApg: 3.9,
+        seasonRpg: 10.6,
+        projectedMinutes: 32,
+        usageRate: 32.2,
+        projectedPoints: 22.8,
+        pointsLine: 21.5,
+        overPointsProb: 56.2,
+        underPointsProb: 43.8,
+        projected3pm: 2,
+        threePointersLine: 1.5,
+        over3pmProb: 55.4,
+        under3pmProb: 44.6
+      },
+      {
+        id: "vassell",
+        name: "Devin Vassell",
+        team: "San Antonio Spurs",
+        position: "SG",
+        seasonPpg: 19.5,
+        season3pm: 2.4,
+        seasonApg: 4.1,
+        seasonRpg: 3.8,
+        projectedMinutes: 33,
+        usageRate: 24,
+        projectedPoints: 19.8,
+        pointsLine: 18.5,
+        overPointsProb: 53.5,
+        underPointsProb: 46.5,
+        projected3pm: 2.5,
+        threePointersLine: 2.5,
+        over3pmProb: 50.8,
+        under3pmProb: 49.2
+      }
+    ]
+  },
+  clippers: {
+    id: 26,
+    name: "LA Clippers",
+    shortName: "LAC Clippers",
+    city: "Los Angeles",
+    logo: "https://media.api-sports.io/basketball/teams/144.png",
+    conference: "Oeste",
+    division: "Pacific",
+    wins: 51,
+    losses: 31,
+    streak: "W2",
+    pace: 97.8,
+    offensiveRating: 117.9,
+    defensiveRating: 112.1,
+    netRating: 5.8,
+    threePointAttemptRate: 0.388,
+    threePointPct: 38.1,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "kawhi",
+        name: "Kawhi Leonard",
+        team: "LA Clippers",
+        position: "SF",
+        seasonPpg: 23.7,
+        season3pm: 2.1,
+        seasonApg: 3.6,
+        seasonRpg: 6.1,
+        projectedMinutes: 34,
+        usageRate: 26.5,
+        projectedPoints: 24.2,
+        pointsLine: 23.5,
+        overPointsProb: 55,
+        underPointsProb: 45,
+        projected3pm: 2.2,
+        threePointersLine: 2.5,
+        over3pmProb: 47.8,
+        under3pmProb: 52.2
+      },
+      {
+        id: "harden",
+        name: "James Harden",
+        team: "LA Clippers",
+        position: "PG",
+        seasonPpg: 16.6,
+        season3pm: 2.6,
+        seasonApg: 8.5,
+        seasonRpg: 5.1,
+        projectedMinutes: 34,
+        usageRate: 21,
+        projectedPoints: 17.5,
+        pointsLine: 16.5,
+        overPointsProb: 54,
+        underPointsProb: 46,
+        projected3pm: 2.7,
+        threePointersLine: 2.5,
+        over3pmProb: 53.5,
+        under3pmProb: 46.5
+      }
+    ]
+  },
+  rockets: {
+    id: 27,
+    name: "Houston Rockets",
+    shortName: "HOU Rockets",
+    city: "Houston",
+    logo: "https://media.api-sports.io/basketball/teams/142.png",
+    conference: "Oeste",
+    division: "Southwest",
+    wins: 41,
+    losses: 41,
+    streak: "W1",
+    pace: 99.2,
+    offensiveRating: 113.7,
+    defensiveRating: 112.8,
+    netRating: 0.9,
+    threePointAttemptRate: 0.402,
+    threePointPct: 35.2,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "sengun",
+        name: "Alperen \u015Eeng\xFCn",
+        team: "Houston Rockets",
+        position: "C",
+        seasonPpg: 21.1,
+        season3pm: 0.5,
+        seasonApg: 5,
+        seasonRpg: 9.3,
+        projectedMinutes: 33,
+        usageRate: 27.5,
+        projectedPoints: 21.8,
+        pointsLine: 20.5,
+        overPointsProb: 55.4,
+        underPointsProb: 44.6,
+        projected3pm: 0.6,
+        threePointersLine: 0.5,
+        over3pmProb: 42,
+        under3pmProb: 58
+      },
+      {
+        id: "green",
+        name: "Jalen Green",
+        team: "Houston Rockets",
+        position: "SG",
+        seasonPpg: 19.6,
+        season3pm: 2.5,
+        seasonApg: 3.5,
+        seasonRpg: 5.2,
+        projectedMinutes: 32,
+        usageRate: 26.8,
+        projectedPoints: 20.2,
+        pointsLine: 19.5,
+        overPointsProb: 53.2,
+        underPointsProb: 46.8,
+        projected3pm: 2.6,
+        threePointersLine: 2.5,
+        over3pmProb: 51.5,
+        under3pmProb: 48.5
+      }
+    ]
+  },
+  wizards: {
+    id: 28,
+    name: "Washington Wizards",
+    shortName: "WAS Wizards",
+    city: "Washington",
+    logo: "https://media.api-sports.io/basketball/teams/158.png",
+    conference: "Este",
+    division: "Southeast",
+    wins: 15,
+    losses: 67,
+    streak: "L3",
+    pace: 102.8,
+    offensiveRating: 110.2,
+    defensiveRating: 118.9,
+    netRating: -8.7,
+    threePointAttemptRate: 0.41,
+    threePointPct: 34.8,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "poole",
+        name: "Jordan Poole",
+        team: "Washington Wizards",
+        position: "SG",
+        seasonPpg: 17.4,
+        season3pm: 2.4,
+        seasonApg: 4.4,
+        seasonRpg: 2.7,
+        projectedMinutes: 30,
+        usageRate: 27,
+        projectedPoints: 18.2,
+        pointsLine: 17.5,
+        overPointsProb: 52.8,
+        underPointsProb: 47.2,
+        projected3pm: 2.5,
+        threePointersLine: 2.5,
+        over3pmProb: 50.2,
+        under3pmProb: 49.8
+      },
+      {
+        id: "kuzma",
+        name: "Kyle Kuzma",
+        team: "Washington Wizards",
+        position: "PF",
+        seasonPpg: 22.2,
+        season3pm: 2.2,
+        seasonApg: 4.2,
+        seasonRpg: 6.6,
+        projectedMinutes: 33,
+        usageRate: 29.5,
+        projectedPoints: 22.8,
+        pointsLine: 21.5,
+        overPointsProb: 54.6,
+        underPointsProb: 45.4,
+        projected3pm: 2.3,
+        threePointersLine: 2.5,
+        over3pmProb: 47.5,
+        under3pmProb: 52.5
+      }
+    ]
+  },
+  raptors: {
+    id: 29,
+    name: "Toronto Raptors",
+    shortName: "TOR Raptors",
+    city: "Toronto",
+    logo: "https://media.api-sports.io/basketball/teams/157.png",
+    conference: "Este",
+    division: "Atlantic",
+    wins: 25,
+    losses: 57,
+    streak: "L2",
+    pace: 99.4,
+    offensiveRating: 112,
+    defensiveRating: 116.4,
+    netRating: -4.4,
+    threePointAttemptRate: 0.38,
+    threePointPct: 34.7,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "barnes",
+        name: "Scottie Barnes",
+        team: "Toronto Raptors",
+        position: "SF",
+        seasonPpg: 19.9,
+        season3pm: 1.9,
+        seasonApg: 6.1,
+        seasonRpg: 8.2,
+        projectedMinutes: 35,
+        usageRate: 25.4,
+        projectedPoints: 20.5,
+        pointsLine: 19.5,
+        overPointsProb: 54,
+        underPointsProb: 46,
+        projected3pm: 2,
+        threePointersLine: 1.5,
+        over3pmProb: 56,
+        under3pmProb: 44
+      },
+      {
+        id: "barrett",
+        name: "RJ Barrett",
+        team: "Toronto Raptors",
+        position: "SG",
+        seasonPpg: 21.8,
+        season3pm: 1.6,
+        seasonApg: 4.1,
+        seasonRpg: 6.4,
+        projectedMinutes: 34,
+        usageRate: 26.2,
+        projectedPoints: 22.1,
+        pointsLine: 21.5,
+        overPointsProb: 53,
+        underPointsProb: 47,
+        projected3pm: 1.7,
+        threePointersLine: 1.5,
+        over3pmProb: 51,
+        under3pmProb: 49
+      }
+    ]
+  },
+  pistons: {
+    id: 30,
+    name: "Detroit Pistons",
+    shortName: "DET Pistons",
+    city: "Detroit",
+    logo: "https://media.api-sports.io/basketball/teams/139.png",
+    conference: "Este",
+    division: "Central",
+    wins: 14,
+    losses: 68,
+    streak: "L1",
+    pace: 100.5,
+    offensiveRating: 110.1,
+    defensiveRating: 118,
+    netRating: -7.9,
+    threePointAttemptRate: 0.37,
+    threePointPct: 34.8,
+    restDays: 1,
+    keyPlayers: [
+      {
+        id: "cunningham",
+        name: "Cade Cunningham",
+        team: "Detroit Pistons",
+        position: "PG",
+        seasonPpg: 22.7,
+        season3pm: 1.9,
+        seasonApg: 7.5,
+        seasonRpg: 4.3,
+        projectedMinutes: 34,
+        usageRate: 30,
+        projectedPoints: 23.4,
+        pointsLine: 22.5,
+        overPointsProb: 55.2,
+        underPointsProb: 44.8,
+        projected3pm: 2,
+        threePointersLine: 1.5,
+        over3pmProb: 56.5,
+        under3pmProb: 43.5
+      },
+      {
+        id: "ivey",
+        name: "Jaden Ivey",
+        team: "Detroit Pistons",
+        position: "SG",
+        seasonPpg: 15.4,
+        season3pm: 1.6,
+        seasonApg: 3.8,
+        seasonRpg: 3.4,
+        projectedMinutes: 29,
+        usageRate: 24,
+        projectedPoints: 16,
+        pointsLine: 15.5,
+        overPointsProb: 52.4,
+        underPointsProb: 47.6,
+        projected3pm: 1.7,
+        threePointersLine: 1.5,
+        over3pmProb: 50.5,
+        under3pmProb: 49.5
+      }
+    ]
+  }
+};
+function resolveNBATeam(comp, leagueName = "NBA", overrideRecord) {
+  const team = comp?.team || {};
+  const dispName = (team.displayName || "").toLowerCase().trim();
+  const name = (team.name || "").toLowerCase().trim();
+  const abbr = (team.abbreviation || "").toLowerCase().trim();
+  const isStrictNBA = !leagueName || leagueName.toUpperCase() === "NBA";
+  const parsedOverride = parseWinLossSummary(overrideRecord);
+  if (isStrictNBA) {
+    for (const key of Object.keys(NBA_TEAMS)) {
+      const t = NBA_TEAMS[key];
+      const tName = t.name.toLowerCase();
+      if (dispName && tName === dispName || name && name.length >= 4 && tName.endsWith(name) || abbr === key || key === name || key === "sixers" && (name.includes("76ers") || dispName.includes("76ers") || abbr === "phi") || key === "cavaliers" && (name.includes("cavs") || dispName.includes("cavaliers") || abbr === "cle") || key === "clippers" && (abbr === "lac" || dispName.includes("clippers")) || key === "warriors" && (abbr === "gsw" || dispName === "golden state warriors") || key === "lakers" && (abbr === "lal" || dispName.includes("lakers")) || key === "spurs" && (abbr === "sas" || dispName.includes("spurs")) || key === "pelicans" && (abbr === "nop" || dispName.includes("pelicans")) || key === "thunder" && (abbr === "okc" || dispName.includes("thunder")) || key === "hawks" && (abbr === "atl" || dispName === "atlanta hawks") || key === "knicks" && (abbr === "nyk" || dispName.includes("knicks")) || key === "nets" && (abbr === "bkn" || dispName.includes("brooklyn nets")) || key === "celtics" && (abbr === "bos" || dispName.includes("celtics")) || key === "heat" && (abbr === "mia" || dispName === "miami heat") || key === "bucks" && (abbr === "mil" || dispName.includes("bucks")) || key === "bulls" && (abbr === "chi" || dispName === "chicago bulls") || key === "mavericks" && (abbr === "dal" || dispName.includes("mavericks")) || key === "nuggets" && (abbr === "den" || dispName.includes("nuggets")) || key === "rockets" && (abbr === "hou" || dispName.includes("rockets")) || key === "pacers" && (abbr === "ind" || dispName.includes("pacers")) || key === "grizzlies" && (abbr === "mem" || dispName.includes("grizzlies")) || key === "timberwolves" && (abbr === "min" || dispName.includes("timberwolves")) || key === "magic" && (abbr === "orl" || dispName.includes("orlando magic")) || key === "suns" && (abbr === "phx" || dispName.includes("phoenix suns")) || key === "kings" && (abbr === "sac" || dispName.includes("sacramento kings")) || key === "raptors" && (abbr === "tor" || dispName.includes("raptors")) || key === "jazz" && (abbr === "uta" || dispName.includes("utah jazz")) || key === "wizards" && (abbr === "was" || dispName.includes("wizards")) || key === "hornets" && (abbr === "cha" || dispName.includes("hornets")) || key === "pistons" && (abbr === "det" || dispName.includes("pistons")) || key === "blazers" && (abbr === "por" || dispName.includes("trail blazers") || dispName.includes("blazers"))) {
+        const recordSummary2 = comp?.records?.find((r) => r.type === "total")?.summary || `${t.wins}-${t.losses}`;
+        const [rawW2, rawL2] = recordSummary2.split("-").map((v) => parseInt(v, 10));
+        const finalWins = parsedOverride.wins !== void 0 ? parsedOverride.wins : !isNaN(rawW2) ? rawW2 : t.wins;
+        const finalLosses = parsedOverride.losses !== void 0 ? parsedOverride.losses : !isNaN(rawL2) ? rawL2 : t.losses;
+        const totalGames2 = finalWins + finalLosses;
+        let calibratedOff = t.offensiveRating;
+        let calibratedDef = t.defensiveRating;
+        let calibratedNet = t.netRating;
+        if (totalGames2 >= 5) {
+          const winPct = finalWins / totalGames2;
+          const currentSeasonNet = (winPct - 0.5) * 28;
+          const seasonWeight = Math.min(0.85, totalGames2 / 25);
+          const blendedNet = t.netRating * (1 - seasonWeight) + currentSeasonNet * seasonWeight;
+          const netShift = blendedNet - t.netRating;
+          calibratedOff = Math.max(103, Math.min(124, Number((t.offensiveRating + netShift * 0.52).toFixed(1))));
+          calibratedDef = Math.max(103, Math.min(124, Number((t.defensiveRating - netShift * 0.48).toFixed(1))));
+          calibratedNet = Number((calibratedOff - calibratedDef).toFixed(1));
+        }
+        const foundRoster2 = findNBARosterForTeam(dispName) || findNBARosterForTeam(name) || findNBARosterForTeam(key);
+        const enrichedKeyPlayers = foundRoster2 ? buildKeyPlayersFromRoster(foundRoster2, t.name) : t.keyPlayers;
+        return {
+          ...t,
+          logo: team.logo || t.logo,
+          wins: finalWins,
+          losses: finalLosses,
+          offensiveRating: calibratedOff,
+          defensiveRating: calibratedDef,
+          netRating: calibratedNet,
+          keyPlayers: enrichedKeyPlayers && enrichedKeyPlayers.length > 0 ? enrichedKeyPlayers : t.keyPlayers
+        };
+      }
+    }
+  }
+  const recordSummary = comp?.records?.find((r) => r.type === "total")?.summary || "0-0";
+  const [rawW, rawL] = recordSummary.split("-").map((v) => parseInt(v, 10) || 0);
+  const wins = parsedOverride.wins !== void 0 ? parsedOverride.wins : rawW;
+  const losses = parsedOverride.losses !== void 0 ? parsedOverride.losses : rawL;
+  const totalGames = wins + losses;
+  let offRtg = 114.2;
+  let defRtg = 113.8;
+  if (totalGames >= 5) {
+    const shift = (wins / totalGames - 0.5) * 14;
+    offRtg = Math.max(98, Math.min(122, Number((114.2 + shift * 0.52).toFixed(1))));
+    defRtg = Math.max(98, Math.min(122, Number((113.8 - shift * 0.48).toFixed(1))));
+  }
+  const netRtg = Number((offRtg - defRtg).toFixed(1));
+  const fullTeamName = team.displayName || team.name || "Equipo Baloncesto";
+  const shortTeamName = team.shortDisplayName || team.name || team.abbreviation || fullTeamName;
+  const foundRoster = findNBARosterForTeam(fullTeamName) || findNBARosterForTeam(shortTeamName) || findNBARosterForTeam(abbr);
+  const keyPlayers = foundRoster ? buildKeyPlayersFromRoster(foundRoster, fullTeamName) : [
+    {
+      id: `player-${team.id || "1"}`,
+      name: shortTeamName,
+      team: fullTeamName,
+      position: "PG",
+      seasonPpg: 20.5,
+      season3pm: 2.4,
+      seasonApg: 5,
+      seasonRpg: 4.6,
+      projectedMinutes: 33,
+      usageRate: 27.5,
+      projectedPoints: 21,
+      pointsLine: 20.5,
+      overPointsProb: 52.5,
+      underPointsProb: 47.5,
+      projected3pm: 2.5,
+      threePointersLine: 2.5,
+      over3pmProb: 51,
+      under3pmProb: 49
+    }
+  ];
+  return {
+    id: parseInt(team.id, 10) || Math.floor(Math.random() * 1e3) + 100,
+    name: fullTeamName,
+    shortName: shortTeamName,
+    city: team.location || "USA",
+    logo: team.logo || "https://media.api-sports.io/basketball/teams/133.png",
+    conference: "Oeste",
+    division: leagueName || "Baloncesto",
+    wins: wins || 0,
+    losses: losses || 0,
+    streak: wins > losses ? "W1" : "L1",
+    pace: 99.5,
+    offensiveRating: offRtg,
+    defensiveRating: defRtg,
+    netRating: netRtg,
+    threePointAttemptRate: 0.41,
+    threePointPct: 36.5,
+    restDays: 1,
+    keyPlayers
+  };
+}
+function buildKeyPlayersFromRoster(roster, fullTeamName) {
+  if (!roster) return [];
+  const startersProps = (roster.starters || []).map((p) => ({
+    id: p.id,
+    name: p.name,
+    team: fullTeamName,
+    position: p.position || "PG",
+    seasonPpg: p.ppg,
+    season3pm: p.threePm,
+    seasonApg: p.apg,
+    seasonRpg: p.rpg,
+    projectedMinutes: 34,
+    usageRate: 26,
+    projectedPoints: p.ppg,
+    pointsLine: Math.floor(p.ppg) + 0.5,
+    overPointsProb: 53.5,
+    underPointsProb: 46.5,
+    projected3pm: p.threePm,
+    threePointersLine: Math.floor(p.threePm) + 0.5,
+    over3pmProb: 51.5,
+    under3pmProb: 48.5
+  }));
+  const benchProps = (roster.bench || []).slice(0, 3).map((p) => ({
+    id: p.id,
+    name: p.name,
+    team: fullTeamName,
+    position: p.position || "SG",
+    seasonPpg: p.ppg,
+    season3pm: p.threePm,
+    seasonApg: p.apg,
+    seasonRpg: p.rpg,
+    projectedMinutes: 22,
+    usageRate: 18,
+    projectedPoints: p.ppg,
+    pointsLine: Math.floor(p.ppg) + 0.5,
+    overPointsProb: 51,
+    underPointsProb: 49,
+    projected3pm: p.threePm,
+    threePointersLine: Math.floor(p.threePm) + 0.5,
+    over3pmProb: 50,
+    under3pmProb: 50
+  }));
+  return [...startersProps, ...benchProps];
+}
+function convertESPNEventToNBAMatch(ev, dateStr) {
+  try {
+    const comp = ev.competitions?.[0];
+    if (!comp) return null;
+    if (ev.date && dateStr) {
+      const evMs = new Date(ev.date).getTime();
+      const targetMs = (/* @__PURE__ */ new Date(`${dateStr}T12:00:00-05:00`)).getTime();
+      if (!isNaN(evMs) && !isNaN(targetMs) && Math.abs(evMs - targetMs) > 36 * 60 * 60 * 1e3) {
+        return null;
+      }
+    }
+    const homeComp = comp.competitors?.find((c) => c.homeAway === "home");
+    const awayComp = comp.competitors?.find((c) => c.homeAway === "away");
+    if (!homeComp || !awayComp) return null;
+    const leagueMeta = ev._sportstatsLeague || {
+      name: "NBA",
+      country: "Estados Unidos"
+    };
+    const snap = ev._preMatchSnapshot;
+    const homeTeam = resolveNBATeam(homeComp, leagueMeta.name, snap?.homeRecord);
+    const awayTeam = resolveNBATeam(awayComp, leagueMeta.name, snap?.awayRecord);
+    const matchDate = new Date(ev.date);
+    const userTz = getUserTimeZone();
+    let timeStr = "19:00";
+    try {
+      timeStr = new Intl.DateTimeFormat("es-CO", {
+        timeZone: userTz,
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false
+      }).format(matchDate);
+    } catch {
+      timeStr = new Intl.DateTimeFormat("es-CO", {
+        timeZone: "America/Bogota",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false
+      }).format(matchDate);
+    }
+    const state = ev.status?.type?.state;
+    const statusDesc = (ev.status?.type?.description || "").toLowerCase();
+    let status = "SCHEDULED";
+    if (state === "in") {
+      status = "IN_PLAY";
+    } else if (state === "post" || statusDesc.includes("final")) {
+      status = "FINISHED";
+    } else {
+      status = "SCHEDULED";
+    }
+    const homeScoreNum = parseInt(homeComp.score || "0", 10);
+    const awayScoreNum = parseInt(awayComp.score || "0", 10);
+    const period = ev.status?.period || 1;
+    let livePeriod = "Q1";
+    if (statusDesc.includes("half")) {
+      livePeriod = "HT";
+    } else if (period === 1) livePeriod = "Q1";
+    else if (period === 2) livePeriod = "Q2";
+    else if (period === 3) livePeriod = "Q3";
+    else if (period === 4) livePeriod = "Q4";
+    else if (period > 4) livePeriod = "OT";
+    const liveClock = ev.status?.displayClock || "0:00";
+    const homeLines = Array.isArray(homeComp.linescores) ? homeComp.linescores : [];
+    const awayLines = Array.isArray(awayComp.linescores) ? awayComp.linescores : [];
+    const quarters = {
+      q1: {
+        home: homeLines[0]?.value ?? 0,
+        away: awayLines[0]?.value ?? 0,
+        isCompleted: period > 1 || status === "FINISHED",
+        isCurrent: status === "IN_PLAY" && period === 1
+      },
+      q2: {
+        home: homeLines[1]?.value ?? 0,
+        away: awayLines[1]?.value ?? 0,
+        isCompleted: period > 2 || status === "FINISHED",
+        isCurrent: status === "IN_PLAY" && period === 2
+      },
+      q3: {
+        home: homeLines[2]?.value ?? 0,
+        away: awayLines[2]?.value ?? 0,
+        isCompleted: period > 3 || status === "FINISHED",
+        isCurrent: status === "IN_PLAY" && period === 3
+      },
+      q4: {
+        home: homeLines[3]?.value ?? 0,
+        away: awayLines[3]?.value ?? 0,
+        isCompleted: period > 4 || status === "FINISHED" && period <= 4,
+        isCurrent: status === "IN_PLAY" && period === 4
+      },
+      ot: homeLines[4] || awayLines[4] ? {
+        home: homeLines[4]?.value ?? 0,
+        away: awayLines[4]?.value ?? 0,
+        isCompleted: status === "FINISHED",
+        isCurrent: status === "IN_PLAY" && period > 4
+      } : void 0
+    };
+    let liveSituation = void 0;
+    if (status === "IN_PLAY") {
+      const sit = comp.situation;
+      const lastPlay = sit?.lastPlay;
+      const rawText = String(lastPlay?.text || lastPlay?.type?.text || "");
+      const textLower = rawText.toLowerCase();
+      const playTeamId = String(lastPlay?.team?.id || sit?.possession || "");
+      const isHomePlay = playTeamId && String(homeComp.team?.id) === playTeamId ? true : playTeamId && String(awayComp.team?.id) === playTeamId ? false : (homeScoreNum + awayScoreNum) % 2 === 0;
+      const teamSide = isHomePlay ? "HOME" : "AWAY";
+      const activeTeamObj = isHomePlay ? homeTeam : awayTeam;
+      const defaultStar = activeTeamObj.keyPlayers?.[0];
+      const athleteName = lastPlay?.athletesInvolved?.[0]?.displayName || lastPlay?.athletesInvolved?.[0]?.shortName || defaultStar?.name || activeTeamObj.shortName;
+      const athletePos = lastPlay?.athletesInvolved?.[0]?.position?.abbreviation || defaultStar?.position || "PF";
+      const isScoringPlay = Boolean(lastPlay?.scoringPlay);
+      let actionKind = "POSSESSION";
+      let typeLabel = "Circulaci\xF3n en Per\xEDmetro";
+      let statSummary = "Control de posesi\xF3n en vivo";
+      let pointsAdded = 0;
+      if (isScoringPlay && (textLower.includes("three point") || textLower.includes("3-pt") || lastPlay?.scoreValue === 3)) {
+        actionKind = "SCORE_3PT";
+        typeLabel = "3 pt anotado";
+        statSummary = "Triple Anotado (3P)";
+        pointsAdded = 3;
+      } else if (isScoringPlay && (textLower.includes("free throw") || lastPlay?.scoreValue === 1)) {
+        actionKind = "SCORE_FT";
+        typeLabel = "1 pt tiro libre";
+        statSummary = "Tiro Libre Anotado (+1 PT)";
+        pointsAdded = 1;
+      } else if (isScoringPlay && (textLower.includes("makes") || lastPlay?.scoreValue === 2)) {
+        actionKind = "SCORE_2PT";
+        typeLabel = "2 pt anotado";
+        statSummary = "Canasta de Campo (+2 PTS)";
+        pointsAdded = 2;
+      } else if (textLower.includes("turnover") || textLower.includes("steal") || textLower.includes("bad pass")) {
+        actionKind = "TURNOVER";
+        typeLabel = "Recuperaci\xF3n y Transici\xF3n";
+        statSummary = "Defensa activa en duela";
+        pointsAdded = 0;
+      } else if (textLower.includes("rebound")) {
+        actionKind = "REBOUND";
+        typeLabel = "Rebote y Salida";
+        statSummary = "Control de tablero";
+        pointsAdded = 0;
+      } else {
+        actionKind = "POSSESSION";
+        typeLabel = "Circulaci\xF3n T\xE1ctica";
+        statSummary = "Posesi\xF3n activa en duela";
+        pointsAdded = 0;
+      }
+      liveSituation = {
+        id: String(lastPlay?.id || `${ev.id}-${homeScoreNum}-${awayScoreNum}-${liveClock}`),
+        text: rawText || `${athleteName} (${typeLabel})`,
+        typeLabel,
+        actionKind,
+        teamSide,
+        playerName: athleteName,
+        playerPosition: athletePos,
+        statSummary,
+        pointsAdded
+      };
+    }
+    const rawOdds = snap?.odds || comp.odds?.[0];
+    let consensusOdds = void 0;
+    if (rawOdds) {
+      const useCloseFallback = Boolean(snap?.odds) || status === "SCHEDULED";
+      const mlHomeRaw = rawOdds.moneyline?.home?.open?.odds ?? (useCloseFallback ? rawOdds.moneyline?.home?.close?.odds ?? rawOdds.homeTeamOdds?.moneyLine : void 0);
+      const mlAwayRaw = rawOdds.moneyline?.away?.open?.odds ?? (useCloseFallback ? rawOdds.moneyline?.away?.close?.odds ?? rawOdds.awayTeamOdds?.moneyLine : void 0);
+      const mlHome = americanToDecimal(mlHomeRaw);
+      const mlAway = americanToDecimal(mlAwayRaw);
+      const spLine = useCloseFallback ? rawOdds.pointSpread?.home?.open?.line || rawOdds.pointSpread?.home?.close?.line || rawOdds.details || rawOdds.spread : rawOdds.pointSpread?.home?.open?.line;
+      const totLine = useCloseFallback ? rawOdds.total?.over?.open?.line || rawOdds.total?.over?.close?.line || rawOdds.overUnder : rawOdds.total?.over?.open?.line;
+      const oOdds = americanToDecimal(
+        rawOdds.total?.over?.open?.odds ?? (useCloseFallback ? rawOdds.total?.over?.close?.odds : void 0)
+      );
+      const uOdds = americanToDecimal(
+        rawOdds.total?.under?.open?.odds ?? (useCloseFallback ? rawOdds.total?.under?.close?.odds : void 0)
+      );
+      if (mlHome !== void 0 || mlAway !== void 0 || spLine !== void 0 || totLine !== void 0) {
+        consensusOdds = {
+          provider: rawOdds.provider?.name || "DraftKings",
+          homeMoneyline: mlHome,
+          awayMoneyline: mlAway,
+          spread: spLine,
+          total: totLine,
+          overOdds: oOdds,
+          underOdds: uOdds
+        };
+      }
+    }
+    return {
+      id: `nba-espn-${ev.id}`,
+      espnEventId: String(ev.id),
+      homeEspnId: String(homeComp.team?.id || ""),
+      awayEspnId: String(awayComp.team?.id || ""),
+      date: dateStr,
+      time: timeStr,
+      status,
+      league: {
+        id: leagueMeta.name.toLowerCase().replace(/[^a-z0-9]/g, ""),
+        name: leagueMeta.name,
+        country: leagueMeta.country
+      },
+      livePeriod: status === "IN_PLAY" ? livePeriod : void 0,
+      liveClock: status === "IN_PLAY" ? liveClock : void 0,
+      currentScore: {
+        home: homeScoreNum,
+        away: awayScoreNum
+      },
+      quarters,
+      liveSituation,
+      homeTeam,
+      awayTeam,
+      arena: {
+        name: comp.venue?.fullName || `${leagueMeta.name} Arena`,
+        city: comp.venue?.address?.city || homeTeam.city
+      },
+      h2h: {
+        totalMatches: homeTeam.wins + homeTeam.losses > 0 ? 5 : 0,
+        homeWins: homeTeam.wins >= awayTeam.wins ? 3 : 2,
+        awayWins: homeTeam.wins >= awayTeam.wins ? 2 : 3
+      },
+      preMatchLocked: Boolean(snap),
+      preMatchSnapshot: snap ? {
+        capturedAt: snap.capturedAt || Date.now(),
+        homeWins: homeTeam.wins,
+        homeLosses: homeTeam.losses,
+        awayWins: awayTeam.wins,
+        awayLosses: awayTeam.losses,
+        consensusOdds
+      } : void 0,
+      consensusOdds
+    };
+  } catch (err) {
+    console.error("Error parsing ESPN event:", err);
+    return null;
+  }
+}
+var NBA_CACHE_TTL_LIVE = 25 * 1e3;
+var NBA_CACHE_TTL_SCHEDULED = 5 * 60 * 1e3;
 
 // src/services/resilientFetch.ts
 async function fetchWithStrictTimeout(url, options = {}) {
@@ -8961,7 +12165,7 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") 
         clockParsed.isPost ? 90 : elapsedMin || 45,
         clockParsed.isPost
       ) : void 0;
-      const americanToDecimal = (val) => {
+      const americanToDecimal2 = (val) => {
         const n = typeof val === "number" ? val : parseFloat(String(val ?? ""));
         if (!isFinite(n) || n === 0) return void 0;
         if (n >= 1.01 && n <= 35 && Math.abs(n) < 100) return Math.round(n * 100) / 100;
@@ -8969,9 +12173,9 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") 
         return Math.round((1 + 100 / Math.abs(n)) * 100) / 100;
       };
       const rawOddsObj = Array.isArray(comp?.odds) && comp.odds.length > 0 ? comp.odds[0] : null;
-      const parsedHomeOdds = americanToDecimal(rawOddsObj?.homeTeamOdds?.moneyLine ?? rawOddsObj?.moneyline?.home?.close?.odds);
-      const parsedAwayOdds = americanToDecimal(rawOddsObj?.awayTeamOdds?.moneyLine ?? rawOddsObj?.moneyline?.away?.close?.odds);
-      const parsedDrawOdds = americanToDecimal(rawOddsObj?.drawOdds?.moneyLine ?? rawOddsObj?.moneyline?.draw?.close?.odds);
+      const parsedHomeOdds = americanToDecimal2(rawOddsObj?.homeTeamOdds?.moneyLine ?? rawOddsObj?.moneyline?.home?.close?.odds);
+      const parsedAwayOdds = americanToDecimal2(rawOddsObj?.awayTeamOdds?.moneyLine ?? rawOddsObj?.moneyline?.away?.close?.odds);
+      const parsedDrawOdds = americanToDecimal2(rawOddsObj?.drawOdds?.moneyLine ?? rawOddsObj?.moneyline?.draw?.close?.odds);
       const parsedOverUnder = typeof rawOddsObj?.overUnder === "number" && isFinite(rawOddsObj.overUnder) ? rawOddsObj.overUnder : void 0;
       const externalOdds = parsedHomeOdds && parsedAwayOdds ? {
         homeOdds: parsedHomeOdds,
@@ -9707,6 +12911,10 @@ app.get(["/api/upcoming", "/api/matches"], dataRateLimitMiddleware, async (req, 
       if (fixtures.length > 0) setCacheItem(cacheKey, fixtures);
       return fixtures;
     });
+    if (targetDate === todayLocal && resultList.length >= 2 && lastAutoSealDate !== todayLocal) {
+      autoSealDailyParlaysAndSingles(resultList).catch(() => {
+      });
+    }
     let filtered = resultList;
     if (query) {
       filtered = resultList.filter((f) => {
@@ -9882,7 +13090,8 @@ app.post("/api/backtesting/predictions", dataRateLimitMiddleware, async (req, re
       predicted_probability: Number(prob.toFixed(4)),
       odds_at_pick: Number(odd.toFixed(2)),
       odds_at_close: null,
-      actual_result: null
+      actual_result: null,
+      has_real_odds: Boolean(item.has_real_odds)
     };
   }).filter((r) => r !== null);
   const saved = await upsertModelPredictions(valid);
@@ -9940,10 +13149,27 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
     return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0 });
   }
   try {
-    const purgedOld = await purgeOldModelPredictions(180);
+    const [purgedOld, purgedStalePending] = await Promise.all([
+      purgeOldModelPredictions(180),
+      purgeStalePendingModelPredictions(14)
+    ]);
     const pending = await fetchPendingModelPredictions(14);
     if (pending.length === 0) {
-      return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0, purgedOld });
+      const autoSeal2 = await autoSealDailyParlaysAndSingles().catch(() => ({
+        parlaysSealed: 0,
+        singlesSealed: 0,
+        skipped: true
+      }));
+      return res.json({
+        success: true,
+        pendingChecked: 0,
+        matchedFinished: 0,
+        settled: 0,
+        skipped: 0,
+        purgedOld,
+        purgedStalePending,
+        autoSeal: autoSeal2
+      });
     }
     const dateSet = /* @__PURE__ */ new Set();
     for (const row of pending) {
@@ -9992,19 +13218,35 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
           const hasCards = Boolean(hs && as && (hs.yellowCards !== void 0 || as.yellowCards !== void 0));
           const normId = normalizeMatchId(String(ev.id || ""));
           if (!normId) continue;
+          const rawOdds = comp?.odds?.[0];
+          const closeHomeOdd = americanToDecimal(
+            rawOdds?.moneyline?.home?.close?.odds ?? rawOdds?.homeTeamOdds?.moneyLine
+          );
+          const closeAwayOdd = americanToDecimal(
+            rawOdds?.moneyline?.away?.close?.odds ?? rawOdds?.awayTeamOdds?.moneyLine
+          );
+          const closeDrawOdd = americanToDecimal(
+            rawOdds?.moneyline?.draw?.close?.odds ?? rawOdds?.drawOdds?.moneyLine
+          );
           byNormId.set(normId, {
+            rawEventId: String(ev.id || ""),
+            homeName: hName,
+            awayName: aName,
             homeScore: parseInt(String(homeComp?.score || "0"), 10) || 0,
             awayScore: parseInt(String(awayComp?.score || "0"), 10) || 0,
             corners: hasCorners ? (hs.corners || 0) + (as.corners || 0) : null,
             yellowCards: hasCards ? (hs.yellowCards || 0) + (as.yellowCards || 0) : null,
-            redCards: hasCards ? (hs.redCards || 0) + (as.redCards || 0) : null
+            redCards: hasCards ? (hs.redCards || 0) + (as.redCards || 0) : null,
+            closeHomeOdd,
+            closeAwayOdd,
+            closeDrawOdd
           });
         }
       } catch {
       }
     });
     if (hasPendingNba) {
-      const bballLeagues = ["nba", "mens-college-basketball"];
+      const bballLeagues = ["nba", "mens-college-basketball", "womens-college-basketball", "wnba", "fiba"];
       for (const dStr of targetDates.slice(0, 5)) {
         const espnDate = dStr.replace(/-/g, "");
         for (const lg of bballLeagues) {
@@ -10029,9 +13271,18 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
                   if (!homeComp || !awayComp) continue;
                   const normId = normalizeMatchId(String(ev.id || ""));
                   if (!normId || byNormId.has(normId)) continue;
+                  const rawOdds = comp?.odds?.[0];
                   byNormId.set(normId, {
                     homeScore: parseInt(String(homeComp?.score || "0"), 10) || 0,
-                    awayScore: parseInt(String(awayComp?.score || "0"), 10) || 0
+                    awayScore: parseInt(String(awayComp?.score || "0"), 10) || 0,
+                    closeHomeOdd: americanToDecimal(
+                      rawOdds?.moneyline?.home?.close?.odds ?? rawOdds?.homeTeamOdds?.moneyLine
+                    ),
+                    closeAwayOdd: americanToDecimal(
+                      rawOdds?.moneyline?.away?.close?.odds ?? rawOdds?.awayTeamOdds?.moneyLine
+                    ),
+                    closeOverOdd: americanToDecimal(rawOdds?.total?.over?.close?.odds),
+                    closeUnderOdd: americanToDecimal(rawOdds?.total?.under?.close?.odds)
                   });
                 }
               } catch {
@@ -10042,10 +13293,50 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
       }
     }
     await Promise.all(fetchTasks);
+    const needsTelemetryIds = /* @__PURE__ */ new Set();
+    for (const row of pending) {
+      const m = String(row.market || "").toLowerCase();
+      if (!m.startsWith("corners_") && !m.startsWith("cards_")) continue;
+      const nId = normalizeMatchId(row.match_id);
+      const fin = byNormId.get(nId);
+      if (!fin || !fin.rawEventId) continue;
+      if (m.startsWith("corners_") && fin.corners == null || m.startsWith("cards_") && fin.yellowCards == null) {
+        needsTelemetryIds.add(nId);
+        if (needsTelemetryIds.size >= 20) break;
+      }
+    }
+    if (needsTelemetryIds.size > 0) {
+      await Promise.allSettled(
+        Array.from(needsTelemetryIds).map(async (nId) => {
+          const fin = byNormId.get(nId);
+          if (!fin || !fin.rawEventId) return;
+          const enriched = await fetchEspnMatchSummaryTelemetry(
+            fin.rawEventId,
+            fin.homeName || "Local",
+            fin.awayName || "Visitante",
+            90,
+            true,
+            { liveStats: void 0, liveEvents: [] }
+          );
+          const hs = enriched?.liveStats?.home;
+          const as = enriched?.liveStats?.away;
+          if (hs && as) {
+            if (fin.corners == null && (hs.corners !== void 0 || as.corners !== void 0)) {
+              fin.corners = (hs.corners || 0) + (as.corners || 0);
+            }
+            if (fin.yellowCards == null && (hs.yellowCards !== void 0 || as.yellowCards !== void 0)) {
+              fin.yellowCards = (hs.yellowCards || 0) + (as.yellowCards || 0);
+              fin.redCards = (hs.redCards || 0) + (as.redCards || 0);
+            }
+          }
+        })
+      );
+    }
     let matchedFinished = 0;
     let skipped = 0;
     const wonIds = [];
     const lostIds = [];
+    const closingOddsBackfill = [];
     for (const row of pending) {
       const fin = byNormId.get(normalizeMatchId(row.match_id));
       if (!fin) {
@@ -10053,6 +13344,18 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
         continue;
       }
       matchedFinished += 1;
+      if (row.odds_at_close === null || row.odds_at_close === void 0) {
+        const mLow = String(row.market || "").toLowerCase();
+        let closeOdd;
+        if (mLow === "1x2_home" || mLow === "nba_ml_home") closeOdd = fin.closeHomeOdd;
+        else if (mLow === "1x2_away" || mLow === "nba_ml_away") closeOdd = fin.closeAwayOdd;
+        else if (mLow === "1x2_draw") closeOdd = fin.closeDrawOdd;
+        else if (mLow.startsWith("nba_over_")) closeOdd = fin.closeOverOdd;
+        else if (mLow.startsWith("nba_under_")) closeOdd = fin.closeUnderOdd;
+        if (typeof closeOdd === "number" && Number.isFinite(closeOdd) && closeOdd > 1) {
+          closingOddsBackfill.push({ id: row.id, oddsAtClose: closeOdd });
+        }
+      }
       const outcome = evaluateModelPredictionOutcome(row.market, fin);
       if (outcome === null) {
         skipped += 1;
@@ -10061,15 +13364,26 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
       if (outcome === 1) wonIds.push(row.id);
       else lostIds.push(row.id);
     }
-    const settled = await updateModelPredictionResultsBatch(wonIds, lostIds);
+    const [settled, clvBackfilled] = await Promise.all([
+      updateModelPredictionResultsBatch(wonIds, lostIds),
+      updateModelPredictionClosingOddsBatch(closingOddsBackfill)
+    ]);
+    const autoSeal = await autoSealDailyParlaysAndSingles().catch(() => ({
+      parlaysSealed: 0,
+      singlesSealed: 0,
+      skipped: true
+    }));
     return res.json({
       success: true,
       datesChecked: targetDates,
       pendingChecked: pending.length,
       matchedFinished,
       settled,
+      clvBackfilled,
       skipped,
-      purgedOld
+      purgedOld,
+      purgedStalePending,
+      autoSeal
     });
   } catch (err) {
     console.error("[Cron settle-model-predictions] error:", err?.message || err);
@@ -12764,6 +16078,107 @@ async function auditPendingParlaysAndSingles(extraFixtures = [], extraNBAEvents 
     console.warn("[Settlement] Error auditando parlays/sencillas:", err);
   }
 }
+var lastAutoSealDate = "";
+var autoSealInFlight = null;
+async function autoSealDailyParlaysAndSingles(preloadedRawSoccer) {
+  if (!isSupabaseConfigured()) return { parlaysSealed: 0, singlesSealed: 0, skipped: true };
+  const todayStr = getColombiaDateStr(0);
+  if (lastAutoSealDate === todayStr) {
+    return { parlaysSealed: 0, singlesSealed: 0, skipped: true };
+  }
+  if (autoSealInFlight) return autoSealInFlight;
+  autoSealInFlight = (async () => {
+    try {
+      const [{ slips }, { singles }] = await Promise.all([
+        loadParlayHistory(3),
+        loadSinglesHistory(3)
+      ]);
+      const hasTodayParlays = slips.some((s) => s.date === todayStr);
+      const hasTodaySingles = singles.some((s) => s.matchDate === todayStr);
+      if (hasTodayParlays && hasTodaySingles) {
+        lastAutoSealDate = todayStr;
+        return { parlaysSealed: 0, singlesSealed: 0, skipped: true };
+      }
+      const rawSoccer = Array.isArray(preloadedRawSoccer) && preloadedRawSoccer.length > 0 ? preloadedRawSoccer : getCacheItem(`upcoming_v13_${todayStr}`)?.data || await fetchHybridSoccerFixtures(todayStr, "America/Bogota").catch(() => []);
+      const scheduledSoccer = (Array.isArray(rawSoccer) ? rawSoccer : []).map((r) => r && r.homeTeam ? r : mapApiSportsFixture(r, todayStr)).filter((f) => f && f.status === "SCHEDULED" && f.homeTeam?.name && f.awayTeam?.name);
+      const espnDateStr = todayStr.replace(/-/g, "");
+      let rawNbaEvents = getCacheItem(`nba_espn_v3_${espnDateStr}`)?.data || [];
+      if (rawNbaEvents.length === 0) {
+        try {
+          const nbaRes = await fetchWithStrictTimeout(
+            `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${espnDateStr}`,
+            { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0" }, timeoutMs: 4e3 }
+          );
+          if (nbaRes.ok) {
+            const nbaJson = await nbaRes.json();
+            rawNbaEvents = (Array.isArray(nbaJson?.events) ? nbaJson.events : []).map((ev) => {
+              ev._sportstatsLeague = { name: "NBA", country: "Estados Unidos" };
+              return ev;
+            });
+          }
+        } catch {
+        }
+      }
+      const scheduledNBA = rawNbaEvents.filter((ev) => !ev?._sportstatsLeague?.name || ev._sportstatsLeague.name === "NBA").map((ev) => convertESPNEventToNBAMatch(ev, todayStr)).filter((f) => Boolean(f && f.status === "SCHEDULED"));
+      if (scheduledSoccer.length + scheduledNBA.length < 2) {
+        return { parlaysSealed: 0, singlesSealed: 0, skipped: true };
+      }
+      let parlaysSealed = 0;
+      let singlesSealed = 0;
+      const now = Date.now();
+      const weekKey = getIsoWeekKey(todayStr);
+      if (!hasTodayParlays) {
+        let generated = generateSmartParlays(scheduledSoccer, todayStr, scheduledNBA, 0);
+        const seenPicks = /* @__PURE__ */ new Set();
+        generated = generated.filter((slip) => {
+          const hasDup = slip.legs.some((l) => {
+            const sig = getCanonicalPickSignature(l.matchName, l.label);
+            if (seenPicks.has(sig)) return true;
+            seenPicks.add(sig);
+            return false;
+          });
+          return !hasDup;
+        });
+        if (generated.length > 0) {
+          const prepared = generated.map((s) => ({
+            ...s,
+            date: todayStr,
+            weekKey: s.weekKey || weekKey,
+            effectiveOdds: s.effectiveOdds ?? s.totalOdds,
+            createdAt: s.createdAt || now
+          }));
+          const ok = await upsertParlayHistory(prepared);
+          if (ok) parlaysSealed = prepared.length;
+        }
+      }
+      if (!hasTodaySingles) {
+        const candidates = generateGMetricsSingleValueBets(scheduledSoccer, false, 10, scheduledNBA);
+        const schedSoccerIds = new Set(scheduledSoccer.map((f) => String(f.id)));
+        const schedNbaIds = new Set(scheduledNBA.map((f) => String(f.id)));
+        const eligible = candidates.filter((s) => s.sport === "NBA" ? schedNbaIds.has(String(s.fixtureId)) : schedSoccerIds.has(String(s.fixtureId))).map((s) => ({
+          ...s,
+          matchDate: todayStr,
+          weekKey,
+          status: "PENDING",
+          createdAt: now
+        }));
+        if (eligible.length > 0) {
+          singlesSealed = await sealSinglesHistory(eligible);
+        }
+      }
+      if ((hasTodayParlays || parlaysSealed > 0) && (hasTodaySingles || singlesSealed > 0)) {
+        lastAutoSealDate = todayStr;
+      }
+      return { parlaysSealed, singlesSealed, skipped: false };
+    } catch (err) {
+      console.warn("[AutoSeal] Error sellando parlays/sencillas del d\xEDa:", err);
+      return { parlaysSealed: 0, singlesSealed: 0, skipped: true };
+    } finally {
+      autoSealInFlight = null;
+    }
+  })();
+  return autoSealInFlight;
+}
 app.get("/api/parlays/metrics", dataRateLimitMiddleware, async (req, res) => {
   if (checkAuthLockout(req, res)) return;
   const pin = extractAdminCredential(req);
@@ -12827,8 +16242,10 @@ app.post("/api/parlays/generate-day", async (req, res) => {
     if (Array.isArray(incomingFixtures) && incomingFixtures.length > 0) {
       candidateFixtures = incomingFixtures;
     } else {
-      const sharedUpcoming = getCacheItem(`upcoming_v10_${todayStr}`) || getCacheItem(`upcoming_v9_${todayStr}`);
-      candidateFixtures = sharedUpcoming?.data || [];
+      const sharedUpcoming = getCacheItem(`upcoming_v13_${todayStr}`) || getCacheItem(`upcoming_v10_${todayStr}`) || getCacheItem(`upcoming_v9_${todayStr}`);
+      candidateFixtures = (sharedUpcoming?.data || []).map(
+        (r) => r && r.homeTeam ? r : mapApiSportsFixture(r, todayStr)
+      );
     }
     let candidateNBAFixtures = [];
     if (Array.isArray(incomingNBAFixtures) && incomingNBAFixtures.length > 0) {

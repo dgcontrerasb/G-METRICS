@@ -3269,6 +3269,15 @@ export interface ModelPredictionDbInput {
   odds_at_pick: number;
   odds_at_close?: number | null;
   actual_result?: 0 | 1 | null;
+  /** Flag transitorio (no es columna en BD): true solo si odds_at_pick proviene de cuota real de bookmaker. */
+  has_real_odds?: boolean;
+}
+
+function isRealOddsClvMarket(market: string): boolean {
+  const m = String(market || '').trim();
+  if (m === '1X2_HOME' || m === '1X2_AWAY' || m === '1X2_DRAW') return true;
+  if (m === 'nba_ml_home' || m === 'nba_ml_away') return true;
+  return m.startsWith('nba_over_') || m.startsWith('nba_under_');
 }
 
 export async function upsertModelPredictions(rows: ModelPredictionDbInput[]): Promise<number> {
@@ -3293,12 +3302,13 @@ export async function upsertModelPredictions(rows: ModelPredictionDbInput[]): Pr
       return 0;
     }
 
-    // Captura pasiva de odds_at_close (CLV a $0): solo para mercados 1X2 con cuota real
-    // de bookmaker (evita diluir el CLV con 0.00% de cuotas matemáticas sintéticas como over_1.5).
-    const clvCutoffIso = new Date(Date.now() - 15 * 60 * 1000).toISOString();
-    const realOddsMarkets = new Set(['1X2_HOME', '1X2_AWAY', '1X2_DRAW']);
-    for (const r of payload) {
-      if (!realOddsMarkets.has(r.market)) continue;
+    // Captura real de odds_at_close (CLV a $0): SOLO cuando llega una cuota REAL de bookmaker
+    // (nunca cuotas matemáticas sintéticas). Refresca mientras el partido esté pendiente si la
+    // cuota cambió respecto a odds_at_pick o si ya pasó >= 60 min desde la emisión inicial.
+    const clvCutoffIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    for (const r of rows) {
+      if (!r.has_real_odds) continue;
+      if (!isRealOddsClvMarket(r.market)) continue;
       if (!Number.isFinite(r.odds_at_pick) || r.odds_at_pick <= 1.0) continue;
       await client
         .from('model_predictions')
@@ -3306,7 +3316,7 @@ export async function upsertModelPredictions(rows: ModelPredictionDbInput[]): Pr
         .eq('match_id', r.match_id)
         .eq('market', r.market)
         .is('actual_result', null)
-        .lte('created_at', clvCutoffIso);
+        .or(`created_at.lte.${clvCutoffIso},odds_at_pick.neq.${r.odds_at_pick}`);
     }
 
     return payload.length;
@@ -3365,6 +3375,7 @@ export interface PendingModelPredictionRow {
   id: number;
   match_id: string;
   market: string;
+  odds_at_close?: number | null;
   created_at: string;
 }
 
@@ -3378,7 +3389,7 @@ export async function fetchPendingModelPredictions(daysBack = 7): Promise<Pendin
   try {
     const { data, error } = await client
       .from('model_predictions')
-      .select('id, match_id, market, created_at')
+      .select('id, match_id, market, odds_at_close, created_at')
       .is('actual_result', null)
       .gte('created_at', cutoffIso)
       .lte('created_at', minAgeIso)
@@ -3389,6 +3400,50 @@ export async function fetchPendingModelPredictions(daysBack = 7): Promise<Pendin
     return data as PendingModelPredictionRow[];
   } catch {
     return [];
+  }
+}
+
+export async function updateModelPredictionClosingOddsBatch(
+  updates: Array<{ id: number; oddsAtClose: number }>
+): Promise<number> {
+  const client = getSupabaseClient();
+  if (!client || !updates || updates.length === 0) return 0;
+  let updated = 0;
+  for (const item of updates.slice(0, 120)) {
+    if (!Number.isFinite(item.id) || !Number.isFinite(item.oddsAtClose) || item.oddsAtClose <= 1.0) continue;
+    try {
+      const { error } = await client
+        .from('model_predictions')
+        .update({ odds_at_close: Number(item.oddsAtClose.toFixed(2)) })
+        .eq('id', item.id)
+        .is('odds_at_close', null);
+      if (!error) updated += 1;
+    } catch {
+      // ignore individual closing odd error
+    }
+  }
+  return updated;
+}
+
+export async function purgeStalePendingModelPredictions(maxPendingDays = 14): Promise<number> {
+  const client = getSupabaseClient();
+  if (!client) return 0;
+  const safeDays = Math.min(30, Math.max(7, Math.round(maxPendingDays)));
+  const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000).toISOString();
+  try {
+    const { count, error } = await client
+      .from('model_predictions')
+      .delete({ count: 'exact' })
+      .is('actual_result', null)
+      .lt('created_at', cutoffIso);
+    if (error) {
+      console.warn('[Backtesting] purge stale pending error:', error.message);
+      return 0;
+    }
+    return typeof count === 'number' ? count : 0;
+  } catch (err) {
+    console.warn('[Backtesting] purge stale pending exception:', err);
+    return 0;
   }
 }
 

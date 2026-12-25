@@ -587,71 +587,9 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
       }
     }
 
-    // Nota auditoría v9: Se excluyen DNB_HOME (-39.1% ROI), DNB_AWAY (-7.3% ROI), BTTS_YES (-22.3% ROI)
-    // y CORNERS_OVER_95 (-31.2% ROI) de HIGH_VALUE por sobre-estimación severa sin cuota real.
-    // OVER_25 y UNDER_25 se mantienen únicamente con umbrales extremos de xG (>=3.15 / <=1.95).
-
-    if (analysis.goalsMarket.over25 >= 68 && analysis.goalsMarket.over25 <= 80 && analysis.dixonColes.totalXG >= 3.15) {
-      const prob = analysis.goalsMarket.over25;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(fairMinOdd.toFixed(2));
-      const valueEdgePct = 0;
-
-      addSingle({
-        id: `${fixture.id}_single_over25`,
-        fixtureId: fixture.id,
-        sport: 'SOCCER',
-        matchTitle,
-        homeTeamName: homeName,
-        awayTeamName: awayName,
-        leagueName: league.name,
-        matchDate: fixture.date,
-        matchTime: fixture.time,
-        marketKey: 'OVER_25',
-        selectionLabel: 'Más de 2.5 Goles',
-        categoryLabel: 'Goles Totales (Over/Under)',
-        categoryFamily: 'GOALS',
-        betType: 'HIGH_VALUE',
-        probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 2.0,
-        reasoning: `Matriz Poisson proyecta xG conjunto muy elevado (${analysis.dixonColes.totalXG.toFixed(2)} goles esperados) con ${prob}% de probabilidad (cuota justa mínima @${fairMinOdd.toFixed(2)}).`,
-        tacticalFactor: 'Duelo abierto con alto volumen ofensivo proyectado'
-      }, 'SAFE_GOALS');
-    }
-
-    if (analysis.goalsMarket.under25 >= 68 && analysis.goalsMarket.under25 <= 80 && analysis.dixonColes.totalXG <= 1.95) {
-      const prob = analysis.goalsMarket.under25;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(fairMinOdd.toFixed(2));
-      const valueEdgePct = 0;
-
-      addSingle({
-        id: `${fixture.id}_single_under25`,
-        fixtureId: fixture.id,
-        sport: 'SOCCER',
-        matchTitle,
-        homeTeamName: homeName,
-        awayTeamName: awayName,
-        leagueName: league.name,
-        matchDate: fixture.date,
-        matchTime: fixture.time,
-        marketKey: 'UNDER_25',
-        selectionLabel: 'Menos de 2.5 Goles',
-        categoryLabel: 'Goles Totales (Over/Under)',
-        categoryFamily: 'GOALS',
-        betType: 'HIGH_VALUE',
-        probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 2.0,
-        reasoning: `Generación de xG combinada muy baja (${analysis.dixonColes.totalXG.toFixed(2)}) con ${prob}% de probabilidad (cuota justa mínima @${fairMinOdd.toFixed(2)}).`,
-        tacticalFactor: 'Ritmo bajo de posesión y repliegue intensivo'
-      }, 'SAFE_GOALS');
-    }
+    // Nota auditoría v10: HIGH_VALUE (+EV) exige 100% cuota real de bookmaker (1X2 Fútbol + ML NBA).
+    // Se eliminan también OVER_25 (-13.3% ROI sin cuota real) y UNDER_25 sintéticos, además de
+    // DNB_HOME (-39.1%), DNB_AWAY (-7.3%), BTTS_YES (-22.3%) y CORNERS_OVER_95 (-26.3%).
 
     // 2. EVALUAR SENCILLAS BANKER (Base Segura de Alta Tasa de Acierto)
     if (analysis.goalsMarket.doubleChance1X >= 77) {
@@ -716,7 +654,7 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
       }, 'DOUBLE_CHANCE');
     }
 
-    if (analysis.goalsMarket.over15 >= 79 && analysis.dixonColes.totalXG >= 2.55) {
+    if (analysis.goalsMarket.over15 >= 76 && analysis.dixonColes.totalXG >= 2.55) {
       const prob = analysis.goalsMarket.over15;
       const fairMinOdd = Number((100 / prob).toFixed(2));
       const estimatedBookieOdd = Number(Math.max(1.24, fairMinOdd * 1.03).toFixed(2));

@@ -67,8 +67,14 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
       if (!res.ok || !json?.success) {
         setErrorMsg(json?.error || 'No se pudo ejecutar la liquidación automática.');
       } else {
+        const extras: string[] = [];
+        if (json.clvBackfilled > 0) extras.push(`${json.clvBackfilled} CLV`);
+        if (json.purgedStalePending > 0) extras.push(`${json.purgedStalePending} pendientes >14d limpiados`);
+        if (json.autoSeal && (json.autoSeal.parlaysSealed > 0 || json.autoSeal.singlesSealed > 0)) {
+          extras.push(`sellado hoy: ${json.autoSeal.parlaysSealed} parlays / ${json.autoSeal.singlesSealed} singles`);
+        }
         setSettleInfo(
-          `Liquidación completada: ${json.settled ?? 0} calificados de ${json.pendingChecked ?? 0} pendientes revisados.`
+          `Liquidación completada: ${json.settled ?? 0} calificados de ${json.pendingChecked ?? 0} pendientes revisados${extras.length ? ` · ${extras.join(' · ')}` : ''}.`
         );
         await loadSummary(limit, statusFilter);
       }
