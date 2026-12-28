@@ -454,13 +454,13 @@ export function mapApiSportsFixture(raw: any, fallbackTargetDate: string): Match
 
   let status: MatchFixture['status'] = 'SCHEDULED';
 
-  if (['FT', 'AET', 'AWD', 'WO', 'ABD'].includes(statusShort)) {
+  if (['FT', 'AET', 'AWD', 'WO'].includes(statusShort)) {
     status = 'FINISHED';
   } else if (statusShort === 'PST') {
     status = 'POSTPONED';
   } else if (statusShort === 'CANC') {
     status = 'CANCELLED';
-  } else if (statusShort === 'SUSP') {
+  } else if (statusShort === 'SUSP' || statusShort === 'ABD') {
     status = 'SUSPENDED';
   } else if (matchTimestampMs > 0 && minutesSinceKickoff >= (REPORTED_LIVE.has(statusShort) ? 240 : 130)) {
     status = 'FINISHED';
@@ -660,6 +660,10 @@ const BOARD_ACTIVE_STATUSES = new Set([
   'PENALTY_SHOOTOUT'
 ]);
 
+// Se quedan en la lista, marcados: no se jugaron o no terminaron.
+const OFF_STATUSES = new Set<MatchFixture['status']>(['POSTPONED', 'CANCELLED', 'SUSPENDED']);
+const isOnBoard = (f: MatchFixture) => BOARD_ACTIVE_STATUSES.has(f.status) || OFF_STATUSES.has(f.status);
+
 function sortFixturesByPriority(list: MatchFixture[]): MatchFixture[] {
   return [...list].sort((a, b) => {
     const priority = (s: MatchFixture['status']) =>
@@ -787,9 +791,9 @@ export function getLocalUpcomingCache(dateStr: string): { fixtures: MatchFixture
       const activeOnly = parsed.fixtures
         .filter((f) => {
           if (f.date !== dateStr) return false;
-          if (!BOARD_ACTIVE_STATUSES.has(f.status)) return false;
+          if (!isOnBoard(f)) return false;
           // Descartar partidos "zombis"; los que están en juego pueden durar más por alargue y penales
-          if (f.startTimestamp && (now - f.startTimestamp) / 60000 >= (LIVE_ACTIVE_STATUSES.has(f.status) ? 240 : 125)) return false;
+          if (!OFF_STATUSES.has(f.status) && f.startTimestamp && (now - f.startTimestamp) / 60000 >= (LIVE_ACTIVE_STATUSES.has(f.status) ? 240 : 125)) return false;
           return !isExcludedYouthOrAmateurLeague(
             f.league?.name,
             f.league?.country,
@@ -839,8 +843,8 @@ function getSessionFixturesCache(dateStr: string): MatchFixture[] | null {
     const now = Date.now();
     if (parsed && Array.isArray(parsed.fixtures) && now - (parsed.timestamp || 0) < SESSION_CACHE_TTL_MS) {
       return parsed.fixtures.filter((f: MatchFixture) => {
-        if (!BOARD_ACTIVE_STATUSES.has(f.status)) return false;
-        if (f.startTimestamp && (now - f.startTimestamp) / 60000 >= (LIVE_ACTIVE_STATUSES.has(f.status) ? 240 : 125)) return false;
+        if (!isOnBoard(f)) return false;
+        if (!OFF_STATUSES.has(f.status) && f.startTimestamp && (now - f.startTimestamp) / 60000 >= (LIVE_ACTIVE_STATUSES.has(f.status) ? 240 : 125)) return false;
         return true;
       });
     }
@@ -937,8 +941,8 @@ export async function fetchUpcomingFixtures(
               return (
                 fix.date === targetDate &&
                 (isPastDate
-                  ? fix.status === 'FINISHED' || BOARD_ACTIVE_STATUSES.has(fix.status)
-                  : BOARD_ACTIVE_STATUSES.has(fix.status))
+                  ? fix.status === 'FINISHED' || isOnBoard(fix)
+                  : isOnBoard(fix))
               );
             })
         );
@@ -1279,7 +1283,7 @@ export async function syncLivePulseFixtures(
             liveRosters: delta.liveRosters || fix.liveRosters
           });
         }
-      } else if (fix.startTimestamp && (Date.now() - fix.startTimestamp) / 60000 >= 125) {
+      } else if (!OFF_STATUSES.has(fix.status) && fix.startTimestamp && (Date.now() - fix.startTimestamp) / 60000 >= 125) {
         changedIds.push(fix.id);
         return {
           ...fix,
@@ -1292,7 +1296,7 @@ export async function syncLivePulseFixtures(
       return fix;
     });
 
-    const activeUpdatedFixtures = updatedFixtures.filter((f) => BOARD_ACTIVE_STATUSES.has(f.status));
+    const activeUpdatedFixtures = updatedFixtures.filter(isOnBoard);
 
     if (changedIds.length > 0 || activeUpdatedFixtures.length !== currentFixtures.length) {
       saveLocalUpcomingCache(dateStr, activeUpdatedFixtures);
@@ -1376,33 +1380,33 @@ export async function fetchFinishedToday(): Promise<MatchFixture[]> {
   }
 }
 
-const historyMemory = new Map<string, MatchHistory>();
+export interface MatchDetailData { center: MatchCenter; history: MatchHistory }
 
-/** Enfrentamientos y últimos partidos reales. Devuelve null si la consulta falla. */
-export async function fetchMatchHistory(espnEventId: string): Promise<MatchHistory | null> {
-  const known = historyMemory.get(espnEventId);
-  if (known) return known;
-  try {
-    const res = await fetch(`/api/match-history?espnId=${encodeURIComponent(espnEventId)}`, { credentials: 'include' });
-    if (!res.ok) return null;
-    const json = await res.json();
-    if (!json.success) return null;
-    historyMemory.set(espnEventId, json);
-    return json;
-  } catch {
-    return null;
-  }
-}
+const matchDetailMemory = new Map<string, MatchDetailData>();
 
-/** Datos del partido en ESPN. Devuelve null si no se pudo consultar. */
-export async function fetchMatchCenter(espnEventId: string): Promise<MatchCenter | null> {
-  try {
-    const res = await fetch(`/api/match-center?espnId=${encodeURIComponent(espnEventId)}`, { credentials: 'include' });
-    const json = res.ok ? await res.json() : null;
-    return json?.success ? json.center : null;
-  } catch {
-    return null;
+/** Lo último que se vio de un partido, para mostrarlo al instante al volver a abrirlo. */
+export const knownMatchDetail = (espnEventId?: string): MatchDetailData | undefined =>
+  espnEventId ? matchDetailMemory.get(espnEventId) : undefined;
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Detalle del partido en ESPN. Reintenta los fallos pasajeros; devuelve null si aun así no hay respuesta. */
+export async function fetchMatchDetail(espnEventId: string): Promise<MatchDetailData | null> {
+  for (const wait of [0, 1500, 4000]) {
+    if (wait) await pause(wait);
+    try {
+      const res = await fetch(`/api/match-center?espnId=${encodeURIComponent(espnEventId)}`, { credentials: 'include' });
+      const json = res.ok ? await res.json() : null;
+      if (json?.success) {
+        const detail = { center: json.center, history: json.history };
+        matchDetailMemory.set(espnEventId, detail);
+        return detail;
+      }
+    } catch {
+      // Se reintenta abajo.
+    }
   }
+  return matchDetailMemory.get(espnEventId) || null;
 }
 
 const seasonMemory = new Map<string, SeasonRow[]>();

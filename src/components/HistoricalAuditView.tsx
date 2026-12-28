@@ -71,6 +71,15 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
     return list;
   }, [currentWeek, sportFilter, searchQuery]);
 
+  // La primera vez todavía no hay datos guardados en el dispositivo.
+  if (!currentWeek) {
+    return (
+      <p className="py-12 text-center text-sm text-[var(--text-muted)]">
+        Revisando los partidos de la semana… Si tarda mucho, revisa tu conexión y vuelve a abrir esta ventana.
+      </p>
+    );
+  }
+
   return (
     <div className="space-y-4 text-[var(--text-primary)]">
       {/* ================= 1. FRANJA EDITORIAL GLOBAL (CERO CAJAS ANIDADAS) ================= */}
@@ -81,7 +90,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
               {auditData.globalAccuracy}%
             </span>
             <span className="text-xs font-semibold text-[var(--text-muted)]">
-              Efectividad Global Verificada · Pick #1 Estelar
+              de acierto en el pronóstico principal
             </span>
           </div>
 
@@ -94,7 +103,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
             </span>
             <span>
               ROI{' '}
-              <strong className="text-[#94c096] font-bold">+{auditData.accumulatedROI}%</strong>
+              <strong className="text-[#94c096] font-bold">{auditData.accumulatedROI > 0 ? '+' : ''}{auditData.accumulatedROI}%</strong>
             </span>
             <span>
               Racha{' '}
@@ -114,7 +123,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-[#94c096] shrink-0" />
-            <span>1 Partido = 1 Veredicto sellado pre-partido · Cero ediciones retroactivas</span>
+            <span>Un partido, un pronóstico: solo cuenta el principal</span>
           </span>
           <button
             type="button"
@@ -243,7 +252,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-[11px] text-[#b0a798] px-1">
           <div className="flex items-center gap-2 flex-wrap">
             <span>
-              Mostrando <b>{filteredPicks.length}</b> de <b>{currentWeek.picks.length}</b> picks de la {currentWeek.label}
+              Mostrando <b>{filteredPicks.length}</b> de <b>{currentWeek.picks.length}</b> partidos
             </span>
             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px] font-mono font-bold">
               <span className="relative flex h-1.5 w-1.5">
@@ -350,7 +359,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
                   {/* Línea inferior: Pick #1 + cuota + certeza */}
                   <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 mt-0.5 text-[10.5px] sm:text-[11px]">
                     <span className="text-[#b0a798] truncate max-w-[230px] sm:max-w-none">
-                      <span className="text-slate-400 font-semibold">Pick #1:</span>{' '}
+                      <span className="text-slate-400 font-semibold">Principal:</span>{' '}
                       <span className="text-slate-200 font-medium">{pick.pick}</span>
                     </span>
                     <span className="font-mono font-bold text-[#e2b95f]">@{pick.odd.toFixed(2)}</span>
@@ -396,12 +405,12 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
         <Lock className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
         <div>
           <span className="font-extrabold text-white block mb-0.5">
-            Protocolo de Inmutabilidad Cuantitativa:
+            Cómo se cuenta
           </span>
-          Todos los pronósticos y métricas de gol esperado (+EV) quedan registrados y congelados 15
-          minutos antes del inicio reglamentario de cada partido. Las cuotas mostradas corresponden al
-          consenso oficial de mercado al momento del sellado. No se publican pronósticos post-hoc ni
-          se ocultan selecciones no cumplidas.
+          Por cada partido terminado se revisa solo el pronóstico principal, calculado con los datos
+          previos al partido. Los demás pronósticos (goles, córners, tarjetas…) son de prueba: nos
+          sirven para mejorar la app y no suman aquí. No entran los partidos cancelados o aplazados, ni
+          aquellos cuyo pronóstico no se puede comprobar. Las cuotas son estimaciones de la app.
         </div>
       </div>
     </div>

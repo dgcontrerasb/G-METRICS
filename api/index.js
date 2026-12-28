@@ -6456,8 +6456,8 @@ function selectOptimalCardLineByDecisionTree(input) {
 // src/services/math/parlayAndSinglesEngine.ts
 function buildGMetricsSingleValueBetsWithAnalyzer(fixtures, analyzeFixture, includeFinished = false, limitPerCategory = 10, nbaFixtures) {
   if ((!fixtures || fixtures.length === 0) && (!nbaFixtures || nbaFixtures.length === 0)) return [];
-  const activeFixtures = includeFinished ? (fixtures || []).filter((f) => f.status !== "CANCELLED" && f.status !== "POSTPONED") : (fixtures || []).filter(
-    (f) => f.status !== "FINISHED" && f.status !== "CANCELLED" && f.status !== "POSTPONED"
+  const activeFixtures = includeFinished ? (fixtures || []).filter((f) => f.status !== "CANCELLED" && f.status !== "POSTPONED" && f.status !== "SUSPENDED") : (fixtures || []).filter(
+    (f) => f.status !== "FINISHED" && f.status !== "CANCELLED" && f.status !== "POSTPONED" && f.status !== "SUSPENDED"
   );
   const sourceFixtures = activeFixtures.length > 0 ? activeFixtures : fixtures || [];
   const singles = [];
@@ -9192,13 +9192,13 @@ function mapApiSportsFixture(raw, fallbackTargetDate) {
   const nowMs = Date.now();
   const minutesSinceKickoff = matchTimestampMs > 0 ? (nowMs - matchTimestampMs) / 6e4 : -1;
   let status = "SCHEDULED";
-  if (["FT", "AET", "AWD", "WO", "ABD"].includes(statusShort)) {
+  if (["FT", "AET", "AWD", "WO"].includes(statusShort)) {
     status = "FINISHED";
   } else if (statusShort === "PST") {
     status = "POSTPONED";
   } else if (statusShort === "CANC") {
     status = "CANCELLED";
-  } else if (statusShort === "SUSP") {
+  } else if (statusShort === "SUSP" || statusShort === "ABD") {
     status = "SUSPENDED";
   } else if (matchTimestampMs > 0 && minutesSinceKickoff >= (REPORTED_LIVE.has(statusShort) ? 240 : 130)) {
     status = "FINISHED";
@@ -12085,10 +12085,13 @@ function mapEspnPosition(posAbbr) {
   if (p.includes("F") || p === "ST" || p === "CF" || p === "LW" || p === "RW") return "DEL";
   return "MED";
 }
+function wasNotPlayed(ev) {
+  return /POSTPONED|CANCEL|ABANDON/i.test(String(ev?.status?.type?.name || ""));
+}
 function parseEspnMatchStatusAndClock(ev) {
   const state = String(ev?.status?.type?.state || "pre").toLowerCase();
   const isLive = state === "in";
-  const isPost = state === "post" || ev?.status?.type?.completed === true;
+  const isPost = !wasNotPlayed(ev) && (state === "post" || ev?.status?.type?.completed === true);
   const period = Number(ev?.status?.period || 1);
   const statusTypeName = String(ev?.status?.type?.name || "").toUpperCase();
   const statusDetail = String(ev?.status?.type?.detail || "").toUpperCase();
@@ -12106,6 +12109,9 @@ function parseEspnMatchStatusAndClock(ev) {
   }
   if (statusTypeName.includes("POSTPONED")) {
     return { isLive: false, isPost: false, isHalfTime: false, statusShort: "PST", elapsedMin: null };
+  }
+  if (statusTypeName.includes("ABANDON")) {
+    return { isLive: false, isPost: false, isHalfTime: false, statusShort: "ABD", elapsedMin: null };
   }
   if (statusTypeName.includes("CANCEL")) {
     return { isLive: false, isPost: false, isHalfTime: false, statusShort: "CANC", elapsedMin: null };
@@ -12486,13 +12492,13 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota", 
       const isCompleted = ev?.status?.type?.completed === true;
       if (onlyFinished) {
         if (!isCompleted) continue;
-      } else if (!isPastDate && (state === "post" || isCompleted)) {
+      } else if (!isPastDate && !wasNotPlayed(ev) && (state === "post" || isCompleted)) {
         continue;
       }
       const matchDateObj = new Date(ev.date);
       const matchTimestampMs = matchDateObj.getTime();
       if (isNaN(matchTimestampMs)) continue;
-      if (!onlyFinished && !isPastDate && state !== "in" && matchTimestampMs < now - 120 * 60 * 1e3) {
+      if (!onlyFinished && !isPastDate && !wasNotPlayed(ev) && state !== "in" && matchTimestampMs < now - 120 * 60 * 1e3) {
         continue;
       }
       let eventLocalDate = targetDate;
@@ -13220,7 +13226,7 @@ function filterActiveUpcomingFixtures(list2, targetDate, clientTz) {
   const now = Date.now();
   const todayLocal = getColombiaDateStr(0, clientTz);
   const isPastDate = targetDate < todayLocal;
-  const activeFinishedShorts = isPastDate ? ["PST", "CANC", "ABD", "AWD", "WO"] : ["FT", "AET", "PEN", "PST", "CANC", "ABD", "AWD", "WO"];
+  const activeFinishedShorts = isPastDate ? ["AWD", "WO"] : ["FT", "AET", "PEN", "AWD", "WO"];
   return list2.filter((f) => {
     const id = f?.fixture?.id;
     if (id === 991001 || id === 991002 || id === 991003) return false;
@@ -13235,7 +13241,8 @@ function filterActiveUpcomingFixtures(list2, targetDate, clientTz) {
     if (activeFinishedShorts.includes(statusShort)) return false;
     const matchTime = f.fixture?.timestamp ? f.fixture.timestamp * 1e3 : new Date(f.fixture?.date || 0).getTime();
     const isLive = ["1H", "2H", "HT", "ET", "1ET", "2ET", "LIVE", "BT", "P", "INT"].includes(statusShort);
-    if (!isPastDate && matchTime > 0 && (now - matchTime) / 6e4 >= (isLive ? 240 : 120)) {
+    const isOff = ["PST", "CANC", "ABD", "SUSP"].includes(statusShort);
+    if (!isPastDate && !isOff && matchTime > 0 && (now - matchTime) / 6e4 >= (isLive ? 240 : 120)) {
       return false;
     }
     if (matchTime > 0) {
@@ -13251,7 +13258,7 @@ function filterActiveUpcomingFixtures(list2, targetDate, clientTz) {
       }
     }
     if (isPastDate) return true;
-    if (isLive) return true;
+    if (isLive || isOff) return true;
     return matchTime > now - 115 * 60 * 1e3;
   });
 }
@@ -13326,7 +13333,7 @@ app.get(["/api/upcoming", "/api/matches"], dataRateLimitMiddleware, async (req, 
   const force = req.query.force === "true" && isValidAdminPin(extractAdminCredential(req), getAdminConfig());
   const todayLocal = getColombiaDateStr(0, clientTz);
   const targetDate = requestedDate || todayLocal;
-  const cacheKey = `upcoming_v14_${targetDate}`;
+  const cacheKey = `upcoming_v15_${targetDate}`;
   const cached = getCacheItem(cacheKey);
   const nowMs = Date.now();
   const hasLiveOrStartedInCache = cached && Array.isArray(cached.data) && cached.data.some((f) => {
@@ -13355,7 +13362,8 @@ app.get(["/api/upcoming", "/api/matches"], dataRateLimitMiddleware, async (req, 
   try {
     const resultList = await runSingleFlight(cacheKey, async () => {
       const fixtures = await fetchHybridSoccerFixtures(targetDate, clientTz);
-      if (fixtures.length > 0) setCacheItem(cacheKey, fixtures);
+      if (!fixtures.some((f) => f.espnEventId)) return cached?.data?.length ? cached.data : fixtures;
+      setCacheItem(cacheKey, fixtures);
       return fixtures;
     });
     if (targetDate === todayLocal && resultList.length >= 2 && lastAutoSealDate !== todayLocal) {
@@ -13422,47 +13430,20 @@ app.get("/api/finished-today", dataRateLimitMiddleware, async (req, res) => {
     return res.json({ success: false, fixtures: [], error: err instanceof Error ? err.message : String(err) });
   }
 });
-app.get("/api/match-history", dataRateLimitMiddleware, async (req, res) => {
-  res.setHeader("Cache-Control", "public, s-maxage=3600, stale-while-revalidate=21600");
-  const espnId = String(req.query.espnId || "").trim();
-  if (!/^\d{5,12}$/.test(espnId)) return res.status(400).json({ success: false, error: "Partido no v\xE1lido" });
-  const cacheKey = `match_history_v1_${espnId}`;
-  const cached = getCacheItem(cacheKey);
-  if (cached && Date.now() - cached.timestamp < 6 * 60 * 60 * 1e3) {
-    serverCacheHits++;
-    return res.json({ success: true, ...cached.data });
-  }
-  try {
-    const history = await runSingleFlight(cacheKey, async () => {
-      const response = await fetchWithStrictTimeout(
-        `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${espnId}`,
-        {
-          headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0" },
-          timeoutMs: 6e3
-        }
-      );
-      if (!response.ok) throw new Error(`ESPN respondi\xF3 ${response.status}`);
-      const parsed = parseEspnMatchHistory(await response.json(), espnId);
-      setCacheItem(cacheKey, parsed);
-      return parsed;
-    });
-    return res.json({ success: true, ...history });
-  } catch (err) {
-    return res.json({ success: false, error: err instanceof Error ? err.message : String(err) });
-  }
-});
+var savedMatchDetails = /* @__PURE__ */ new Set();
 app.get("/api/match-center", dataRateLimitMiddleware, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const espnId = String(req.query.espnId || "").trim();
   if (!/^\d{5,12}$/.test(espnId)) return res.status(400).json({ success: false, error: "Partido no v\xE1lido" });
-  const cacheKey = `match_center_v1_${espnId}`;
+  const cacheKey = `match_detail_v1_${espnId}`;
   const freshFor = { in: 15, pre: 120, post: 600 };
-  const reply = (center) => {
-    res.setHeader("Cache-Control", `public, s-maxage=${freshFor[center.state]}, stale-while-revalidate=${freshFor[center.state]}`);
-    return res.json({ success: true, center });
+  const reply = (detail) => {
+    const seconds = freshFor[detail.center.state];
+    res.setHeader("Cache-Control", `public, s-maxage=${seconds}, stale-while-revalidate=${seconds}`);
+    return res.json({ success: true, ...detail });
   };
   const cached = getCacheItem(cacheKey);
-  if (cached && Date.now() - cached.timestamp < freshFor[cached.data.state] * 1e3) {
+  if (cached && Date.now() - cached.timestamp < freshFor[cached.data.center.state] * 1e3) {
     serverCacheHits++;
     return reply(cached.data);
   }
@@ -13473,11 +13454,18 @@ app.get("/api/match-center", dataRateLimitMiddleware, async (req, res) => {
         { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0" }, timeoutMs: 6e3 }
       );
       if (!response.ok) throw new Error(`ESPN respondi\xF3 ${response.status}`);
-      const center = parseMatchCenter(await response.json());
-      setCacheItem(cacheKey, center);
-      return center;
+      const summary = await response.json();
+      const detail = { center: parseMatchCenter(summary), history: parseEspnMatchHistory(summary, espnId) };
+      setCacheItem(cacheKey, detail);
+      if (detail.center.state === "post" && detail.center.plays.length > 0 && isSupabaseConfigured() && !savedMatchDetails.has(espnId)) {
+        savedMatchDetails.add(espnId);
+        await setSupabaseKvCache(cacheKey, detail).catch(() => false);
+      }
+      return detail;
     }));
   } catch (err) {
+    const kept = cached?.data || (isSupabaseConfigured() ? (await getSupabaseKvCache(cacheKey).catch(() => null))?.data : void 0);
+    if (kept?.center) return res.json({ success: true, ...kept });
     return res.json({ success: false, error: err instanceof Error ? err.message : String(err) });
   }
 });
@@ -13995,7 +13983,7 @@ app.get("/api/audit-finished", dataRateLimitMiddleware, async (_req, res) => {
               const events = Array.isArray(sbData?.events) ? sbData.events : [];
               for (const ev of events) {
                 const state = String(ev?.status?.type?.state || "").toLowerCase();
-                if (state !== "post" && ev?.status?.type?.completed !== true) continue;
+                if (wasNotPlayed(ev) || state !== "post" && ev?.status?.type?.completed !== true) continue;
                 const comp = ev?.competitions?.[0];
                 if (!comp) continue;
                 const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
@@ -16390,7 +16378,7 @@ async function fetchFinishedMatchesForDates(dates, includeExtraBasketball, pendi
           const out = [];
           for (const ev of evs) {
             const st = String(ev?.status?.type?.state || "").toLowerCase();
-            if (st !== "post" && ev?.status?.type?.completed !== true) continue;
+            if (wasNotPlayed(ev) || st !== "post" && ev?.status?.type?.completed !== true) continue;
             const comp = ev?.competitions?.[0];
             if (!comp) continue;
             const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];

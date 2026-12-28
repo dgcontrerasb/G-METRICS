@@ -2,7 +2,7 @@ import test from 'node:test';
 import { mapApiSportsFixture } from '../src/services/apiService';
 import assert from 'node:assert/strict';
 import { extractFootballDataReferee, parseEspnMatchHistory, rewindTeamContext } from '../src/services/matchHistory';
-import { buildMatchPicks, finalDataOf, teamColor } from '../src/services/soccerTopics';
+import { buildMatchPicks, finalDataOf, offInfo, teamColor } from '../src/services/soccerTopics';
 import { groupByLeague } from '../src/components/soccer/leagueLook';
 import { findNBARosterForTeam } from '../src/services/nbaRostersData';
 import { calculateMatchAnalysis } from '../src/services/mathEngine';
@@ -49,7 +49,7 @@ const fixture = (extra: object): MatchFixture =>
 test('un partido sin jugar no marca nada como cumplido', () => {
   const f = fixture({});
   const data = buildMatchPicks(f, calculateMatchAnalysis(f));
-  assert.equal(data.hits, null);
+  assert.ok(data.list.every((x) => x.hit === null && x.topic !== 'Recomendado'));
   assert.ok(data.list.every((p) => p.hit === null));
 });
 
@@ -98,4 +98,18 @@ test('un alargue sigue en juego después de dos horas y un dato viejo no queda e
   assert.equal(mapApiSportsFixture(raw('2H', 132), '2026-12-28').status, 'IN_PLAY');
   assert.equal(mapApiSportsFixture(raw('P', 160), '2026-12-28').status, 'PENALTY_SHOOTOUT');
   assert.equal(mapApiSportsFixture(raw('2H', 300), '2026-12-28').status, 'FINISHED');
+});
+
+test('un partido cancelado, aplazado o suspendido se marca y no cuenta en los aciertos', () => {
+  for (const [short, status, label] of [['CANC', 'CANCELLED', 'Cancelado'], ['PST', 'POSTPONED', 'Aplazado'], ['ABD', 'SUSPENDED', 'Suspendido']]) {
+    const f = mapApiSportsFixture({
+      fixture: { id: 401931475, date: '2026-12-27T15:00Z', timestamp: Date.parse('2026-12-27T15:00Z') / 1000, status: { short, elapsed: null } },
+      league: { id: 1, name: 'Amistoso', country: 'Mundo' },
+      teams: { home: { id: 1, name: 'Saudi Arabia' }, away: { id: 2, name: 'Qatar' } },
+      goals: { home: null, away: null }
+    }, '2026-12-27')!;
+    assert.equal(f.status, status);
+    assert.equal(offInfo(f)?.label, label);
+    assert.equal(buildMatchPicks(f, calculateMatchAnalysis(f)).picks.rec.hit, null);
+  }
 });

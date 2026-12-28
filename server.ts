@@ -953,6 +953,11 @@ function mapEspnPosition(posAbbr: string): 'POR' | 'DEF' | 'MED' | 'DEL' {
   return 'MED';
 }
 
+/** ESPN marca los partidos cancelados o aplazados como "post" con 0-0: no son un resultado. */
+function wasNotPlayed(ev: any): boolean {
+  return /POSTPONED|CANCEL|ABANDON/i.test(String(ev?.status?.type?.name || ''));
+}
+
 function parseEspnMatchStatusAndClock(ev: any): {
   isLive: boolean;
   isPost: boolean;
@@ -962,7 +967,7 @@ function parseEspnMatchStatusAndClock(ev: any): {
 } {
   const state = String(ev?.status?.type?.state || 'pre').toLowerCase();
   const isLive = state === 'in';
-  const isPost = state === 'post' || ev?.status?.type?.completed === true;
+  const isPost = !wasNotPlayed(ev) && (state === 'post' || ev?.status?.type?.completed === true);
   const period = Number(ev?.status?.period || 1);
   const statusTypeName = String(ev?.status?.type?.name || '').toUpperCase();
   const statusDetail = String(ev?.status?.type?.detail || '').toUpperCase();
@@ -982,6 +987,9 @@ function parseEspnMatchStatusAndClock(ev: any): {
 
   if (statusTypeName.includes('POSTPONED')) {
     return { isLive: false, isPost: false, isHalfTime: false, statusShort: 'PST', elapsedMin: null };
+  }
+  if (statusTypeName.includes('ABANDON')) {
+    return { isLive: false, isPost: false, isHalfTime: false, statusShort: 'ABD', elapsedMin: null };
   }
   if (statusTypeName.includes('CANCEL')) {
     return { isLive: false, isPost: false, isHalfTime: false, statusShort: 'CANC', elapsedMin: null };
@@ -1445,7 +1453,7 @@ async function fetchEspnSoccerFixtures(
       const isCompleted = ev?.status?.type?.completed === true;
       if (onlyFinished) {
         if (!isCompleted) continue;
-      } else if (!isPastDate && (state === 'post' || isCompleted)) {
+      } else if (!isPastDate && !wasNotPlayed(ev) && (state === 'post' || isCompleted)) {
         continue;
       }
 
@@ -1453,7 +1461,7 @@ async function fetchEspnSoccerFixtures(
       const matchTimestampMs = matchDateObj.getTime();
       if (isNaN(matchTimestampMs)) continue;
 
-      if (!onlyFinished && !isPastDate && state !== 'in' && matchTimestampMs < now - 120 * 60 * 1000) {
+      if (!onlyFinished && !isPastDate && !wasNotPlayed(ev) && state !== 'in' && matchTimestampMs < now - 120 * 60 * 1000) {
         continue;
       }
 
@@ -2133,8 +2141,8 @@ function filterActiveUpcomingFixtures(list: any[], targetDate: string, clientTz:
   const todayLocal = getColombiaDateStr(0, clientTz);
   const isPastDate = targetDate < todayLocal;
   const activeFinishedShorts = isPastDate
-    ? ['PST', 'CANC', 'ABD', 'AWD', 'WO']
-    : ['FT', 'AET', 'PEN', 'PST', 'CANC', 'ABD', 'AWD', 'WO'];
+    ? ['AWD', 'WO']
+    : ['FT', 'AET', 'PEN', 'AWD', 'WO'];
 
   return list.filter((f: any) => {
     const id = f?.fixture?.id;
@@ -2157,7 +2165,9 @@ function filterActiveUpcomingFixtures(list: any[], targetDate: string, clientTz:
 
     // Con alargue y penales un partido pasa de las dos horas: si ESPN lo da en juego, sigue en la lista.
     const isLive = ['1H', '2H', 'HT', 'ET', '1ET', '2ET', 'LIVE', 'BT', 'P', 'INT'].includes(statusShort);
-    if (!isPastDate && matchTime > 0 && (now - matchTime) / 60000 >= (isLive ? 240 : 120)) {
+    // Cancelados, aplazados y suspendidos se quedan todo el día en la lista, marcados como tales.
+    const isOff = ['PST', 'CANC', 'ABD', 'SUSP'].includes(statusShort);
+    if (!isPastDate && !isOff && matchTime > 0 && (now - matchTime) / 60000 >= (isLive ? 240 : 120)) {
       return false;
     }
 
@@ -2177,7 +2187,7 @@ function filterActiveUpcomingFixtures(list: any[], targetDate: string, clientTz:
 
     if (isPastDate) return true;
 
-    if (isLive) return true;
+    if (isLive || isOff) return true;
     return matchTime > now - 115 * 60 * 1000;
   });
 }
@@ -2267,7 +2277,7 @@ app.get(['/api/upcoming', '/api/matches'], dataRateLimitMiddleware, async (req, 
   const todayLocal = getColombiaDateStr(0, clientTz);
   const targetDate = requestedDate || todayLocal;
 
-  const cacheKey = `upcoming_v14_${targetDate}`;
+  const cacheKey = `upcoming_v15_${targetDate}`;
   const cached = getCacheItem<any[]>(cacheKey);
 
   // TTL inteligente: 20 segundos si hay partidos en vivo o cuya hora de inicio ya llegó;
@@ -2314,7 +2324,9 @@ app.get(['/api/upcoming', '/api/matches'], dataRateLimitMiddleware, async (req, 
   try {
     const resultList = await runSingleFlight(cacheKey, async () => {
       const fixtures = await fetchHybridSoccerFixtures(targetDate, clientTz);
-      if (fixtures.length > 0) setCacheItem(cacheKey, fixtures);
+      // Sin ESPN la lista llega incompleta y sin detalle: se usa la anterior y no se guarda la nueva.
+      if (!fixtures.some((f: any) => f.espnEventId)) return cached?.data?.length ? cached.data : fixtures;
+      setCacheItem(cacheKey, fixtures);
       return fixtures;
     });
 
@@ -2389,52 +2401,24 @@ app.get('/api/finished-today', dataRateLimitMiddleware, async (req, res) => {
   }
 });
 
-// Enfrentamientos anteriores y últimos partidos reales de los dos equipos (ESPN).
-app.get('/api/match-history', dataRateLimitMiddleware, async (req, res) => {
-  res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=21600');
-  const espnId = String(req.query.espnId || '').trim();
-  if (!/^\d{5,12}$/.test(espnId)) return res.status(400).json({ success: false, error: 'Partido no válido' });
+// Todo el detalle de un partido en una sola consulta a ESPN: jugadas, alineaciones, números e historial.
+interface MatchDetailData { center: MatchCenter; history: MatchHistory }
+const savedMatchDetails = new Set<string>();
 
-  const cacheKey = `match_history_v1_${espnId}`;
-  const cached = getCacheItem<MatchHistory>(cacheKey);
-  if (cached && Date.now() - cached.timestamp < 6 * 60 * 60 * 1000) {
-    serverCacheHits++;
-    return res.json({ success: true, ...cached.data });
-  }
-  try {
-    const history = await runSingleFlight(cacheKey, async () => {
-      const response = await fetchWithStrictTimeout(
-        `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${espnId}`,
-        {
-          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' },
-          timeoutMs: 6000
-        }
-      );
-      if (!response.ok) throw new Error(`ESPN respondió ${response.status}`);
-      const parsed = parseEspnMatchHistory(await response.json(), espnId);
-      setCacheItem(cacheKey, parsed);
-      return parsed;
-    });
-    return res.json({ success: true, ...history });
-  } catch (err: unknown) {
-    return res.json({ success: false, error: err instanceof Error ? err.message : String(err) });
-  }
-});
-
-// Centro del partido: jugadas con ubicación, alineaciones y números por jugador (ESPN).
 app.get('/api/match-center', dataRateLimitMiddleware, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const espnId = String(req.query.espnId || '').trim();
   if (!/^\d{5,12}$/.test(espnId)) return res.status(400).json({ success: false, error: 'Partido no válido' });
 
-  const cacheKey = `match_center_v1_${espnId}`;
+  const cacheKey = `match_detail_v1_${espnId}`;
   const freshFor = { in: 15, pre: 120, post: 600 };
-  const reply = (center: MatchCenter) => {
-    res.setHeader('Cache-Control', `public, s-maxage=${freshFor[center.state]}, stale-while-revalidate=${freshFor[center.state]}`);
-    return res.json({ success: true, center });
+  const reply = (detail: MatchDetailData) => {
+    const seconds = freshFor[detail.center.state];
+    res.setHeader('Cache-Control', `public, s-maxage=${seconds}, stale-while-revalidate=${seconds}`);
+    return res.json({ success: true, ...detail });
   };
-  const cached = getCacheItem<MatchCenter>(cacheKey);
-  if (cached && Date.now() - cached.timestamp < freshFor[cached.data.state] * 1000) {
+  const cached = getCacheItem<MatchDetailData>(cacheKey);
+  if (cached && Date.now() - cached.timestamp < freshFor[cached.data.center.state] * 1000) {
     serverCacheHits++;
     return reply(cached.data);
   }
@@ -2445,11 +2429,20 @@ app.get('/api/match-center', dataRateLimitMiddleware, async (req, res) => {
         { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' }, timeoutMs: 6000 }
       );
       if (!response.ok) throw new Error(`ESPN respondió ${response.status}`);
-      const center = parseMatchCenter(await response.json());
-      setCacheItem(cacheKey, center);
-      return center;
+      const summary = await response.json();
+      const detail = { center: parseMatchCenter(summary), history: parseEspnMatchHistory(summary, espnId) };
+      setCacheItem(cacheKey, detail);
+      // Copia de los terminados por si ESPN no responde después; la tabla borra sola lo que pasa de 3 días.
+      if (detail.center.state === 'post' && detail.center.plays.length > 0 && isSupabaseConfigured() && !savedMatchDetails.has(espnId)) {
+        savedMatchDetails.add(espnId);
+        await setSupabaseKvCache(cacheKey, detail).catch(() => false);
+      }
+      return detail;
     }));
   } catch (err: unknown) {
+    const kept = cached?.data
+      || (isSupabaseConfigured() ? (await getSupabaseKvCache<MatchDetailData>(cacheKey).catch(() => null))?.data : undefined);
+    if (kept?.center) return res.json({ success: true, ...kept });
     return res.json({ success: false, error: err instanceof Error ? err.message : String(err) });
   }
 });
@@ -3062,7 +3055,7 @@ app.get('/api/audit-finished', dataRateLimitMiddleware, async (_req, res) => {
 
             for (const ev of events) {
               const state = String(ev?.status?.type?.state || '').toLowerCase();
-              if (state !== 'post' && ev?.status?.type?.completed !== true) continue;
+              if (wasNotPlayed(ev) || (state !== 'post' && ev?.status?.type?.completed !== true)) continue;
 
               const comp = ev?.competitions?.[0];
               if (!comp) continue;
@@ -5920,7 +5913,7 @@ async function fetchFinishedMatchesForDates(
           const out: any[] = [];
           for (const ev of evs) {
             const st = String(ev?.status?.type?.state || '').toLowerCase();
-            if (st !== 'post' && ev?.status?.type?.completed !== true) continue;
+            if (wasNotPlayed(ev) || (st !== 'post' && ev?.status?.type?.completed !== true)) continue;
             const comp = ev?.competitions?.[0];
             if (!comp) continue;
             const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];

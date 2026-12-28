@@ -38,7 +38,6 @@ export interface MatchPicks {
   picks: Record<TopicKey, TopicPick>;
   topics: Record<Exclude<TopicKey, 'rec'>, Topic>;
   list: (TopicPick & { topic: string })[];
-  hits: { won: number; total: number } | null;
 }
 
 const LIVE = new Set(['IN_PLAY', 'PAUSED', 'HALFTIME', 'EXTRA_TIME', 'PENALTY_SHOOTOUT']);
@@ -216,20 +215,15 @@ export function buildMatchPicks(f: MatchFixture, a: MatchAnalysis): MatchPicks {
     cards: pickOf('cards')
   };
 
-  const list = TOPICS.map((t) => ({ topic: t.name, ...picks[t.key] }));
+  // El recomendado va aparte: es el pronóstico principal y el único que cuenta en los aciertos.
+  const list = TOPICS.filter((t) => t.key !== 'rec').map((t) => ({ topic: t.name, ...picks[t.key] }));
   list.push({
     topic: 'Los dos equipos',
     label: g.bttsYes >= g.bttsNo ? 'Ambos equipos marcan' : 'Algún equipo se queda sin marcar',
     prob: Math.max(g.bttsYes, g.bttsNo),
     hit: settle(g.bttsYes >= g.bttsNo ? 'btts_yes' : 'btts_no', null)
   });
-  const checked = list.filter((p) => p.hit !== null);
-  const value: MatchPicks = {
-    picks,
-    topics,
-    list,
-    hits: checked.length ? { won: checked.filter((p) => p.hit).length, total: checked.length } : null
-  };
+  const value: MatchPicks = { picks, topics, list };
   cache.set(a, { fixture: f, value });
   return value;
 }
@@ -249,11 +243,17 @@ export function teamColor(color?: string, alternate?: string, neutral = '#8b8578
   return neutral;
 }
 
+/** Partido sin resultado: cómo se marca y qué significa. null si se juega o se jugó con normalidad. */
+export function offInfo(f: MatchFixture): { label: string; short: string; text: string } | null {
+  const noCount = 'Su pronóstico no cuenta en los aciertos.';
+  if (f.status === 'CANCELLED') return { label: 'Cancelado', short: 'No se jugó', text: `Este partido no se jugó, por eso no tiene marcador, jugadas ni alineaciones. ${noCount}` };
+  if (f.status === 'POSTPONED') return { label: 'Aplazado', short: 'Pasa a otra fecha', text: `Este partido se jugará en otra fecha, por eso todavía no tiene marcador ni jugadas. ${noCount}` };
+  if (f.status === 'SUSPENDED') return { label: 'Suspendido', short: 'Sin resultado final', text: `Este partido está detenido y no tiene un resultado final. ${noCount}` };
+  return null;
+}
+
 export function clockLabel(f: MatchFixture): string {
   if (f.status === 'FINISHED') return 'Final';
-  if (f.status === 'POSTPONED') return 'Aplazado';
-  if (f.status === 'SUSPENDED') return 'Suspendido';
-  if (f.status === 'CANCELLED') return 'Cancelado';
   if (!isLiveMatch(f)) return f.time;
   const s = f.currentScore;
   if (f.status === 'PENALTY_SHOOTOUT' || s?.statusShort === 'PEN') return 'Penales';

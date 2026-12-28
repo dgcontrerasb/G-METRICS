@@ -27,7 +27,7 @@ import { UserFeedbackWidget } from './components/UserFeedbackWidget';
 import { SoccerBoard, SoccerView } from './components/soccer/SoccerBoard';
 import { SoccerMatchDetail } from './components/soccer/SoccerMatchDetail';
 import { SoccerDetailOverlay } from './components/soccer/SoccerDetailOverlay';
-import { isLiveMatch, isFinishedMatch, type TopicKey } from './services/soccerTopics';
+import { isLiveMatch, offInfo, isFinishedMatch, type TopicKey } from './services/soccerTopics';
 import { NBAWorkspaceView } from './components/workspace/NBAWorkspaceView';
 import { MatchSpotlightPanel, SpotlightPayload } from './components/MatchSpotlightPanel';
 
@@ -851,7 +851,7 @@ export default function App() {
         'HALFTIME',
         'EXTRA_TIME',
         'PENALTY_SHOOTOUT',
-        ...(isPastDate ? ['FINISHED'] : [])
+        'CANCELLED', 'POSTPONED', 'SUSPENDED', ...(isPastDate ? ['FINISHED'] : [])
       ]);
       const activeFixtures = result.fixtures.filter((f) => {
         const idStr = String(f.id);
@@ -2045,7 +2045,7 @@ export default function App() {
   // En computador el panel nunca queda vacío: si no se ha elegido partido, muestra uno en vivo o el más probable.
   const panelDetail = useMemo(() => {
     if (soccerDetail || !isWide) return soccerDetail;
-    const rank = (f: MatchFixture) => (isLiveMatch(f) ? 0 : isFinishedMatch(f) ? 2 : 1);
+    const rank = (f: MatchFixture) => (isLiveMatch(f) ? 0 : offInfo(f) ? 3 : isFinishedMatch(f) ? 2 : 1);
     const best = (f: MatchFixture) => analysesMap[f.id]?.verdict?.topSafePick?.probability || 0;
     const target = [...boardFixtures].sort((a, b) => rank(a) - rank(b) || best(b) - best(a))[0];
     return target ? { type: 'SOCCER' as const, fixture: target, analysis: analysesMap[target.id] || calculateMatchAnalysis(target) } : null;

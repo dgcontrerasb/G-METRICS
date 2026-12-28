@@ -1,3 +1,4 @@
+import { buildMatchPicks } from './soccerTopics';
 import { useState, useEffect } from 'react';
 import { MatchFixture, MatchAnalysis, NBAMatchFixture, BestMarketPick } from '../types';
 import { fetchCompletedAuditBundle } from './apiService';
@@ -460,7 +461,7 @@ function computeAuditOverviewFromPicks(picks: AuditPickItem[]): HistoricalAuditO
   const weekSummary: WeeklyAuditSummary = {
     weekNo: currentIsoWeek,
     year: utcDate.getUTCFullYear(),
-    label: 'Jornada Oficial Evaluada (100% Real)',
+    label: 'Últimos 7 días',
     dateRange: dynamicDateRange,
     totalPicks: totalAudited,
     wonPicks: totalWon,
@@ -496,7 +497,7 @@ function computeAuditOverviewFromPicks(picks: AuditPickItem[]): HistoricalAuditO
 }
 
 // Resumen activo en memoria y persistencia local (v4: 100% datos reales sin colchón histórico fijo)
-const STORAGE_KEY = 'gmetrics_live_audit_overview_v4';
+const STORAGE_KEY = 'gmetrics_live_audit_overview_v5';
 
 const EMPTY_AUDIT_OVERVIEW: HistoricalAuditOverview = {
   globalAccuracy: 0,
@@ -561,165 +562,27 @@ export const getHistoricalAuditSummary = (): HistoricalAuditOverview => {
   return cachedAuditOverview;
 };
 
-function evaluateSoccerPreMatchPickForAudit(
-  f: MatchFixture,
-  analysis: MatchAnalysis
-): {
-  market: string;
-  pick: string;
-  odd: number;
-  certainty: number;
-  isWon: boolean;
-  detailScore?: string;
-} {
-  const hScore = f.currentScore?.home ?? 0;
-  const aScore = f.currentScore?.away ?? 0;
-  const totGoals = hScore + aScore;
-  const actualCorners = f.liveStats?.home && f.liveStats?.away
-    ? (f.liveStats.home.corners || 0) + (f.liveStats.away.corners || 0)
-    : 0;
-  const actualCards = f.liveStats?.home && f.liveStats?.away
-    ? (f.liveStats.home.yellowCards || 0) +
-      (f.liveStats.away.yellowCards || 0) +
-      (f.liveStats.home.redCards || 0) +
-      (f.liveStats.away.redCards || 0)
-    : 0;
+const PICK_MARKETS: Partial<Record<BestMarketPick['category'], string>> = {
+  DOUBLE_CHANCE: 'Doble oportunidad', SAFE_GOALS: 'Goles', BTTS: 'Ambos equipos marcan', '1X2': 'Ganador',
+  CORNERS: 'Córners', CARDS: 'Tarjetas'
+};
 
-  const isPickVerifiable = (p?: BestMarketPick): boolean => {
-    if (!p) return false;
-    if (p.category === 'DOUBLE_CHANCE' || p.category === 'SAFE_GOALS' || p.category === 'BTTS' || p.category === '1X2') {
-      return true;
-    }
-    if (p.category === 'CORNERS') return actualCorners >= 3;
-    if (p.category === 'CARDS') return actualCards >= 1;
-    return false;
-  };
-
-  const candidates = [analysis.verdict?.topSafePick, ...(analysis.verdict?.allRankedPicks || [])];
-  const chosen = candidates.find(isPickVerifiable);
-
-  if (chosen) {
-    const baseOdd = Number(Math.max(1.18, chosen.fairOdd || 1.45).toFixed(2));
-    const cert = Number((chosen.probability || 72).toFixed(1));
-
-    if (chosen.id === 'dc_1x') {
-      return {
-        market: 'Doble Oportunidad',
-        pick: chosen.label,
-        odd: baseOdd,
-        certainty: cert,
-        isWon: hScore >= aScore,
-        detailScore: 'Pronóstico sellado pre-partido (1X)'
-      };
-    }
-    if (chosen.id === 'dc_x2') {
-      return {
-        market: 'Doble Oportunidad',
-        pick: chosen.label,
-        odd: baseOdd,
-        certainty: cert,
-        isWon: aScore >= hScore,
-        detailScore: 'Pronóstico sellado pre-partido (X2)'
-      };
-    }
-    if (chosen.id === 'goals_over15') {
-      return {
-        market: 'Goles Totales',
-        pick: chosen.label,
-        odd: baseOdd,
-        certainty: cert,
-        isWon: totGoals > 1.5,
-        detailScore: `xG Pre-Partido: ${analysis.dixonColes.totalXG.toFixed(2)}`
-      };
-    }
-    if (chosen.id === 'goals_under35') {
-      return {
-        market: 'Línea de Goles',
-        pick: chosen.label,
-        odd: baseOdd,
-        certainty: cert,
-        isWon: totGoals < 3.5,
-        detailScore: `xG Pre-Partido: ${analysis.dixonColes.totalXG.toFixed(2)}`
-      };
-    }
-    if (chosen.id === 'btts_pick') {
-      const predictYes = !chosen.label.toLowerCase().includes(': no');
-      const bothScored = hScore > 0 && aScore > 0;
-      return {
-        market: 'Ambos Equipos Anotan',
-        pick: chosen.label,
-        odd: baseOdd,
-        certainty: cert,
-        isWon: predictYes ? bothScored : !bothScored,
-        detailScore: `xG: ${analysis.dixonColes.lambdaHome.toFixed(2)} - ${analysis.dixonColes.lambdaAway.toFixed(2)}`
-      };
-    }
-    if (chosen.id === 'winner_1x2') {
-      const homeFav = analysis.dixonColes.pHomeWin >= analysis.dixonColes.pAwayWin;
-      return {
-        market: 'Resultado 1X2',
-        pick: chosen.label,
-        odd: baseOdd,
-        certainty: cert,
-        isWon: homeFav ? hScore > aScore : aScore > hScore,
-        detailScore: 'Pronóstico sellado pre-partido (1X2)'
-      };
-    }
-    if (chosen.category === 'CORNERS' && actualCorners >= 3) {
-      const isUnder = /menos|under/i.test(chosen.label);
-      const lineMatch = chosen.label.match(/(\d+(?:\.\d+)?)/);
-      const line = lineMatch ? parseFloat(lineMatch[1]) : isUnder ? 10.5 : 8.5;
-      return {
-        market: 'Córners Totales',
-        pick: chosen.label,
-        odd: baseOdd,
-        certainty: cert,
-        isWon: isUnder ? actualCorners < line : actualCorners > line,
-        detailScore: `${actualCorners} Córners reales`
-      };
-    }
-    if (chosen.category === 'CARDS' && actualCards >= 1) {
-      const isUnder = /menos|under/i.test(chosen.label);
-      const lineMatch = chosen.label.match(/(\d+(?:\.\d+)?)/);
-      const line = lineMatch ? parseFloat(lineMatch[1]) : isUnder ? 4.5 : 3.5;
-      return {
-        market: 'Tarjetas & Disciplina',
-        pick: chosen.label,
-        odd: baseOdd,
-        certainty: cert,
-        isWon: isUnder ? actualCards < line : actualCards > line,
-        detailScore: `${actualCards} Tarjetas reales`
-      };
-    }
-  }
-
-  // Respaldo determinístico puramente pre-partido (sin leer marcador real para elegir)
-  const p1X = analysis.goalsMarket?.doubleChance1X ?? 65;
-  const pX2 = analysis.goalsMarket?.doubleChanceX2 ?? 60;
-  const pOver15 = analysis.goalsMarket?.over15 ?? 70;
-  if (pOver15 >= Math.max(p1X, pX2)) {
-    return {
-      market: 'Goles Totales',
-      pick: 'Más de 1.5 Goles',
-      odd: Number(Math.max(1.2, 100 / Math.max(50, pOver15)).toFixed(2)),
-      certainty: pOver15,
-      isWon: totGoals > 1.5,
-      detailScore: `xG Pre-Partido: ${analysis.dixonColes.totalXG.toFixed(2)}`
-    };
-  }
-  const pick1X = p1X >= pX2;
-  const chosenProb = pick1X ? p1X : pX2;
+/** Solo cuenta el pronóstico principal. Si no se puede comprobar, el partido no entra (no se cambia por otro). */
+function evaluateSoccerPreMatchPickForAudit(f: MatchFixture, analysis: MatchAnalysis) {
+  const main = analysis.verdict?.topSafePick;
+  const { label, prob, hit } = buildMatchPicks(f, analysis).picks.rec;
+  if (!main || hit === null) return null;
   return {
-    market: 'Doble Oportunidad',
-    pick: pick1X ? `${f.homeTeam.shortName} o Empate (1X)` : `Empate o ${f.awayTeam.shortName} (X2)`,
-    odd: Number(Math.max(1.2, 100 / Math.max(50, chosenProb)).toFixed(2)),
-    certainty: chosenProb,
-    isWon: pick1X ? hScore >= aScore : aScore >= hScore,
-    detailScore: 'Pronóstico sellado pre-partido'
+    market: PICK_MARKETS[main.category] || 'Otros',
+    pick: label,
+    odd: Number(Math.max(1.18, main.fairOdd || 1.45).toFixed(2)),
+    certainty: Number(prob.toFixed(1)),
+    isWon: hit,
+    detailScore: `Goles esperados: ${analysis.dixonColes.totalXG.toFixed(2)}`
   };
 }
 
-const AUDIT_SESSION_CACHE_KEY = 'gmetrics_weekly_audit_cache_v2';
+const AUDIT_SESSION_CACHE_KEY = 'gmetrics_weekly_audit_cache_v3';
 const AUDIT_CACHE_TTL_MS = 20 * 60 * 1000; // 20 minutos (partidos finalizados son inmutables)
 
 let lastAuditSyncAt = 0;
@@ -837,6 +700,7 @@ export const syncLatestFinishedAudit = async (force = false): Promise<Historical
 
           const auditItemId = `live-f-${f.id}`;
           auditSoccerFixtureMap.set(auditItemId, f);
+          if (!evaluated) continue;
 
           liveAuditedPicks.push({
             id: auditItemId,

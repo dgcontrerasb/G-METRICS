@@ -46,13 +46,13 @@ export const WeeklyAuditModal: React.FC<WeeklyAuditModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2 flex-wrap">
-                <span>Histórico Semanal · Auditoría Verificada</span>
+                <span>Aciertos de los últimos 7 días</span>
                 <span className="bento-pill-emerald text-[9px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full">
                   Acceso Público
                 </span>
               </h2>
-              <p className="text-[11px] text-[#b0a798] truncate">
-                Resultados auditados de la última semana en Fútbol y NBA · Sellado pre-partido.
+              <p className="text-[11px] text-[#b0a798]">
+                Fútbol y NBA. Solo cuenta el pronóstico principal de cada partido.
               </p>
             </div>
           </div>

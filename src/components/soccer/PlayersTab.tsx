@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import type { MatchFixture } from '../../types';
 import type { CenterPlayer, MatchCenter, PlayerNumbers, Side } from '../../services/matchCenter';
 import { teamColor, teamName } from '../../services/soccerTopics';
-import { PlayerSheet } from './PlayerSheet';
 import { Crest } from './shared';
 
 const Badges: React.FC<{ p: CenterPlayer }> = ({ p }) => (
@@ -16,7 +15,7 @@ const Badges: React.FC<{ p: CenterPlayer }> = ({ p }) => (
 );
 
 /** Blanco o negro según cuál se lee mejor sobre la camiseta. */
-const inkOn = (hex: string) => {
+export const inkOn = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   return r * 0.299 + g * 0.587 + b * 0.114 > 150 ? '#1b1712' : '#fff';
 };
@@ -34,9 +33,12 @@ const TOPS: [keyof PlayerNumbers, string][] = [
   ['foulsMade', 'Faltas'], ['foulsWon', 'Faltas recibidas'], ['saves', 'Atajadas']
 ];
 
-export const PlayersTab: React.FC<{ f: MatchFixture; center: MatchCenter | null | undefined }> = ({ f, center }) => {
+export interface PlayerRef { side: Side; id: string }
+
+export const PlayersTab: React.FC<{
+  f: MatchFixture; center: MatchCenter | null | undefined; onPlayer: (player: PlayerRef) => void;
+}> = ({ f, center, onPlayer }) => {
   const [side, setSide] = useState<Side>('home');
-  const [open, setOpen] = useState<{ side: Side; id: string } | null>(null);
   const [top, setTop] = useState<keyof PlayerNumbers>('onTarget');
 
   if (center === undefined) return <div className="gx-box"><p className="gx-empty">Buscando las alineaciones…</p></div>;
@@ -45,8 +47,7 @@ export const PlayersTab: React.FC<{ f: MatchFixture; center: MatchCenter | null 
       <div className="gx-box">
         <h3>{center?.state === 'pre' ? 'Alineación por confirmar' : 'Sin alineación'}</h3>
         <p className="gx-empty">
-          {center === null ? 'No pudimos traer la alineación. Intenta de nuevo en un momento.'
-            : center.state === 'pre' ? 'Los titulares suelen publicarse cerca de una hora antes del partido. Aparecerán aquí apenas salgan.'
+          {!center || center.state === 'pre' ? 'Los titulares suelen publicarse cerca de una hora antes del partido. Aparecerán aquí apenas salgan.'
             : 'ESPN no publicó la alineación de este partido.'}
         </p>
       </div>
@@ -65,7 +66,6 @@ export const PlayersTab: React.FC<{ f: MatchFixture; center: MatchCenter | null 
     ? everyone.filter(({ p }) => (p.stats?.[current[0]] || 0) > 0)
         .sort((a, b) => b.p.stats![current[0]] - a.p.stats![current[0]]).slice(0, 6)
     : [];
-  const selected = open && everyone.find(({ s, p }) => s === open.side && p.id === open.id);
   const played = team.bench.filter((p) => p.cameOn);
   const waiting = team.bench.filter((p) => !p.cameOn);
   const count = team.lines.length;
@@ -96,7 +96,7 @@ export const PlayersTab: React.FC<{ f: MatchFixture; center: MatchCenter | null 
           {team.lines.map((line, i) => (
             <div className="gx-line" key={i} style={{ top: `${count > 1 ? 88 - (i * 78) / (count - 1) : 50}%`, width: `${97 - i * 2.4}%` }}>
               {line.map((p) => (
-                <button type="button" key={p.id} onClick={() => setOpen({ side, id: p.id })} aria-label={`Ver a ${p.name}`}>
+                <button type="button" key={p.id} onClick={() => onPlayer({ side, id: p.id })} aria-label={`Ver a ${p.name}`}>
                   <span className="gx-shirt">
                     <Shirt color={i === 0 ? '#2b2823' : color} number={p.number} />
                     <span className="gx-bdg"><Badges p={p} /></span>
@@ -119,7 +119,7 @@ export const PlayersTab: React.FC<{ f: MatchFixture; center: MatchCenter | null 
             ))}
           </div>
           {ranking.map(({ s, p }) => (
-            <button type="button" className="gx-pl" key={s + p.id} onClick={() => setOpen({ side: s, id: p.id })}>
+            <button type="button" className="gx-pl" key={s + p.id} onClick={() => onPlayer({ side: s, id: p.id })}>
               <Crest src={s === 'home' ? f.homeTeam.logo : f.awayTeam.logo} />
               <span>{p.name}</span>
               <span className="gx-d">{p.stats![current[0]]}</span>
@@ -132,7 +132,7 @@ export const PlayersTab: React.FC<{ f: MatchFixture; center: MatchCenter | null 
         <div className="gx-box" key={title}>
           <h3>{title}</h3>
           {players.map((p) => (
-            <button type="button" className="gx-pl" key={p.id} onClick={() => setOpen({ side, id: p.id })}>
+            <button type="button" className="gx-pl" key={p.id} onClick={() => onPlayer({ side, id: p.id })}>
               <span className="gx-d num">{p.number}</span>
               <span>{p.name}</span>
               <span className="gx-bdg"><Badges p={p} /></span>
@@ -141,16 +141,6 @@ export const PlayersTab: React.FC<{ f: MatchFixture; center: MatchCenter | null 
         </div>
       ))}
 
-      {selected && (
-        <PlayerSheet
-          key={selected.p.id}
-          player={selected.p}
-          team={teamName(f, selected.s)}
-          crest={selected.s === 'home' ? f.homeTeam.logo : f.awayTeam.logo}
-          state={center.state}
-          onClose={() => setOpen(null)}
-        />
-      )}
     </>
   );
 };

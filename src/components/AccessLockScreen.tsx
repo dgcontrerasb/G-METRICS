@@ -315,7 +315,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
   // 2. Joya #1 REAL de Fútbol y NBA usando EXACTAMENTE el mismo motor/ranking que Top Picks dentro de la app
   const topSoccerDuel = useMemo<FeaturedMarqueeDuel | null>(() => {
     if (allSoccerFixtures.length === 0) return null;
-    const activeSoccer = allSoccerFixtures.filter((f) => f.status !== 'FINISHED');
+    const activeSoccer = allSoccerFixtures.filter((f) => !['FINISHED', 'CANCELLED', 'POSTPONED', 'SUSPENDED'].includes(f.status));
     const pool = activeSoccer.length > 0 ? activeSoccer : allSoccerFixtures;
     const dayPrefix = !fixtures?.length && isSoccerTomorrow ? 'Mañana' : 'Hoy';
 

@@ -213,9 +213,9 @@ export function buildGMetricsAdminParlaysWithAnalyzer(
   if (!fixtures || fixtures.length === 0) return [];
 
   const activeFixtures = includeFinished
-    ? fixtures.filter((f) => f.status !== 'CANCELLED' && f.status !== 'POSTPONED')
+    ? fixtures.filter((f) => f.status !== 'CANCELLED' && f.status !== 'POSTPONED' && f.status !== 'SUSPENDED')
     : fixtures.filter(
-        (f) => f.status !== 'FINISHED' && f.status !== 'CANCELLED' && f.status !== 'POSTPONED'
+        (f) => f.status !== 'FINISHED' && f.status !== 'CANCELLED' && f.status !== 'POSTPONED' && f.status !== 'SUSPENDED'
       );
 
   const sourceFixtures = activeFixtures.length >= 2 ? activeFixtures : fixtures;
@@ -455,9 +455,9 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
   if ((!fixtures || fixtures.length === 0) && (!nbaFixtures || nbaFixtures.length === 0)) return [];
 
   const activeFixtures = includeFinished
-    ? (fixtures || []).filter((f) => f.status !== 'CANCELLED' && f.status !== 'POSTPONED')
+    ? (fixtures || []).filter((f) => f.status !== 'CANCELLED' && f.status !== 'POSTPONED' && f.status !== 'SUSPENDED')
     : (fixtures || []).filter(
-        (f) => f.status !== 'FINISHED' && f.status !== 'CANCELLED' && f.status !== 'POSTPONED'
+        (f) => f.status !== 'FINISHED' && f.status !== 'CANCELLED' && f.status !== 'POSTPONED' && f.status !== 'SUSPENDED'
       );
   const sourceFixtures = activeFixtures.length > 0 ? activeFixtures : (fixtures || []);
 

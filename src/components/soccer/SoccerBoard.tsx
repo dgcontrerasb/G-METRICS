@@ -3,7 +3,7 @@ import type { ActiveSport, MatchAnalysis, MatchFixture } from '../../types';
 import { fetchFinishedToday, fetchUpcomingFixtures, getColombiaDateString } from '../../services/apiService';
 import { calculateMatchAnalysis } from '../../services/mathEngine';
 import {
-  TOPICS, buildMatchPicks, clockLabel, isFinishedMatch, isLiveMatch, teamColor, teamName,
+  TOPICS, buildMatchPicks, clockLabel, isFinishedMatch, isLiveMatch, offInfo, teamColor, teamName,
   type TopicKey, type TopicPick
 } from '../../services/soccerTopics';
 import { groupByLeague } from './leagueLook';
@@ -67,6 +67,7 @@ const MatchRow: React.FC<{
   onClick: () => void;
 }> = ({ f, pick, active, updated, picking, picked, first, onClick }) => {
   const score = isLiveMatch(f) || isFinishedMatch(f) ? f.currentScore : undefined;
+  const off = offInfo(f);
   const side = (key: 'home' | 'away') => {
     const team = key === 'home' ? f.homeTeam : f.awayTeam;
     const other = key === 'home' ? 'away' : 'home';
@@ -83,8 +84,9 @@ const MatchRow: React.FC<{
     <button
       type="button"
       data-tour={first ? 'tour-match-card' : undefined}
-      className={`gx-row${active ? ' sel' : ''}${updated ? ' goal' : ''}${picked ? ' picked' : ''}`}
+      className={`gx-row${off ? ' off' : ''}${active ? ' sel' : ''}${updated ? ' goal' : ''}${picked ? ' picked' : ''}`}
       aria-pressed={picking ? picked : undefined}
+      aria-current={active || undefined}
       onClick={onClick}
     >
       {picking ? (
@@ -95,13 +97,17 @@ const MatchRow: React.FC<{
         <time className={isLiveMatch(f) ? 'live' : ''}>{clockLabel(f)}</time>
       )}
       <span>{side('home')}{side('away')}</span>
-      <span className="gx-pk">
-        <span className="gx-d">{pct(pick.prob)}<Mark hit={pick.hit} /></span>
-        <small>{pick.label}</small>
-      </span>
+      {off ? <span className="gx-pk"><b>{off.label}</b><small>{off.short}</small></span> : (
+        <span className="gx-pk">
+          <span className="gx-d">{pct(pick.prob)}<Mark hit={pick.hit} /></span>
+          <small>{pick.label}</small>
+        </span>
+      )}
     </button>
   );
 };
+
+const COUNT_NOTE = 'Los aciertos se cuentan solo con el pronóstico recomendado, que es el principal de cada partido. Los cancelados o aplazados no cuentan.';
 
 const HitsView: React.FC<{ onOpenAudit: () => void }> = ({ onOpenAudit }) => {
   const [list, setList] = useState<{ f: MatchFixture; hits: Record<TopicKey, boolean | null> }[] | null>(null);
@@ -146,11 +152,7 @@ const HitsView: React.FC<{ onOpenAudit: () => void }> = ({ onOpenAudit }) => {
         <>
           <div className="gx-hit" style={{ marginTop: 0 }}>
             <span className="gx-d">{rec.won} de {rec.total}</span>
-            <span>recomendados cumplidos entre ayer y hoy</span>
-          </div>
-          <div className="gx-box" style={{ margin: '14px 0' }}>
-            <h3>Por tipo de pronóstico</h3>
-            {TOPICS.map((t) => line(t.key, t.name, list.map((x) => x.hits[t.key])))}
+            <span>aciertos entre ayer y hoy</span>
           </div>
           <div className="gx-box" style={{ margin: '14px 0' }}>
             <h3>Recomendados por torneo</h3>
@@ -158,11 +160,17 @@ const HitsView: React.FC<{ onOpenAudit: () => void }> = ({ onOpenAudit }) => {
               line(b.key, b.league.name, list.filter((x) => b.fixtures.includes(x.f)).map((x) => x.hits.rec))
             )}
           </div>
+          <div className="gx-box" style={{ margin: '14px 0' }}>
+            <h3>Pronósticos de prueba</h3>
+            <p className="gx-empty">No suman en los aciertos de arriba. Los usamos para probar y mejorar la app.</p>
+            {TOPICS.filter((t) => t.key !== 'rec').map((t) => line(t.key, t.name, list.map((x) => x.hits[t.key])))}
+          </div>
         </>
       ) : (
         <div className="gx-blank"><h3>Todavía no hay resultados</h3><p>Aparecerán cuando terminen los partidos.</p></div>
       )}
-      <p className="gx-note">Dorado: cumplido. Burdeos: no cumplido. Córners y tarjetas solo cuentan cuando se publican los datos del partido.</p>
+      <p className="gx-note">{COUNT_NOTE}</p>
+      <p className="gx-note" style={{ paddingTop: 0 }}>Dorado: cumplido. Burdeos: no cumplido. Córners y tarjetas solo cuentan cuando se publican los datos del partido.</p>
       <button type="button" className="gx-btn alt" style={{ width: '100%' }} onClick={onOpenAudit}>Ver los últimos 7 días</button>
     </>
   );
@@ -172,6 +180,8 @@ export const SoccerBoard: React.FC<Props> = (p) => {
   const [topic, setTopic] = useState<TopicKey>('rec');
   const [shut, setShut] = useState<Record<string, boolean>>({});
   const [picking, setPicking] = useState(false);
+  // En el celular el detalle tapa la lista: al volver queda marcado el último partido abierto.
+  const [lastOpened, setLastOpened] = useState<string | null>(null);
   const { analysesMap, favoriteIds, view, mainTab } = p;
 
   const searching = p.searchQuery.trim().length > 0;
@@ -189,13 +199,15 @@ export const SoccerBoard: React.FC<Props> = (p) => {
         }),
     [p.fixtures, view, favoriteIds, searching, mainTab, analysesMap]
   );
+  const activeId = p.activeId || lastOpened;
+  const open = (f: MatchFixture, analysis: MatchAnalysis, key: TopicKey) => { setLastOpened(f.id); p.onOpen(f, analysis, key); };
   const byId = useMemo(() => new Map(items.map((x) => [x.f.id, x])), [items]);
   const blocks = useMemo(() => groupByLeague(items.map((x) => x.f)), [items]);
   const liveCount = p.fixtures.filter(isLiveMatch).length;
   const day = tally(items.map((x) => x.picks.rec.hit));
   // Primero lo que todavía se puede seguir; lo ya jugado queda al final.
   const featured = useMemo(
-    () => [...items].sort((a, b) => Number(isFinishedMatch(a.f)) - Number(isFinishedMatch(b.f)) || b.picks.rec.prob - a.picks.rec.prob).slice(0, 6),
+    () => items.filter((x) => !offInfo(x.f)).sort((a, b) => Number(isFinishedMatch(a.f)) - Number(isFinishedMatch(b.f)) || b.picks.rec.prob - a.picks.rec.prob).slice(0, 6),
     [items]
   );
   const byProb = mainTab === 'TOP_PICKS';
@@ -208,12 +220,12 @@ export const SoccerBoard: React.FC<Props> = (p) => {
         key={f.id}
         f={f}
         pick={x.picks[topic]}
-        active={p.activeId === f.id}
+        active={!picking && activeId === f.id}
         updated={p.updatedIds.has(f.id)}
         picking={picking}
         picked={p.selectedIds.has(f.id)}
         first={first}
-        onClick={() => (picking ? p.onToggleSelect(f.id) : p.onOpen(f, x.analysis, topic))}
+        onClick={() => (picking ? p.onToggleSelect(f.id) : open(f, x.analysis, topic))}
       />
     );
   };
@@ -256,7 +268,7 @@ export const SoccerBoard: React.FC<Props> = (p) => {
                     <div className="gx-hit">
                       <span className="gx-d">{day.won} de {day.total}</span>
                       <span>
-                        recomendados cumplidos
+                        aciertos del pronóstico principal
                         <span className="gx-ticks" aria-hidden="true">
                           {items.filter((x) => x.picks.rec.hit !== null).slice(0, 40).map((x) => (
                             <i key={x.f.id} className={x.picks.rec.hit ? '' : 'n'} />
@@ -270,7 +282,7 @@ export const SoccerBoard: React.FC<Props> = (p) => {
                     {featured.map(({ f, analysis, picks }) => {
                       const played = isLiveMatch(f) || isFinishedMatch(f);
                       return (
-                        <button type="button" className="gx-rec" key={f.id} onClick={() => p.onOpen(f, analysis, 'rec')}>
+                        <button type="button" className={`gx-rec${activeId === f.id ? ' sel' : ''}`} aria-current={activeId === f.id || undefined} key={f.id} onClick={() => open(f, analysis, 'rec')}>
                           <span>
                             <span
                               className="gx-art"
@@ -308,6 +320,9 @@ export const SoccerBoard: React.FC<Props> = (p) => {
                       <button type="button" key={t.key} aria-pressed={topic === t.key} onClick={() => setTopic(t.key)}>{t.name}</button>
                     ))}
                   </div>
+                  {topic !== 'rec' && (
+                    <p className="gx-trial">Pronóstico de prueba: nos sirve para mejorar la app y no suma en los aciertos. Solo cuenta el recomendado.</p>
+                  )}
                   <div className="gx-ord">
                     <span>{matches(items.length)}</span>
                     {mainTab === 'LIVE' && view === 'games' && !searching ? (
@@ -328,7 +343,7 @@ export const SoccerBoard: React.FC<Props> = (p) => {
                   </div>
                   {byProb ? (
                     <div className="gx-lg">
-                      {[...items].sort((a, b) => b.picks[topic].prob - a.picks[topic].prob).map((x, i) => row(x.f, i === 0))}
+                      {[...items].sort((a, b) => Number(Boolean(offInfo(a.f))) - Number(Boolean(offInfo(b.f))) || b.picks[topic].prob - a.picks[topic].prob).map((x, i) => row(x.f, i === 0))}
                     </div>
                   ) : (
                     blocks.map((b, i) => {
@@ -346,7 +361,7 @@ export const SoccerBoard: React.FC<Props> = (p) => {
                             <span className="gx-tile"><LeagueMark key={b.key} league={b.league} /></span>
                             <span><strong>{b.league.name}</strong><small>{b.place}</small></span>
                             <span className="n">
-                              {done.total ? <>{done.won} de {done.total}<br />cumplidos</> : matches(b.fixtures.length)}
+                              {topic === 'rec' && done.total ? <>{done.won} de {done.total}<br />aciertos</> : matches(b.fixtures.length)}
                             </span>
                             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 7l6 6 6-6" /></svg>
                           </button>
@@ -380,16 +395,18 @@ export const SoccerBoard: React.FC<Props> = (p) => {
                   <div className="gx-sec"><h2>Otros días</h2></div>
                   <div className="gx-lg">
                     {p.otherDayMatches.map(({ dateLabel, fixture, analysis }) => (
-                      <button type="button" className="gx-row" key={`${dateLabel}-${fixture.id}`} onClick={() => p.onOpen(fixture, analysis, 'rec')}>
+                      <button type="button" className="gx-row" key={`${dateLabel}-${fixture.id}`} onClick={() => open(fixture, analysis, 'rec')}>
                         <time>{dateLabel}<br />{fixture.time}</time>
                         <span>
                           <span className="gx-tm"><Crest src={fixture.homeTeam.logo} /><span>{teamName(fixture, 'home')}</span><span /></span>
                           <span className="gx-tm"><Crest src={fixture.awayTeam.logo} /><span>{teamName(fixture, 'away')}</span><span /></span>
                         </span>
-                        <span className="gx-pk">
-                          <span className="gx-d">{pct(buildMatchPicks(fixture, analysis).picks.rec.prob)}</span>
-                          <small>{buildMatchPicks(fixture, analysis).picks.rec.label}</small>
-                        </span>
+                        {offInfo(fixture) ? <span className="gx-pk"><b>{offInfo(fixture)!.label}</b><small>{offInfo(fixture)!.short}</small></span> : (
+                          <span className="gx-pk">
+                            <span className="gx-d">{pct(buildMatchPicks(fixture, analysis).picks.rec.prob)}</span>
+                            <small>{buildMatchPicks(fixture, analysis).picks.rec.label}</small>
+                          </span>
+                        )}
                       </button>
                     ))}
                   </div>
