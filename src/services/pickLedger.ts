@@ -6,7 +6,7 @@
  *  - La liquidación (WON/LOST) se hace después con el marcador oficial.
  *  - Módulo puro (sin React / sin red): lo usan el cliente (sellado) y el servidor (validación + liquidación).
  */
-import type { MatchFixture, MatchAnalysis, NBAMatchFixture, NBAAnalysis } from '../types';
+import type { BestMarketPick, MatchFixture, MatchAnalysis, NBAMatchFixture, NBAAnalysis } from '../types';
 
 export const LEDGER_MODEL_VERSION = 'gm-2026-11-19a';
 export const LEDGER_MAX_SOCCER_PICKS_PER_MATCH = 4;
@@ -76,6 +76,22 @@ function kickoffOf(f: { startTimestamp?: number; date: string; time: string }): 
   return isNaN(t) ? 0 : t;
 }
 
+/** Traduce un pronóstico de fútbol a la clave (y línea) con la que se comprueba su resultado. */
+export function soccerPickMarket(
+  p: Pick<BestMarketPick, 'id' | 'category' | 'label'>,
+  homeFav: boolean
+): { key: string | null; line: number | null } {
+  const isUnder = /menos|under/i.test(p.label);
+  if (p.id === 'dc_1x' || p.id === 'dc_x2' || p.id === 'goals_over15' || p.id === 'goals_under35') {
+    return { key: p.id, line: null };
+  }
+  if (p.id === 'btts_pick') return { key: /:\s*no/i.test(p.label) ? 'btts_no' : 'btts_yes', line: null };
+  if (p.id === 'winner_1x2') return { key: homeFav ? 'win_home' : 'win_away', line: null };
+  if (p.category === 'CORNERS') return { key: isUnder ? 'corners_under' : 'corners_over', line: parseLine(p.label) };
+  if (p.category === 'CARDS') return { key: isUnder ? 'cards_under' : 'cards_over', line: parseLine(p.label) };
+  return { key: null, line: null };
+}
+
 /** Fútbol: sella topSafePick (rank 1) + siguientes mejores (rank 2..N) para ampliar muestra de calibración. */
 export function buildSoccerLedgerPicks(fixture: MatchFixture, analysis: MatchAnalysis): LedgerPick[] {
   if (fixture.status !== 'SCHEDULED') return [];
@@ -91,23 +107,7 @@ export function buildSoccerLedgerPicks(fixture: MatchFixture, analysis: MatchAna
 
   for (const p of ranked) {
     if (out.length >= LEDGER_MAX_SOCCER_PICKS_PER_MATCH) break;
-    let key: string | null = null;
-    let line: number | null = null;
-    const isUnder = /menos|under/i.test(p.label);
-
-    if (p.id === 'dc_1x') key = 'dc_1x';
-    else if (p.id === 'dc_x2') key = 'dc_x2';
-    else if (p.id === 'goals_over15') key = 'goals_over15';
-    else if (p.id === 'goals_under35') key = 'goals_under35';
-    else if (p.id === 'btts_pick') key = /:\s*no/i.test(p.label) ? 'btts_no' : 'btts_yes';
-    else if (p.id === 'winner_1x2') key = homeFav ? 'win_home' : 'win_away';
-    else if (p.category === 'CORNERS') {
-      key = isUnder ? 'corners_under' : 'corners_over';
-      line = parseLine(p.label);
-    } else if (p.category === 'CARDS') {
-      key = isUnder ? 'cards_under' : 'cards_over';
-      line = parseLine(p.label);
-    }
+    const { key, line } = soccerPickMarket(p, homeFav);
     if (!key) continue;
     if (NEEDS_LINE.has(key) && line === null) continue;
     const uniq = `${key}|${line ?? ''}`;

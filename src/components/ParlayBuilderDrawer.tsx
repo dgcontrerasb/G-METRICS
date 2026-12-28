@@ -221,12 +221,12 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
           onClick={toggleOpen}
           type="button"
           aria-label="Abrir boleto de apuestas combinadas"
-          className="fixed bottom-18 right-3.5 sm:bottom-6 sm:right-6 z-40 group flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl bg-[#161b22] border border-[#d9b114]/60 shadow-[0_12px_32px_-8px_rgba(0,0,0,0.5)] text-white transition-all duration-200 active:scale-95 cursor-pointer"
+          className="fixed bottom-18 right-3.5 sm:bottom-6 sm:right-6 z-40 group flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl bg-[#1f1d1a] border border-[#e2b95f]/60 shadow-[0_12px_32px_-8px_rgba(0,0,0,0.5)] text-white transition-all duration-200 active:scale-95 cursor-pointer"
         >
           {/* Badge count */}
-          <div className="relative flex items-center justify-center w-8 h-8 rounded-xl bg-[#0b0e14] border border-[#30363d] text-[#d9b114] font-mono font-black text-xs shadow-xs">
-            <Ticket className="w-4 h-4 text-[#d9b114]" />
-            <span className="absolute -top-1.5 -right-1.5 flex h-4.5 min-w-4.5 px-1 items-center justify-center rounded-full bg-[#d9b114] text-[10px] font-black text-slate-950 ring-2 ring-[#161b22]">
+          <div className="relative flex items-center justify-center w-8 h-8 rounded-xl bg-[#141311] border border-[#38342e] text-[#e2b95f] font-mono font-black text-xs shadow-xs">
+            <Ticket className="w-4 h-4 text-[#e2b95f]" />
+            <span className="absolute -top-1.5 -right-1.5 flex h-4.5 min-w-4.5 px-1 items-center justify-center rounded-full bg-[#e2b95f] text-[10px] font-black text-slate-950 ring-2 ring-[#1f1d1a]">
               {picks.length}
             </span>
           </div>
@@ -235,16 +235,16 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
           <div className="flex flex-col text-left">
             <div className="flex items-center gap-1.5 leading-none">
               <span className="text-[11px] font-extrabold text-white uppercase tracking-wider font-sans">Boleto</span>
-              <span className="bg-[#0b0e14] border border-[#30363d] text-white px-1.5 py-0.5 rounded-md text-[11px] font-black font-mono tabular-nums leading-none">
+              <span className="bg-[#141311] border border-[#38342e] text-white px-1.5 py-0.5 rounded-md text-[11px] font-black font-mono tabular-nums leading-none">
                 {totalOdds.toFixed(2)}x
               </span>
             </div>
-            <span className="text-[10px] font-mono tabular-nums font-semibold text-[#00ff66] mt-1">
+            <span className="text-[10px] font-mono tabular-nums font-semibold text-[#94c096] mt-1">
               +{formattedProfit}
             </span>
           </div>
 
-          <ChevronUp className="w-4 h-4 text-[#d9b114] group-hover:-translate-y-0.5 transition-transform shrink-0" />
+          <ChevronUp className="w-4 h-4 text-[#e2b95f] group-hover:-translate-y-0.5 transition-transform shrink-0" />
         </button>
       )}
 
@@ -259,29 +259,29 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
 
           {/* Modal / Sheet Container */}
           <div
-            className="relative w-full sm:max-w-lg bg-[#161b22] border-t sm:border border-[#30363d] rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col max-h-[85vh] sm:max-h-[86vh] z-10 animate-in slide-in-from-bottom duration-250 overflow-hidden text-white"
+            className="relative w-full sm:max-w-lg bg-[#1f1d1a] border-t sm:border border-[#38342e] rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col max-h-[85vh] sm:max-h-[86vh] z-10 animate-in slide-in-from-bottom duration-250 overflow-hidden text-white"
           >
             {/* Mobile Pull Handle */}
-            <div className="sm:hidden flex justify-center pt-2 pb-1 bg-[#0b0e14] shrink-0">
-              <div className="w-10 h-1 rounded-full bg-[#30363d]" />
+            <div className="sm:hidden flex justify-center pt-2 pb-1 bg-[#141311] shrink-0">
+              <div className="w-10 h-1 rounded-full bg-[#38342e]" />
             </div>
 
             {/* Header */}
-            <div className="px-4 py-3 border-b border-[#30363d] flex items-center justify-between gap-3 bg-[#0b0e14] shrink-0">
+            <div className="px-4 py-3 border-b border-[#38342e] flex items-center justify-between gap-3 bg-[#141311] shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-[#161b22] border border-[#30363d] flex items-center justify-center shrink-0 shadow-2xs">
-                  <Ticket className="w-4 h-4 text-[#d9b114]" />
+                <div className="w-8 h-8 rounded-xl bg-[#1f1d1a] border border-[#38342e] flex items-center justify-center shrink-0 shadow-2xs">
+                  <Ticket className="w-4 h-4 text-[#e2b95f]" />
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <h3 className="font-sans font-extrabold text-xs sm:text-sm text-white truncate">
-                      Boleto Combinado
+                      Boleto
                     </h3>
-                    <span className="bg-[#161b22] border border-[#30363d] text-[#8b949e] px-2 py-0.5 rounded-full font-mono text-[10px] font-bold shrink-0">
+                    <span className="bg-[#1f1d1a] border border-[#38342e] text-[#b0a798] px-2 py-0.5 rounded-full font-mono text-[10px] font-bold shrink-0">
                       {picks.length} {picks.length === 1 ? 'partido' : 'partidos'}
                     </span>
                   </div>
-                  <p className="text-[10px] text-[#8b949e] font-sans truncate hidden sm:block">
+                  <p className="text-[10px] text-[#b0a798] font-sans truncate hidden sm:block">
                     Multiplica cuotas y calcula probabilidad matemática
                   </p>
                 </div>
@@ -292,10 +292,10 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                   <button
                     onClick={onOpenHistory}
                     type="button"
-                    className="px-2.5 py-1 rounded-xl text-[11px] font-sans font-semibold text-[#8b949e] hover:text-white bg-[#161b22] hover:bg-[#21262d] transition-colors flex items-center gap-1 cursor-pointer border border-[#30363d]"
+                    className="px-2.5 py-1 rounded-xl text-[11px] font-sans font-semibold text-[#b0a798] hover:text-white bg-[#1f1d1a] hover:bg-[#2c2925] transition-colors flex items-center gap-1 cursor-pointer border border-[#38342e]"
                     title="Ver historial de boletos guardados"
                   >
-                    <History className="w-3.5 h-3.5 text-[#d9b114]" />
+                    <History className="w-3.5 h-3.5 text-[#e2b95f]" />
                     <span>Historial</span>
                   </button>
                 )}
@@ -313,7 +313,7 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                 <button
                   onClick={() => setIsOpen(false)}
                   type="button"
-                  className="p-1.5 rounded-xl bg-[#161b22] text-[#8b949e] hover:text-white hover:bg-[#21262d] border border-[#30363d] transition-colors cursor-pointer"
+                  className="p-1.5 rounded-xl bg-[#1f1d1a] text-[#b0a798] hover:text-white hover:bg-[#2c2925] border border-[#38342e] transition-colors cursor-pointer"
                   aria-label="Cerrar boleto"
                 >
                   <X className="w-4 h-4" />
@@ -323,17 +323,17 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
 
             {/* Compact Dismissible Odds Transparency Warning */}
             {showDisclaimer && (
-              <div className="px-3.5 py-1.5 bg-[#0b0e14] border-b border-[#30363d] flex items-center justify-between gap-2 shrink-0">
+              <div className="px-3.5 py-1.5 bg-[#141311] border-b border-[#38342e] flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <AlertCircle className="w-3.5 h-3.5 text-[#d9b114] shrink-0" />
-                  <p className="text-[10px] sm:text-[11px] text-[#8b949e] leading-tight truncate">
+                  <AlertCircle className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" />
+                  <p className="text-[10px] sm:text-[11px] text-[#b0a798] leading-tight">
                     <strong className="text-white">Cuotas estimadas:</strong> Pulsa <strong className="font-mono text-white">✎</strong> en cada línea para calibrar con tu casa.
                   </p>
                 </div>
                 <button
                   onClick={() => setShowDisclaimer(false)}
                   type="button"
-                  className="p-1 rounded-lg text-[#8b949e] hover:text-white transition-colors shrink-0 cursor-pointer"
+                  className="p-1 rounded-lg text-[#b0a798] hover:text-white transition-colors shrink-0 cursor-pointer"
                   aria-label="Cerrar aviso"
                   title="Ocultar aviso"
                 >
@@ -343,29 +343,29 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
             )}
 
             {/* Slip Body (High-Priority Scrollable Picks List) */}
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2.5 sm:p-3.5 space-y-2 custom-scrollbar bg-[#0b0e14]/50">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2.5 sm:p-3.5 space-y-2 custom-scrollbar bg-[#141311]/50">
               {picks.length === 0 ? (
-                <div className="bg-[#161b22] border border-[#30363d] rounded-2xl py-10 px-4 text-center">
-                  <div className="w-14 h-14 mx-auto rounded-2xl bg-[#0b0e14] border border-[#30363d] flex items-center justify-center text-[#8b949e] mb-3 shadow-2xs">
-                    <Ticket className="w-7 h-7 text-[#d9b114]" />
+                <div className="bg-[#1f1d1a] border border-[#38342e] rounded-2xl py-10 px-4 text-center">
+                  <div className="w-14 h-14 mx-auto rounded-2xl bg-[#141311] border border-[#38342e] flex items-center justify-center text-[#b0a798] mb-3 shadow-2xs">
+                    <Ticket className="w-7 h-7 text-[#e2b95f]" />
                   </div>
                   <h4 className="font-sans font-bold text-white text-sm mb-1">
                     Tu boleto está vacío
                   </h4>
-                  <p className="text-[#8b949e] text-xs max-w-xs mx-auto mb-4 leading-relaxed">
-                    Toca el botón <span className="text-[#00ff66] font-semibold font-mono">🎫 +</span> en cualquier partido de Fútbol o NBA para armar tu apuesta combinada.
+                  <p className="text-[#b0a798] text-xs max-w-xs mx-auto mb-4 leading-relaxed">
+                    Toca el botón <span className="text-[#94c096] font-semibold font-mono">🎫 +</span> en cualquier partido de Fútbol o NBA para armar tu apuesta combinada.
                   </p>
                   <button
                     onClick={() => setIsOpen(false)}
                     type="button"
-                    className="px-4 py-2 rounded-xl bg-[#161b22] hover:bg-[#21262d] text-white border border-[#30363d] hover:border-[#d9b114]/50 font-bold text-xs transition-colors cursor-pointer shadow-xs"
+                    className="px-4 py-2 rounded-xl bg-[#1f1d1a] hover:bg-[#2c2925] text-white border border-[#38342e] hover:border-[#e2b95f]/50 font-bold text-xs transition-colors cursor-pointer shadow-xs"
                   >
                     Explorar Partidos
                   </button>
                 </div>
               ) : (
                 <>
-                  <div className="flex items-center justify-between px-1 pb-0.5 text-[10px] font-sans text-[#8b949e]">
+                  <div className="flex items-center justify-between px-1 pb-0.5 text-[10px] font-sans text-[#b0a798]">
                     <span className="font-semibold">Líneas seleccionadas ({picks.length})</span>
                     <span>Toca ✎ para editar cuota</span>
                   </div>
@@ -377,18 +377,18 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                     return (
                       <div
                         key={pick.id}
-                        className="bg-[#161b22] border border-[#30363d] p-2.5 sm:p-3 rounded-2xl hover:border-[#d9b114]/50 transition-all"
+                        className="bg-[#1f1d1a] border border-[#38342e] p-2.5 sm:p-3 rounded-2xl hover:border-[#e2b95f]/50 transition-all"
                       >
                         {/* Row 1: Index + Sport + Match Title + Remove */}
                         <div className="flex items-center justify-between gap-1.5 mb-1.5">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="w-4.5 h-4.5 rounded-lg bg-[#0b0e14] border border-[#30363d] text-[9px] font-mono tabular-nums font-bold text-[#8b949e] flex items-center justify-center shrink-0">
+                            <span className="w-4.5 h-4.5 rounded-lg bg-[#141311] border border-[#38342e] text-[9px] font-mono tabular-nums font-bold text-[#b0a798] flex items-center justify-center shrink-0">
                               {idx + 1}
                             </span>
                             <span className="text-xs shrink-0">
                               {pick.sport === 'NBA' ? '🏀' : '⚽'}
                             </span>
-                            <span className="font-sans font-bold text-xs text-white truncate">
+                            <span className="font-sans font-bold text-xs text-white line-clamp-2">
                               {pick.matchTitle}
                             </span>
                           </div>
@@ -396,7 +396,7 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                           <button
                             onClick={() => removePick(pick.id)}
                             type="button"
-                            className="p-1 rounded-lg text-[#8b949e] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
+                            className="p-1 rounded-lg text-[#b0a798] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
                             title="Eliminar selección"
                           >
                             <X className="w-3.5 h-3.5" />
@@ -406,15 +406,15 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                         {/* Row 2: Selection Label + Probability + Odd button */}
                         <div className="flex items-center justify-between gap-2 pl-6">
                           <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                            <span className="bg-[#0b0e14] border border-[#30363d] text-white px-2 py-0.5 rounded-lg font-sans font-bold text-[11px] truncate max-w-full">
+                            <span className="bg-[#141311] border border-[#38342e] text-white px-2 py-0.5 rounded-lg font-sans font-bold text-[11px] max-w-full">
                               {pick.selectionLabel}
                             </span>
                             {pick.isEV && (
-                              <span className="bg-[#00ff66]/10 text-[#00ff66] border border-[#00ff66]/30 px-1.5 py-0.5 rounded-md font-mono text-[9px] font-bold shrink-0">
+                              <span className="bg-[#94c096]/10 text-[#94c096] border border-[#94c096]/30 px-1.5 py-0.5 rounded-md font-mono text-[9px] font-bold shrink-0">
                                 +EV
                               </span>
                             )}
-                            <span className="text-[10px] text-[#8b949e] font-mono tabular-nums font-semibold shrink-0">
+                            <span className="text-[10px] text-[#b0a798] font-mono tabular-nums font-semibold shrink-0">
                               {pick.probability}%
                             </span>
                           </div>
@@ -433,7 +433,7 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                                     if (e.key === 'Escape') setEditingPickId(null);
                                   }}
                                   autoFocus
-                                  className="w-14 px-1.5 py-0.5 rounded-lg bg-[#0b0e14] border border-[#00ff66] text-right font-mono font-bold text-xs text-[#00ff66] focus:outline-none"
+                                  className="w-14 px-1.5 py-0.5 rounded-lg bg-[#141311] border border-[#94c096] text-right font-mono font-bold text-xs text-[#94c096] focus:outline-none"
                                 />
                                 <button
                                   onClick={() => handleSaveEditOdd(pick.id)}
@@ -451,8 +451,8 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                                   type="button"
                                   className={`px-2 py-0.5 rounded-lg font-mono font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer ${
                                     isOddModified
-                                      ? 'bg-[#d9b114]/15 border border-[#d9b114] text-[#d9b114]'
-                                      : 'bg-[#0b0e14] border border-[#30363d] text-white hover:border-[#d9b114]/60'
+                                      ? 'bg-[#e2b95f]/15 border border-[#e2b95f] text-[#e2b95f]'
+                                      : 'bg-[#141311] border border-[#38342e] text-white hover:border-[#e2b95f]/60'
                                   }`}
                                   title="Toca para calibrar cuota con tu casa de apuestas"
                                 >
@@ -464,7 +464,7 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                                   <button
                                     onClick={() => updatePickOdd(pick.id, pick.referenceOdd)}
                                     type="button"
-                                    className="text-[9px] text-[#8b949e] hover:text-white underline cursor-pointer"
+                                    className="text-[9px] text-[#b0a798] hover:text-white underline cursor-pointer"
                                     title={`Restablecer a cuota de referencia @${pick.referenceOdd.toFixed(2)}`}
                                   >
                                     Ref
@@ -506,24 +506,24 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                     <div
                       className={`mt-2 p-3 rounded-2xl border space-y-2 shadow-2xs ${
                         adminStressEval.stressTest.trafficLight === 'GREEN'
-                          ? 'bg-[#161b22] border-emerald-500/40'
+                          ? 'bg-[#1f1d1a] border-emerald-500/40'
                           : adminStressEval.stressTest.trafficLight === 'YELLOW'
-                          ? 'bg-[#161b22] border-[#d9b114]/40'
-                          : 'bg-[#161b22] border-rose-500/40'
+                          ? 'bg-[#1f1d1a] border-[#e2b95f]/40'
+                          : 'bg-[#1f1d1a] border-rose-500/40'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div className="flex items-center gap-1.5">
-                          <ShieldCheck className="w-3.5 h-3.5 text-[#d9b114] shrink-0" />
+                          <ShieldCheck className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" />
                           <span className="text-[10px] font-mono font-extrabold uppercase tracking-wider text-white">
                             Beta Admin · Fair Odds &amp; Estrés
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5 font-mono text-[10px]">
-                          <span className="bg-[#0b0e14] border border-[#d9b114]/60 text-[#d9b114] px-2 py-0.5 rounded-lg font-bold">
+                          <span className="bg-[#141311] border border-[#e2b95f]/60 text-[#e2b95f] px-2 py-0.5 rounded-lg font-bold">
                             Fair Mín: @{adminStressEval.combinedFairMinOdd.toFixed(2)}x+
                           </span>
-                          <span className="px-2 py-0.5 rounded-lg bg-[#0b0e14] border border-[#30363d] text-white font-bold">
+                          <span className="px-2 py-0.5 rounded-lg bg-[#141311] border border-[#38342e] text-white font-bold">
                             {adminStressEval.stressTest.trafficLight === 'GREEN'
                               ? '🟢'
                               : adminStressEval.stressTest.trafficLight === 'YELLOW'
@@ -535,15 +535,15 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                       </div>
 
                       {/* Consejo G METRICS Compacto */}
-                      <div className="p-2.5 rounded-xl bg-[#0b0e14] border border-[#30363d] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <p className="text-[10.5px] font-medium text-[#8b949e] leading-snug">
+                      <div className="p-2.5 rounded-xl bg-[#141311] border border-[#38342e] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <p className="text-[10.5px] font-medium text-[#b0a798] leading-snug">
                           {adminStressEval.stressTest.gMetricsAdvice}
                         </p>
                         {picks.length >= 3 && (
                           <button
                             type="button"
                             onClick={handleTrimHardestTwoPicks}
-                            className="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#d9b114] hover:bg-[#c5a013] text-slate-950 font-sans font-extrabold text-[10px] transition-colors cursor-pointer"
+                            className="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#e2b95f] hover:bg-[#c5a013] text-slate-950 font-sans font-extrabold text-[10px] transition-colors cursor-pointer"
                           >
                             Quitar las 2 más difíciles
                           </button>
@@ -557,12 +557,12 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
 
             {/* Streamlined Docked Footer / Bento 2x2 Metrics Matrix */}
             {picks.length > 0 && (
-              <div className="bg-[#0b0e14] border-t border-[#30363d] shadow-2xl shrink-0 z-20">
+              <div className="bg-[#141311] border-t border-[#38342e] shadow-2xl shrink-0 z-20">
                 {/* 1. Matriz Bento de Métricas del Ticket (2x2 en Móvil, 4 cols en PC) */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2 p-2.5 sm:p-3 bg-[#0b0e14] border-b border-[#30363d]">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2 p-2.5 sm:p-3 bg-[#141311] border-b border-[#38342e]">
                   {/* Cuota Combinada */}
-                  <div className="bg-[#161b22] border border-[#30363d] rounded-xl px-2.5 py-1.5 sm:py-2 flex flex-col justify-center">
-                    <span className="text-[9px] font-sans text-[#8b949e] uppercase tracking-wider font-bold">
+                  <div className="bg-[#1f1d1a] border border-[#38342e] rounded-xl px-2.5 py-1.5 sm:py-2 flex flex-col justify-center">
+                    <span className="text-[9px] font-sans text-[#b0a798] uppercase tracking-wider font-bold">
                       Cuota Total
                     </span>
                     <span className="font-mono tabular-nums font-black text-sm sm:text-base text-white leading-tight mt-0.5">
@@ -571,18 +571,18 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                   </div>
 
                   {/* Probabilidad Conjunta */}
-                  <div className="bg-[#161b22] border border-[#30363d] rounded-xl px-2.5 py-1.5 sm:py-2 flex flex-col justify-center">
-                    <span className="text-[9px] font-sans text-[#8b949e] uppercase tracking-wider font-bold">
+                  <div className="bg-[#1f1d1a] border border-[#38342e] rounded-xl px-2.5 py-1.5 sm:py-2 flex flex-col justify-center">
+                    <span className="text-[9px] font-sans text-[#b0a798] uppercase tracking-wider font-bold">
                       Prob. Conjunta
                     </span>
-                    <span className="font-mono tabular-nums font-black text-sm sm:text-base text-[#d9b114] leading-tight mt-0.5">
+                    <span className="font-mono tabular-nums font-black text-sm sm:text-base text-[#e2b95f] leading-tight mt-0.5">
                       {jointProbability}%
                     </span>
                   </div>
 
                   {/* Semáforo de Riesgo */}
-                  <div className="bg-[#161b22] border border-[#30363d] rounded-xl px-2.5 py-1.5 sm:py-2 flex flex-col justify-center">
-                    <span className="text-[9px] font-sans text-[#8b949e] uppercase tracking-wider font-bold">
+                  <div className="bg-[#1f1d1a] border border-[#38342e] rounded-xl px-2.5 py-1.5 sm:py-2 flex flex-col justify-center">
+                    <span className="text-[9px] font-sans text-[#b0a798] uppercase tracking-wider font-bold">
                       Nivel Riesgo
                     </span>
                     <div className="flex items-center gap-1.5 mt-0.5">
@@ -600,11 +600,11 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                   <button
                     onClick={() => setIsCalculatorExpanded(!isCalculatorExpanded)}
                     type="button"
-                    className="bg-[#161b22] border border-[#30363d] hover:border-[#d9b114]/60 rounded-xl px-2.5 py-1.5 sm:py-2 flex items-center justify-between gap-1 text-left cursor-pointer transition-all"
+                    className="bg-[#1f1d1a] border border-[#38342e] hover:border-[#e2b95f]/60 rounded-xl px-2.5 py-1.5 sm:py-2 flex items-center justify-between gap-1 text-left cursor-pointer transition-all"
                     title={isCalculatorExpanded ? 'Plegar opciones de stake' : 'Desplegar opciones de stake'}
                   >
                     <div className="min-w-0">
-                      <span className="text-[9px] font-sans text-[#8b949e] uppercase tracking-wider font-bold block">
+                      <span className="text-[9px] font-sans text-[#b0a798] uppercase tracking-wider font-bold block">
                         Stake (Editar)
                       </span>
                       <span className="font-mono tabular-nums font-black text-xs sm:text-sm text-white truncate block mt-0.5">
@@ -612,7 +612,7 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                       </span>
                     </div>
                     <ChevronUp
-                      className={`w-3.5 h-3.5 text-[#d9b114] transition-transform duration-200 shrink-0 ${
+                      className={`w-3.5 h-3.5 text-[#e2b95f] transition-transform duration-200 shrink-0 ${
                         isCalculatorExpanded ? 'rotate-180' : ''
                       }`}
                     />
@@ -621,14 +621,14 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
 
                 {/* 2. Expandable Stake Adjuster & Return Breakdown */}
                 {isCalculatorExpanded && (
-                  <div className="px-2.5 sm:px-3 py-2.5 bg-[#0b0e14] border-b border-[#30363d] animate-in slide-in-from-bottom-2 duration-150">
-                    <div className="bg-[#161b22] border border-[#30363d] rounded-2xl p-2.5 sm:p-3 space-y-2.5">
+                  <div className="px-2.5 sm:px-3 py-2.5 bg-[#141311] border-b border-[#38342e] animate-in slide-in-from-bottom-2 duration-150">
+                    <div className="bg-[#1f1d1a] border border-[#38342e] rounded-2xl p-2.5 sm:p-3 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-sans text-[#8b949e] font-semibold">
+                        <span className="text-xs font-sans text-[#b0a798] font-semibold">
                           Monto a Apostar (Stake):
                         </span>
                         <div className="relative">
-                          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8b949e] text-xs font-mono">
+                          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#b0a798] text-xs font-mono">
                             $
                           </span>
                           <input
@@ -637,7 +637,7 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                             min="1000"
                             value={stake}
                             onChange={(e) => setStake(Number(e.target.value))}
-                            className="w-32 pl-6 pr-2.5 py-1 rounded-xl bg-[#0b0e14] border border-[#30363d] font-mono tabular-nums font-bold text-xs text-white text-right focus:outline-none focus:border-[#d9b114]"
+                            className="w-32 pl-6 pr-2.5 py-1 rounded-xl bg-[#141311] border border-[#38342e] font-mono tabular-nums font-bold text-xs text-white text-right focus:outline-none focus:border-[#e2b95f]"
                           />
                         </div>
                       </div>
@@ -647,49 +647,49 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                         <button
                           onClick={() => handleQuickStakeSet(10000)}
                           type="button"
-                          className="px-2.5 py-1 rounded-lg bg-[#0b0e14] hover:bg-[#21262d] border border-[#30363d] text-white font-mono tabular-nums text-[10px] font-bold transition-colors cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-[#141311] hover:bg-[#2c2925] border border-[#38342e] text-white font-mono tabular-nums text-[10px] font-bold transition-colors cursor-pointer"
                         >
                           $10K
                         </button>
                         <button
                           onClick={() => handleQuickStakeSet(20000)}
                           type="button"
-                          className="px-2.5 py-1 rounded-lg bg-[#0b0e14] hover:bg-[#21262d] border border-[#30363d] text-white font-mono tabular-nums text-[10px] font-bold transition-colors cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-[#141311] hover:bg-[#2c2925] border border-[#38342e] text-white font-mono tabular-nums text-[10px] font-bold transition-colors cursor-pointer"
                         >
                           $20K
                         </button>
                         <button
                           onClick={() => handleQuickStakeSet(50000)}
                           type="button"
-                          className="px-2.5 py-1 rounded-lg bg-[#0b0e14] hover:bg-[#21262d] border border-[#30363d] text-white font-mono tabular-nums text-[10px] font-bold transition-colors cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-[#141311] hover:bg-[#2c2925] border border-[#38342e] text-white font-mono tabular-nums text-[10px] font-bold transition-colors cursor-pointer"
                         >
                           $50K
                         </button>
                         <button
                           onClick={() => handleQuickStakeSet(100000)}
                           type="button"
-                          className="px-2.5 py-1 rounded-lg bg-[#0b0e14] hover:bg-[#21262d] border border-[#30363d] text-white font-mono tabular-nums text-[10px] font-bold transition-colors cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-[#141311] hover:bg-[#2c2925] border border-[#38342e] text-white font-mono tabular-nums text-[10px] font-bold transition-colors cursor-pointer"
                         >
                           $100K
                         </button>
                         <button
                           onClick={() => handleQuickStakeAdd(10000)}
                           type="button"
-                          className="bg-[#0b0e14] hover:bg-[#21262d] border border-[#d9b114]/50 text-[#d9b114] px-2.5 py-1 rounded-lg font-mono tabular-nums text-[10px] font-bold transition-colors cursor-pointer"
+                          className="bg-[#141311] hover:bg-[#2c2925] border border-[#e2b95f]/50 text-[#e2b95f] px-2.5 py-1 rounded-lg font-mono tabular-nums text-[10px] font-bold transition-colors cursor-pointer"
                         >
                           +$10K
                         </button>
                       </div>
 
                       {/* Profit breakdown */}
-                      <div className="pt-2 border-t border-[#30363d] flex items-center justify-between text-xs">
+                      <div className="pt-2 border-t border-[#38342e] flex items-center justify-between text-xs">
                         <div>
-                          <span className="text-[10px] text-[#8b949e] block font-medium">Retorno Bruto:</span>
+                          <span className="text-[10px] text-[#b0a798] block font-medium">Retorno Bruto:</span>
                           <span className="font-mono tabular-nums font-bold text-white">{formattedPayout}</span>
                         </div>
                         <div className="text-right">
-                          <span className="text-[10px] text-[#8b949e] block font-medium">Ganancia Neta:</span>
-                          <span className="font-mono tabular-nums font-black text-sm text-[#00ff66]">+{formattedProfit}</span>
+                          <span className="text-[10px] text-[#b0a798] block font-medium">Ganancia Neta:</span>
+                          <span className="font-mono tabular-nums font-black text-sm text-[#94c096]">+{formattedProfit}</span>
                         </div>
                       </div>
                     </div>
@@ -697,13 +697,13 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                 )}
 
                 {/* 3. Action Bar (Ultra-compact, side-by-side) */}
-                <div className="px-3 py-2.5 sm:px-4 sm:py-3 flex items-center justify-between gap-2 bg-[#0b0e14]">
+                <div className="px-3 py-2.5 sm:px-4 sm:py-3 flex items-center justify-between gap-2 bg-[#141311]">
                   {/* Net profit preview */}
                   <div className="min-w-0 pr-1 leading-tight">
-                    <span className="text-[9px] text-[#8b949e] font-bold uppercase tracking-wider block">
+                    <span className="text-[9px] text-[#b0a798] font-bold uppercase tracking-wider block">
                       Ganas:
                     </span>
-                    <span className="font-mono tabular-nums font-black text-sm sm:text-base text-[#00ff66] truncate block">
+                    <span className="font-mono tabular-nums font-black text-sm sm:text-base text-[#94c096] truncate block">
                       +{formattedProfit}
                     </span>
                   </div>
@@ -713,17 +713,17 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                     <button
                       onClick={handleSaveSlip}
                       type="button"
-                      className="py-2 px-2.5 sm:px-3.5 rounded-xl bg-[#161b22] hover:bg-[#21262d] border border-[#30363d] hover:border-[#d9b114]/60 active:scale-98 text-white font-sans font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+                      className="py-2 px-2.5 sm:px-3.5 rounded-xl bg-[#1f1d1a] hover:bg-[#2c2925] border border-[#38342e] hover:border-[#e2b95f]/60 active:scale-98 text-white font-sans font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
                       title="Guardar este boleto en tu historial"
                     >
                       {isSaved ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-[#00ff66] font-black" />
-                          <span className="text-[#00ff66]">¡Guardado!</span>
+                          <Check className="w-3.5 h-3.5 text-[#94c096] font-black" />
+                          <span className="text-[#94c096]">¡Guardado!</span>
                         </>
                       ) : (
                         <>
-                          <BookmarkPlus className="w-3.5 h-3.5 text-[#d9b114]" />
+                          <BookmarkPlus className="w-3.5 h-3.5 text-[#e2b95f]" />
                           <span>Guardar</span>
                         </>
                       )}
@@ -741,16 +741,16 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                     <button
                       onClick={handleCopySummary}
                       type="button"
-                      className="py-2 px-2.5 sm:px-3 rounded-xl bg-[#161b22] hover:bg-[#21262d] active:scale-98 text-[#8b949e] hover:text-white font-sans font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer border border-[#30363d]"
+                      className="py-2 px-2.5 sm:px-3 rounded-xl bg-[#1f1d1a] hover:bg-[#2c2925] active:scale-98 text-[#b0a798] hover:text-white font-sans font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer border border-[#38342e]"
                     >
                       {isCopied ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-[#00ff66]" />
-                          <span className="text-[#00ff66]">¡Copiado!</span>
+                          <Check className="w-3.5 h-3.5 text-[#94c096]" />
+                          <span className="text-[#94c096]">¡Copiado!</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="w-3.5 h-3.5 text-[#8b949e]" />
+                          <Copy className="w-3.5 h-3.5 text-[#b0a798]" />
                           <span className="hidden xs:inline">Copiar</span>
                         </>
                       )}

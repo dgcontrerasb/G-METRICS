@@ -73,31 +73,31 @@ const TOUR_STEPS: TourStep[] = [
     mobileSelector: '[data-tour="tour-match-card"]',
     fallbackSelector: '.grid > div:first-child',
     isFixedTarget: false,
-    targetName: 'CUOTAS Y SEÑAL +EV',
+    targetName: 'PARTIDOS Y PRONÓSTICOS',
     badge: 'PASO 3 DE 5',
-    title: 'Probabilidades Reales & Señal +EV',
-    subtitle: 'Ventaja matemática cuantitativa',
+    title: 'Pronóstico de cada partido',
+    subtitle: 'Probabilidad clara y resultado comprobado',
     descriptionDesktop:
-      'El modelo matemático calcula la probabilidad pura del encuentro y la Cuota Justa. Si la casa paga por encima del valor real, se activa la señal verde +EV.',
+      'Cada partido muestra el pronóstico recomendado y su probabilidad. Cuando termina, verás si se cumplió o no.',
     descriptionMobile:
-      'El modelo calcula la probabilidad real y la Cuota Justa. Si la casa paga por encima de su valor, verás la alerta verde +EV con ventaja matemática.',
+      'Cada partido muestra el pronóstico recomendado y su probabilidad. Cuando termina, verás si se cumplió o no.',
     icon: TrendingUp,
     desktopPlacement: 'bottom',
     mobilePlacement: 'bottom'
   },
   {
-    desktopSelector: '[data-tour="tour-h2h-btn"]',
-    mobileSelector: '[data-tour="tour-h2h-btn"]',
-    fallbackSelector: '[data-tour="tour-match-card"] button',
+    desktopSelector: '[data-tour="tour-match-card"]',
+    mobileSelector: '[data-tour="tour-match-card"]',
+    fallbackSelector: '.grid > div:first-child',
     isFixedTarget: false,
-    targetName: 'HISTORIAL H2H',
+    targetName: 'DETALLE DEL PARTIDO',
     badge: 'PASO 4 DE 5',
-    title: 'Radiografía H2H & Ritmo de Juego',
-    subtitle: 'Cara a cara y rachas determinísticas',
+    title: 'Todo sobre el partido',
+    subtitle: 'Historial, estadísticas y alineación',
     descriptionDesktop:
-      'Abre la radiografía del partido para examinar los últimos 5 duelos directos, rachas de victorias consecutivas (ej. 🔥 +3V) y tendencias históricas de Altas / Bajas.',
+      'Toca un partido para ver las razones del pronóstico, los últimos enfrentamientos, cómo vienen los equipos, las tarjetas y la alineación.',
     descriptionMobile:
-      'Pulsa en Cuotas para ver el cara a cara de los últimos 5 duelos directos, rachas de victorias (ej. 🔥 +3V) y tendencias de Altas / Bajas.',
+      'Toca un partido para ver las razones del pronóstico, los últimos enfrentamientos, cómo vienen los equipos, las tarjetas y la alineación.',
     icon: Flame,
     desktopPlacement: 'bottom',
     mobilePlacement: 'bottom'
@@ -458,7 +458,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
       {/* 2. ANILLO SPOTLIGHT LIMPIO (Sin píldoras de texto externas que tapen la UI o se corten) */}
       {targetRect && (
         <div
-          className="fixed pointer-events-none z-[81] rounded-2xl border-2 border-[#d9b114] shadow-[0_0_28px_rgba(217,177,20,0.65),inset_0_0_12px_rgba(217,177,20,0.22)]"
+          className="fixed pointer-events-none z-[81] rounded-2xl border-2 border-[#e2b95f] shadow-[0_0_28px_rgba(226,185,95,0.65),inset_0_0_12px_rgba(226,185,95,0.22)]"
           style={{
             top: 0,
             left: 0,
@@ -485,7 +485,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
         }}
       >
         <div
-          className="relative rounded-3xl border border-white/25 ring-1 ring-[#d9b114]/35 p-5 sm:p-6 text-white flex flex-col gap-3.5 shadow-[0_28px_64px_-12px_rgba(0,0,0,0.75),0_0_32px_rgba(217,177,20,0.16),inset_0_1px_1px_rgba(255,255,255,0.25)]"
+          className="relative rounded-3xl border border-white/25 ring-1 ring-[#e2b95f]/35 p-5 sm:p-6 text-white flex flex-col gap-3.5 shadow-[0_28px_64px_-12px_rgba(0,0,0,0.75),0_0_32px_rgba(226,185,95,0.16),inset_0_1px_1px_rgba(255,255,255,0.25)]"
           style={{
             background:
               'linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, rgba(30, 41, 59, 0.52) 45%, rgba(15, 23, 42, 0.62) 100%)',
@@ -505,7 +505,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                 <path
                   d="M1 9.5 L9 1 L17 9.5"
                   fill="none"
-                  stroke="rgba(217, 177, 20, 0.75)"
+                  stroke="rgba(226,185,95, 0.75)"
                   strokeWidth="1.5"
                   strokeLinecap="round"
                 />
@@ -524,7 +524,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                 <path
                   d="M1 0.5 L9 9 L17 0.5"
                   fill="none"
-                  stroke="rgba(217, 177, 20, 0.75)"
+                  stroke="rgba(226,185,95, 0.75)"
                   strokeWidth="1.5"
                   strokeLinecap="round"
                 />
@@ -543,7 +543,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                 <path
                   d="M9.5 1 L1 9 L9.5 17"
                   fill="none"
-                  stroke="rgba(217, 177, 20, 0.75)"
+                  stroke="rgba(226,185,95, 0.75)"
                   strokeWidth="1.5"
                   strokeLinecap="round"
                 />
@@ -552,18 +552,18 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
           )}
 
           {/* Reflejo especular blanco superior y resplandor interno del vidrio */}
-          <div className="pointer-events-none absolute -top-12 -right-12 w-36 h-36 bg-[#d9b114]/15 rounded-full blur-2xl" />
+          <div className="pointer-events-none absolute -top-12 -right-12 w-36 h-36 bg-[#e2b95f]/15 rounded-full blur-2xl" />
           <div className="pointer-events-none absolute top-0 left-6 right-6 h-[1.5px] bg-gradient-to-r from-transparent via-white/55 to-transparent" />
 
           {/* Cabecera del Glass Modal con targetName integrado (sin encimarse con el foco) */}
           <div className="flex items-center justify-between gap-2 relative z-10">
             <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#d9b114]/20 border border-[#d9b114]/50 font-mono text-[10px] font-bold text-[#d9b114] tracking-wider uppercase shrink-0">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#e2b95f]/20 border border-[#e2b95f]/50 font-mono text-[10px] font-bold text-[#e2b95f] tracking-wider uppercase shrink-0">
                 <StepIcon className="w-3.5 h-3.5" />
                 {currentStep.badge}
               </span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 border border-white/15 font-mono text-[10px] font-semibold text-white/90 tracking-wide uppercase truncate max-w-[175px] sm:max-w-none">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#d9b114] animate-pulse shrink-0" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#e2b95f] animate-pulse shrink-0" />
                 <span className="truncate">{currentStep.targetName}</span>
               </span>
             </div>
@@ -587,7 +587,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
             <h3 id="glass-tour-title" className="text-base sm:text-lg font-bold text-white tracking-tight leading-snug">
               {currentStep.title}
             </h3>
-            <p className="text-xs sm:text-[13px] font-semibold text-[#d9b114] leading-snug">
+            <p className="text-xs sm:text-[13px] font-semibold text-[#e2b95f] leading-snug">
               {currentStep.subtitle}
             </p>
             <p className="text-xs sm:text-sm text-slate-200 leading-relaxed pt-0.5">
@@ -604,9 +604,9 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                 onClick={() => setCurrentStepIndex(idx)}
                 className={`h-1.5 rounded-full transition-all cursor-pointer ${
                   idx === currentStepIndex
-                    ? 'w-7 bg-[#d9b114] shadow-[0_0_10px_rgba(217,177,20,0.6)]'
+                    ? 'w-7 bg-[#e2b95f] shadow-[0_0_10px_rgba(226,185,95,0.6)]'
                     : idx < currentStepIndex
-                    ? 'w-2 bg-[#00ff66]'
+                    ? 'w-2 bg-[#94c096]'
                     : 'w-2 bg-white/25 hover:bg-white/45'
                 }`}
                 title={`Ir al paso ${idx + 1}: ${step.title}`}
@@ -621,7 +621,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                 type="checkbox"
                 checked={dontShowAgain}
                 onChange={handleToggleDontShow}
-                className="w-4 h-4 rounded border-white/30 bg-black/40 text-[#d9b114] accent-[#d9b114] cursor-pointer"
+                className="w-4 h-4 rounded border-white/30 bg-black/40 text-[#e2b95f] accent-[#e2b95f] cursor-pointer"
               />
               <span>No volver a mostrar al iniciar sesión</span>
             </label>
@@ -650,7 +650,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                 <button
                   type="button"
                   onClick={handleNext}
-                  className="px-4 py-1.5 rounded-xl text-xs font-bold text-[#0b0e14] bg-gradient-to-r from-[#d9b114] to-[#f59e0b] hover:brightness-110 active:scale-95 transition-all flex items-center gap-1.5 shadow-[0_0_20px_rgba(217,177,20,0.45)] cursor-pointer"
+                  className="px-4 py-1.5 rounded-xl text-xs font-bold text-[#141311] bg-gradient-to-r from-[#e2b95f] to-[#f59e0b] hover:brightness-110 active:scale-95 transition-all flex items-center gap-1.5 shadow-[0_0_20px_rgba(226,185,95,0.45)] cursor-pointer"
                 >
                   <span>{isLastStep ? 'Finalizar Tour' : 'Siguiente'}</span>
                   {isLastStep ? <ArrowRight className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}

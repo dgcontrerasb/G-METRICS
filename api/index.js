@@ -4,6 +4,220 @@ import dotenv from "dotenv";
 import path2 from "path";
 import fs2 from "fs";
 import crypto3 from "node:crypto";
+
+// src/services/matchHistory.ts
+var https = (url) => String(url || "").replace(/^http:\/\//i, "https://");
+var toScore = (value) => {
+  const n = parseInt(String(value?.displayValue ?? value ?? ""), 10);
+  return Number.isFinite(n) ? n : null;
+};
+function extractFootballDataReferee(match) {
+  const list = Array.isArray(match?.referees) ? match.referees : [];
+  const main = list.find((r) => String(r?.type || "").toUpperCase() === "REFEREE") || list[0];
+  const name = String(main?.name || "").trim();
+  return name || void 0;
+}
+function rewindTeamContext(form, record, goalsFor, goalsAgainst) {
+  const rawForm = typeof form === "string" ? form : void 0;
+  const rawRecord = typeof record === "string" ? record : void 0;
+  const gf = toScore(goalsFor);
+  const ga = toScore(goalsAgainst);
+  if (gf === null || ga === null) return { form: rawForm, record: rawRecord };
+  const result = gf > ga ? "W" : gf < ga ? "L" : "D";
+  if (!rawForm || rawForm[0]?.toUpperCase() !== result) return { form: rawForm, record: rawRecord };
+  const parts = rawRecord?.split("-").map((n) => parseInt(n, 10)) || [];
+  const index = result === "W" ? 0 : result === "D" ? 1 : 2;
+  if (parts.length === 3 && parts.every(Number.isFinite) && parts[index] > 0) {
+    parts[index] -= 1;
+    return { form: rawForm.slice(1), record: parts.join("-") };
+  }
+  return { form: rawForm.slice(1), record: rawRecord };
+}
+function parseEspnMatchHistory(summary, eventId) {
+  const header = summary?.header?.competitions?.[0];
+  const kickoff = new Date(header?.date || 0).getTime() || Date.now();
+  const teamId = (side) => String(header?.competitors?.find((c) => c?.homeAway === side)?.team?.id || "");
+  const homeId = teamId("home");
+  const awayId = teamId("away");
+  const series = (Array.isArray(summary?.seasonseries) ? summary.seasonseries : []).find(
+    (s) => s?.type === "head-to-head"
+  );
+  const headToHead = (Array.isArray(series?.events) ? series.events : []).map((ev) => {
+    const home = ev?.competitors?.find((c) => c?.homeAway === "home");
+    const away = ev?.competitors?.find((c) => c?.homeAway === "away");
+    const homeScore = toScore(home?.score);
+    const awayScore = toScore(away?.score);
+    const time = new Date(ev?.date || 0).getTime();
+    const finished = ev?.statusType?.completed === true || ev?.status === "post";
+    if (!home?.team || !away?.team || homeScore === null || awayScore === null) return null;
+    if (!finished || String(ev.id) === eventId || !(time < kickoff)) return null;
+    const side = (c) => ({
+      id: String(c.team.id || ""),
+      name: String(c.team.displayName || ""),
+      logo: https(c.team.logo || c.team.logos?.[0]?.href)
+    });
+    return {
+      id: String(ev.id),
+      date: String(ev.date),
+      competition: String(ev.competitionName || ev.leagueName || "").replace(/^\d{4}(-\d{2,4})? /, ""),
+      home: side(home),
+      away: side(away),
+      homeScore,
+      awayScore
+    };
+  }).filter((m) => m !== null).sort((a, b) => b.date.localeCompare(a.date));
+  const recentOf = (id) => {
+    const group = (Array.isArray(summary?.lastFiveGames) ? summary.lastFiveGames : []).find(
+      (g) => String(g?.team?.id) === id
+    );
+    return (Array.isArray(group?.events) ? group.events : []).map((ev) => {
+      const homeScore = toScore(ev?.homeTeamScore);
+      const awayScore = toScore(ev?.awayTeamScore);
+      const time = new Date(ev?.gameDate || 0).getTime();
+      if (homeScore === null || awayScore === null || String(ev.id) === eventId || !(time < kickoff)) return null;
+      const atHome = String(ev.homeTeamId) === id;
+      const goalsFor = atHome ? homeScore : awayScore;
+      const goalsAgainst = atHome ? awayScore : homeScore;
+      return {
+        id: String(ev.id),
+        date: String(ev.gameDate),
+        competition: String(ev.leagueName || ""),
+        result: goalsFor > goalsAgainst ? "W" : goalsFor < goalsAgainst ? "L" : "D",
+        atHome,
+        opponent: String(ev?.opponent?.displayName || ""),
+        goalsFor,
+        goalsAgainst
+      };
+    }).filter((m) => m !== null).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+  };
+  return { homeId, awayId, headToHead, homeRecent: recentOf(homeId), awayRecent: recentOf(awayId) };
+}
+
+// src/services/leagueLogos.ts
+var LOGOS = {
+  606: 4,
+  620: 1949,
+  630: 85,
+  640: 86,
+  650: 1543,
+  660: 1944,
+  670: 1813,
+  680: 1592,
+  700: 23,
+  710: 9,
+  715: 14,
+  720: 10,
+  725: 11,
+  730: 12,
+  735: 45,
+  740: 15,
+  745: 1,
+  750: 2199,
+  760: 22,
+  770: 19,
+  775: 2,
+  776: 2310,
+  780: 83,
+  781: 74,
+  783: 58,
+  786: 67,
+  787: 65,
+  788: 64,
+  789: 62,
+  790: 63,
+  792: 66,
+  795: 60,
+  2265: 2265,
+  2272: 2272,
+  2391: 2391,
+  2395: 2395,
+  2466: 2243,
+  3901: 6,
+  3902: 2200,
+  3903: 2294,
+  3904: 2308,
+  3906: 1308,
+  3907: 5,
+  3908: 76,
+  3914: 24,
+  3915: 25,
+  3916: 26,
+  3918: 40,
+  3920: 41,
+  3921: 107,
+  3922: 53,
+  3923: 70,
+  3924: 71,
+  3925: 84,
+  3926: 96,
+  3927: 97,
+  3928: 2248,
+  3931: 99,
+  3932: 2306,
+  3933: 105,
+  3934: 1892,
+  3939: 106,
+  3943: 2244,
+  3945: 16,
+  3946: 18,
+  3947: 56,
+  3949: 1947,
+  3951: 80,
+  3952: 182,
+  3954: 2061,
+  3955: 98,
+  3956: 2192,
+  3957: 2196,
+  4002: 2292,
+  4004: 59,
+  4005: 2245,
+  4007: 2299,
+  5337: 69,
+  5454: 1208,
+  5462: 1272,
+  5501: 1932,
+  5662: 2246,
+  5672: 2261,
+  5693: 2284,
+  5694: 2285,
+  5697: 2288,
+  5698: 2297,
+  5699: 2298,
+  8097: 2314,
+  8102: 431,
+  8107: 2320,
+  8207: 2322,
+  8301: 2323,
+  8306: 528,
+  8312: 2331,
+  8313: 2332,
+  8316: 2334,
+  8333: 2335,
+  8346: 2343,
+  8376: 2350,
+  10872: 2360,
+  17915: 2381,
+  18481: 42,
+  18969: 18969,
+  18992: 2402,
+  19264: 2407,
+  19267: 2406,
+  19425: 2410,
+  19483: 2408,
+  19727: 19727,
+  19868: 2445,
+  19915: 2452,
+  19945: 2453,
+  20219: 2243,
+  20296: 20296,
+  21231: 2488
+};
+function espnLeagueLogo(espnLeagueId) {
+  const image = LOGOS[espnLeagueId];
+  return image ? `https://a.espncdn.com/i/leaguelogos/soccer/500/${image}.png` : void 0;
+}
+
+// server.ts
 import { fileURLToPath } from "url";
 import webpush from "web-push";
 
@@ -4819,7 +5033,7 @@ function findNBARosterForTeam(teamNameOrAbbrev) {
     return NBA_30_TEAMS_ROSTERS[lower];
   }
   const matchingKey = Object.keys(NBA_30_TEAMS_ROSTERS).find((k) => {
-    return lower.includes(k);
+    return new RegExp(`(^|[^a-z0-9])${k}($|[^a-z0-9])`).test(lower);
   });
   if (matchingKey) {
     return NBA_30_TEAMS_ROSTERS[matchingKey];
@@ -4899,7 +5113,6 @@ function findNBARosterForTeam(teamNameOrAbbrev) {
 }
 
 // src/services/lineupService.ts
-var HISPANIC_TEAM_REGEX = /chile|colombia|argentina|spain|españa|mexico|méxico|brazil|brasil|uruguay|paraguay|peru|perú|ecuador|venezuela|costa rica|nicaragua|honduras|guatemala|salvador|panama|panamá|bolivia|jalapa|managua|unan|dirian|diriangén|esteli|estelí|walter ferretti|ocotal|matagalpa|masachapa| Chinandega|séba|sebaco|real|deportivo|municipal|atletico|atlético|alianza|independiente|universidad|nacional|olimpia|saprissa|alajuelense|herediano|cartagines|motagua|marathon|marathón|comunicaciones|xelaju|antigua|coban|aguila|águila|fas|firpo|tauro|plaza amador|bolivar|bolívar|strongest|wilstermann|blooming|oriente|always ready|millonarios|santa fe|junior|medellin|medellín|cali|america|américa|tolima|bucaramanga|once caldas|pereira|pasto|envigado|equidad|fortaleza|llaneros|chico|chicó|patriotas|jaguares|huila|quindio|cucuta|boca|river|racing|velez|vélez|talleres|lanus|lanús|belgrano|estudiantes|gimnasia|san lorenzo|huracan|huracán|rosario|newells|argentinos|defensa|banfield|platense|godoy cruz|union|unión|colon|colón|tucuman|central cordoba|instituto|barracas|riestra|sarmiento|tigre|flamengo|palmeiras|botafogo|corinthians|sao paulo|são paulo|gremio|grêmio|cruzeiro|vasco|bahia|fluminense|santos|internacional|athletico|paranaense|bragantino|fortaleza|cuiaba|juventude|vitoria|vitória|cruz azul|toluca|monterrey|rayados|tigres|pumas|unam|chivas|guadalajara|atlas|pachuca|leon|león|tijuana|xolos|juarez|juárez|necaxa|puebla|queretaro|querétaro|santos laguna|mazatlan|mazatlán|san luis|sevilla|valencia|betis|villarreal|athletic|sociedad|osasuna|celta|girona|espanyol|mallorca|getafe|rayo|alaves|alavés|las palmas|leganes|valladolid|granada|cadiz|cádiz|almeria|almería|zaragoza|sporting|oviedo|santander|levante|elche|tenerife|benfica|porto|braga|vitoria|guimaraes|famalicao|moreirense|gil vicente|boavista|rio ave|estoril|arouca|farense|casa pia|colo colo|colo-colo|catolica|católica|cobreloa|huachipato|everton|audax|palestino|coquimbo|iquique|ohiggins|ñublense|cobresal|la serena|wanderers|peñarol|penarol|danubio|defensor|liverpool|wanderers|cerro|fenix|fénix|progreso|racing|boston river|miramar|libertad|cerro porteño|porteno|guarani|guaraní|luqueño|trinidense|tacuary|nacional|amayense|alianza lima|universitario|cristal|melgar|cienciano|cusco|garcilaso|mannucci|vallejo|boys|adt|chankas|comerciantes|grau|sullana|utc|liga de quito|ldu|barcelona sc|emelec|independiente del valle|idv|aucas|macara|macará|tecnico|técnico|mushuc runa|orense|delfin|delfín|cumbaya|imbadura|tachira|táchira|caracas|monagas|zamora|la guaira|puerto cabello|metropolitanos|carabobo|estudiantes|portuguesa|angostura|ucv/i;
 var EXCLUSIVE_CLUB_STARS = {
   "lautaro mart\xEDnez": /\b(inter milan|inter milano|internazionale|fc internazionale|argentina)\b/i,
   "lautaro martinez": /\b(inter milan|inter milano|internazionale|fc internazionale|argentina)\b/i,
@@ -4968,63 +5181,8 @@ function isGenericPlaceholderPlayerName(name, teamName) {
   }
   return false;
 }
-function generateHumanPlayerName(teamName, index = 9, isSub = false) {
-  let hash = 0;
-  const str = `${teamName}_${index}_${isSub ? "sub" : "starter"}`;
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash << 5) - hash + str.charCodeAt(i);
-    hash |= 0;
-  }
-  const posHash = Math.abs(hash);
-  const isFemale = /w\b|women|femenino|femenil|u17 w|u20 w/i.test(teamName);
-  const isLatin = HISPANIC_TEAM_REGEX.test(teamName);
-  if (isFemale) {
-    const latinFemaleFirst = ["Ana\xEDs", "Catalina", "Monserrat", "Valeria", "Camila", "Sof\xEDa", "Martina", "Isabella", "Luc\xEDa", "Valentina", "Pau", "Celia", "Aiara", "Ainoa", "Irune", "Paloma", "Natsumy", "Vaitiare", "Daniela", "Fernanda", "Maitte", "Nicole", "Claudia"];
-    const latinFemaleLast = ["Figueroa", "\xC1lvarez", "Cifuentes", "Mellado", "Gonz\xE1lez", "Tapia", "Bustamante", "Carter", "Comendador", "Segura", "Garc\xEDa", "Mart\xEDnez", "Rodr\xEDguez", "L\xF3pez", "Hern\xE1ndez", "Silva", "Morales", "Vargas", "Rojas", "Castro"];
-    const angloFemaleFirst = ["Emma", "Olivia", "Sophia", "Ava", "Isla", "Mia", "Charlotte", "Grace", "Chloe", "Ella", "Hannah", "Zoe", "Freya", "Maya", "Nora", "Sophia", "Lucy", "Lily"];
-    const angloFemaleLast = ["Smith", "Johnson", "Williams", "Brown", "Jones", "Miller", "Davis", "Wilson", "Anderson", "Thomas", "Taylor", "Moore", "Jackson", "White", "Harris"];
-    const firstList = isLatin ? latinFemaleFirst : angloFemaleFirst;
-    const lastList = isLatin ? latinFemaleLast : angloFemaleLast;
-    const fn = firstList[posHash % firstList.length];
-    const ln = lastList[(posHash >> 2) % lastList.length];
-    return `${fn} ${ln}`;
-  } else {
-    const latinMaleFirst = ["Mateo", "Santiago", "Sebasti\xE1n", "Alejandro", "Diego", "Lucas", "Nicol\xE1s", "Joaqu\xEDn", "Gabriel", "Tom\xE1s", "Javier", "Carlos", "Andr\xE9s", "Felipe", "Emanuel", "Rodrigo", "Gonzalo", "Mat\xEDas", "Esteban", "\xC1lvaro", "Marcos", "Franco", "Ignacio"];
-    const latinMaleLast = ["Gonz\xE1lez", "Rodr\xEDguez", "G\xF3mez", "Fern\xE1ndez", "L\xF3pez", "D\xEDaz", "Mart\xEDnez", "P\xE9rez", "Garc\xEDa", "S\xE1nchez", "Romero", "Sosa", "Torres", "\xC1lvarez", "Ruiz", "Ram\xEDrez", "Flores", "Ben\xEDtez", "Acosta", "Medina"];
-    const angloMaleFirst = ["James", "John", "Robert", "Michael", "William", "David", "Richard", "Joseph", "Thomas", "Charles", "Christopher", "Daniel", "Matthew", "Anthony", "Mark", "Marcus", "Brandon", "Justin", "Tyler", "Austin"];
-    const angloMaleLast = ["Smith", "Johnson", "Williams", "Brown", "Jones", "Miller", "Davis", "Wilson", "Anderson", "Taylor", "Thomas", "Moore", "Jackson", "Martin", "Lee", "Perez", "Thompson", "White", "Harris", "Clark"];
-    const firstList = isLatin ? latinMaleFirst : angloMaleFirst;
-    const lastList = isLatin ? latinMaleLast : angloMaleLast;
-    const fn = firstList[posHash % firstList.length];
-    const ln = lastList[(posHash >> 2) % lastList.length];
-    return `${fn} ${ln}`;
-  }
-}
-function sanitizePlayerName(rawName, teamName, fallbackIndex = 9, isSub = false) {
-  if (!isGenericPlaceholderPlayerName(rawName, teamName)) {
-    return rawName.trim();
-  }
-  return generateHumanPlayerName(teamName, fallbackIndex, isSub);
-}
-function generateHumanCoachName(teamName) {
-  const matchedRoster = findSoccerRosterForTeam(teamName);
-  if (matchedRoster) return matchedRoster.coach;
-  if (/celtics/i.test(teamName)) return "Joe Mazzulla";
-  if (/lakers/i.test(teamName)) return "JJ Redick";
-  let hash = 0;
-  for (let i = 0; i < teamName.length; i++) {
-    hash = (hash << 5) - hash + teamName.charCodeAt(i);
-    hash |= 0;
-  }
-  const posHash = Math.abs(hash);
-  const isLatin = HISPANIC_TEAM_REGEX.test(teamName);
-  if (isLatin) {
-    const coaches = ["Hubert Bodhert", "Alberto Gamero", "Carlos Rodr\xEDguez", "Javier L\xF3pez", "\xC1lvaro Gonz\xE1lez", "Guillermo Fern\xE1ndez", "Marcelo Silva", "Hern\xE1n Crespo", "Eduardo Berizzo", "Gustavo Alfaro"];
-    return coaches[posHash % coaches.length];
-  } else {
-    const coaches = ["David Miller", "Steve Kerr", "Michael Taylor", "Mark Stevens", "Erik Spoelstra", "Taylor Jenkins", "Rick Carlisle", "Chris Finch", "Will Hardy", "Nick Nurse"];
-    return coaches[posHash % coaches.length];
-  }
+function sanitizePlayerName(rawName, teamName) {
+  return isGenericPlaceholderPlayerName(rawName, teamName) ? "" : rawName.trim();
 }
 var SOCCER_REAL_ROSTERS = {
   // Alianza Valledupar / Alianza FC (Colombia Primera A)
@@ -5391,8 +5549,8 @@ function findSoccerRosterForTeam(teamName) {
 }
 function resolveTeamStarPlayerName(teamName, rawStarName, liveRosterStarters) {
   if (Array.isArray(liveRosterStarters) && liveRosterStarters.length > 0) {
-    const forward = liveRosterStarters.find((p) => p.number === 9 && !isGenericPlaceholderPlayerName(p.name, teamName)) || liveRosterStarters.find((p) => p.position === "DEL" && !isGenericPlaceholderPlayerName(p.name, teamName)) || liveRosterStarters[liveRosterStarters.length - 2] || liveRosterStarters[liveRosterStarters.length - 1];
-    if (forward && !isGenericPlaceholderPlayerName(forward.name, teamName)) {
+    const forward = liveRosterStarters.find((p) => p.number === 9 && !isGenericPlaceholderPlayerName(p.name, teamName)) || liveRosterStarters.find((p) => p.position === "DEL" && !isGenericPlaceholderPlayerName(p.name, teamName));
+    if (forward) {
       return forward.name.trim();
     }
   }
@@ -5404,252 +5562,44 @@ function resolveTeamStarPlayerName(teamName, rawStarName, liveRosterStarters) {
   if (!isGenericPlaceholderPlayerName(rawStarName, teamName)) {
     return rawStarName.trim();
   }
-  return generateHumanPlayerName(teamName || "Club", 9, false);
+  return "";
 }
 function getSoccerMatchEvents(fixture) {
-  const isLive = fixture.status === "IN_PLAY";
-  const isFinished = fixture.status === "FINISHED";
-  if (!isLive && !isFinished) return [];
-  const homeRoster = findSoccerRosterForTeam(fixture.homeTeam.name);
-  const awayRoster = findSoccerRosterForTeam(fixture.awayTeam.name);
-  const positions = [
-    "POR",
-    "DEF",
-    "DEF",
-    "DEF",
-    "DEF",
-    "MED",
-    "MED",
-    "MED",
-    "DEL",
-    "DEL",
-    "DEL"
-  ];
-  const homeStarters = fixture.liveRosters?.homeStarters?.length ? fixture.liveRosters.homeStarters.map((p, idx) => ({
-    ...p,
-    name: sanitizePlayerName(p.name, fixture.homeTeam.name, idx, false)
-  })) : homeRoster ? homeRoster.starters : positions.map((pos, idx) => ({
-    id: `hp_${idx}`,
-    name: idx === 9 ? resolveTeamStarPlayerName(fixture.homeTeam.name, fixture.homeTeam.starPlayer?.name) : generateHumanPlayerName(fixture.homeTeam.name, idx, false),
-    number: idx === 0 ? 1 : idx === 9 ? 9 : idx + 2,
-    position: pos,
-    matchYellowCards: 0
-  }));
-  const awayStarters = fixture.liveRosters?.awayStarters?.length ? fixture.liveRosters.awayStarters.map((p, idx) => ({
-    ...p,
-    name: sanitizePlayerName(p.name, fixture.awayTeam.name, idx, false)
-  })) : awayRoster ? awayRoster.starters : positions.map((pos, idx) => ({
-    id: `ap_${idx}`,
-    name: idx === 9 ? resolveTeamStarPlayerName(fixture.awayTeam.name, fixture.awayTeam.starPlayer?.name) : generateHumanPlayerName(fixture.awayTeam.name, idx, false),
-    number: idx === 0 ? 1 : idx === 9 ? 9 : idx + 2,
-    position: pos,
-    matchYellowCards: 0
-  }));
-  if (Array.isArray(fixture.liveEvents) && fixture.liveEvents.length > 0) {
-    const sanitizedLiveEvents = fixture.liveEvents.map((ev, idx) => {
-      if (ev.teamSide === "NEUTRAL" || ev.type === "PERIOD_START" || ev.type === "PERIOD_HALF" || ev.type === "PERIOD_END" || ev.type === "CORNER") {
-        return ev;
-      }
-      const isHome = ev.teamSide === "HOME";
-      const teamName = isHome ? fixture.homeTeam.name : fixture.awayTeam.name;
-      const starters = isHome ? homeStarters : awayStarters;
-      let primary = ev.playerPrimary;
-      if (isGenericPlaceholderPlayerName(primary, teamName)) {
-        const fallbackIdx = ev.type === "GOAL" ? 9 - idx % 3 : (3 + idx * 2) % starters.length;
-        primary = starters[fallbackIdx]?.name || resolveTeamStarPlayerName(teamName, void 0, starters);
-      }
-      let secondary = ev.playerSecondary;
-      if (ev.type === "SUBSTITUTION" && isGenericPlaceholderPlayerName(secondary, teamName)) {
-        secondary = starters[(6 + idx) % starters.length]?.name || generateHumanPlayerName(teamName, 6 + idx % 4, false);
-      } else if (secondary && isGenericPlaceholderPlayerName(secondary, teamName)) {
-        secondary = void 0;
-      }
-      let detail = ev.detail || "";
-      if (primary && ev.playerPrimary && ev.playerPrimary !== primary && detail.includes(ev.playerPrimary)) {
-        detail = detail.replace(ev.playerPrimary, primary);
-      }
-      return {
-        ...ev,
-        playerPrimary: primary,
-        playerSecondary: secondary,
-        detail
-      };
-    });
-    return sanitizedLiveEvents.sort((a, b) => b.minute - a.minute);
-  }
-  const currentMinute = fixture.currentScore?.minute ?? (isLive ? 68 : 90);
-  const homeScore = fixture.currentScore?.home ?? 0;
-  const awayScore = fixture.currentScore?.away ?? 0;
-  const list = [];
-  list.push({
-    id: "kickoff",
-    minute: 1,
-    displayMinute: "1'",
-    type: "PERIOD_START",
-    teamSide: "NEUTRAL",
-    detail: `Inicio del primer tiempo`
-  });
-  for (let i = 0; i < homeScore; i++) {
-    const min = Math.max(2, Math.min(currentMinute - 2, Math.round(18 + i * 28)));
-    const scorer = homeStarters[8 + i % 3]?.name || homeStarters[9]?.name || resolveTeamStarPlayerName(fixture.homeTeam.name, fixture.homeTeam.starPlayer?.name, homeStarters);
-    list.push({
-      id: `goal_home_${i}`,
-      minute: min,
-      displayMinute: `${min}'`,
-      type: "GOAL",
-      teamSide: "HOME",
-      teamName: fixture.homeTeam.name,
-      playerPrimary: scorer,
-      detail: `Gol de ${scorer} (${fixture.homeTeam.name})`,
-      scoreSnapshot: { home: i + 1, away: 0 }
-    });
-  }
-  for (let i = 0; i < awayScore; i++) {
-    const min = Math.max(3, Math.min(currentMinute - 1, Math.round(26 + i * 31)));
-    const scorer = awayStarters[9 - i % 3]?.name || awayStarters[9]?.name || resolveTeamStarPlayerName(fixture.awayTeam.name, fixture.awayTeam.starPlayer?.name, awayStarters);
-    list.push({
-      id: `goal_away_${i}`,
-      minute: min,
-      displayMinute: `${min}'`,
-      type: "GOAL",
-      teamSide: "AWAY",
-      teamName: fixture.awayTeam.name,
-      playerPrimary: scorer,
-      detail: `Gol de ${scorer} (${fixture.awayTeam.name})`,
-      scoreSnapshot: { home: Math.min(homeScore, 1), away: i + 1 }
-    });
-  }
-  if (fixture.liveStats) {
-    const homeYellows = fixture.liveStats.home.yellowCards || 0;
-    const awayYellows = fixture.liveStats.away.yellowCards || 0;
-    const homeReds = fixture.liveStats.home.redCards || 0;
-    const awayReds = fixture.liveStats.away.redCards || 0;
-    for (let i = 0; i < homeYellows; i++) {
-      const min = Math.max(5, Math.min(currentMinute, Math.round((i + 1) / (homeYellows + 1) * currentMinute)));
-      const pName = homeStarters[(3 + i * 2) % homeStarters.length]?.name || generateHumanPlayerName(fixture.homeTeam.name, 3 + i, false);
-      list.push({
-        id: `yc_home_${i}`,
-        minute: min,
-        displayMinute: `${min}'`,
-        type: "YELLOW_CARD",
-        teamSide: "HOME",
-        teamName: fixture.homeTeam.name,
-        playerPrimary: pName,
-        detail: `Tarjeta amarilla para ${pName} (${fixture.homeTeam.name})`
-      });
-    }
-    for (let i = 0; i < awayYellows; i++) {
-      const min = Math.max(6, Math.min(currentMinute, Math.round((i + 1) / (awayYellows + 1) * currentMinute)));
-      const pName = awayStarters[(5 + i * 2) % awayStarters.length]?.name || generateHumanPlayerName(fixture.awayTeam.name, 5 + i, false);
-      list.push({
-        id: `yc_away_${i}`,
-        minute: min,
-        displayMinute: `${min}'`,
-        type: "YELLOW_CARD",
-        teamSide: "AWAY",
-        teamName: fixture.awayTeam.name,
-        playerPrimary: pName,
-        detail: `Tarjeta amarilla para ${pName} (${fixture.awayTeam.name})`
-      });
-    }
-    for (let i = 0; i < homeReds; i++) {
-      const min = Math.max(10, Math.min(currentMinute, Math.round((i + 1) / (homeReds + 1) * currentMinute)));
-      const pName = homeStarters[(2 + i) % homeStarters.length]?.name || generateHumanPlayerName(fixture.homeTeam.name, 2 + i, false);
-      list.push({
-        id: `rc_home_${i}`,
-        minute: min,
-        displayMinute: `${min}'`,
-        type: "RED_CARD",
-        teamSide: "HOME",
-        teamName: fixture.homeTeam.name,
-        playerPrimary: pName,
-        detail: `Tarjeta roja para ${pName} (${fixture.homeTeam.name})`
-      });
-    }
-    for (let i = 0; i < awayReds; i++) {
-      const min = Math.max(12, Math.min(currentMinute, Math.round((i + 1) / (awayReds + 1) * currentMinute)));
-      const pName = awayStarters[(4 + i) % awayStarters.length]?.name || generateHumanPlayerName(fixture.awayTeam.name, 4 + i, false);
-      list.push({
-        id: `rc_away_${i}`,
-        minute: min,
-        displayMinute: `${min}'`,
-        type: "RED_CARD",
-        teamSide: "AWAY",
-        teamName: fixture.awayTeam.name,
-        playerPrimary: pName,
-        detail: `Tarjeta roja para ${pName} (${fixture.awayTeam.name})`
-      });
-    }
-    const homeCorners = fixture.liveStats.home.corners || 0;
-    const awayCorners = fixture.liveStats.away.corners || 0;
-    for (let i = 0; i < homeCorners; i++) {
-      const min = Math.max(2, Math.min(currentMinute, Math.round((i + 1) / (homeCorners + 1) * currentMinute)));
-      list.push({
-        id: `corner_home_${i}`,
-        minute: min,
-        displayMinute: `${min}'`,
-        type: "CORNER",
-        teamSide: "HOME",
-        teamName: fixture.homeTeam.name,
-        detail: `Tiro de esquina a favor de ${fixture.homeTeam.name} (#${i + 1})`
-      });
-    }
-    for (let i = 0; i < awayCorners; i++) {
-      const min = Math.max(3, Math.min(currentMinute, Math.round((i + 1) / (awayCorners + 1) * currentMinute)));
-      list.push({
-        id: `corner_away_${i}`,
-        minute: min,
-        displayMinute: `${min}'`,
-        type: "CORNER",
-        teamSide: "AWAY",
-        teamName: fixture.awayTeam.name,
-        detail: `Tiro de esquina a favor de ${fixture.awayTeam.name} (#${i + 1})`
-      });
-    }
-  }
-  if (currentMinute >= 45) {
-    list.push({
-      id: "halftime",
-      minute: 45,
-      displayMinute: "45'",
-      type: "PERIOD_HALF",
-      teamSide: "NEUTRAL",
-      detail: `Entretiempo reglamentario`
-    });
-  }
-  if (isFinished || currentMinute >= 90) {
-    list.push({
-      id: "fulltime",
-      minute: 90,
-      displayMinute: "90'",
-      type: "PERIOD_END",
-      teamSide: "NEUTRAL",
-      detail: `Final del encuentro (${homeScore} - ${awayScore})`
-    });
-  }
-  return list.sort((a, b) => b.minute - a.minute);
+  if (fixture.status !== "IN_PLAY" && fixture.status !== "FINISHED") return [];
+  return (fixture.liveEvents || []).filter((ev) => !(ev.type === "CORNER" && String(ev.id).includes("_sync_"))).map((ev) => {
+    if (ev.teamSide === "NEUTRAL") return ev;
+    const teamName = ev.teamSide === "HOME" ? fixture.homeTeam.name : fixture.awayTeam.name;
+    return {
+      ...ev,
+      playerPrimary: sanitizePlayerName(ev.playerPrimary, teamName) || void 0,
+      playerSecondary: sanitizePlayerName(ev.playerSecondary, teamName) || void 0
+    };
+  }).sort((a, b) => b.minute - a.minute);
+}
+function hasOfficialLineups(fixture) {
+  return (fixture.liveRosters?.homeStarters?.length ?? 0) >= 7 && (fixture.liveRosters?.awayStarters?.length ?? 0) >= 7;
 }
 function getSoccerLineupData(fixture) {
   if (fixture.liveRosters && fixture.liveRosters.homeStarters.length > 0 && fixture.liveRosters.awayStarters.length > 0) {
-    const mapLivePlayer = (p, idx, teamName, isSub) => ({
+    const mapLivePlayer = (p, teamName) => ({
       id: p.id,
-      name: sanitizePlayerName(p.name, teamName, idx, isSub),
+      name: sanitizePlayerName(p.name, teamName) || `Jugador #${p.number}`,
       number: p.number,
       position: p.position,
       isCaptain: p.isCaptain,
       matchYellowCards: p.matchYellowCards || 0
     });
     const homeStarters = fixture.liveRosters.homeStarters.map(
-      (p, idx) => mapLivePlayer(p, idx, fixture.homeTeam.name, false)
+      (p) => mapLivePlayer(p, fixture.homeTeam.name)
     );
     const awayStarters = fixture.liveRosters.awayStarters.map(
-      (p, idx) => mapLivePlayer(p, idx, fixture.awayTeam.name, false)
+      (p) => mapLivePlayer(p, fixture.awayTeam.name)
     );
     const homeSubstitutes = fixture.liveRosters.homeSubstitutes.map(
-      (p, idx) => mapLivePlayer(p, idx + 12, fixture.homeTeam.name, true)
+      (p) => mapLivePlayer(p, fixture.homeTeam.name)
     );
     const awaySubstitutes = fixture.liveRosters.awaySubstitutes.map(
-      (p, idx) => mapLivePlayer(p, idx + 12, fixture.awayTeam.name, true)
+      (p) => mapLivePlayer(p, fixture.awayTeam.name)
     );
     const events = getSoccerMatchEvents(fixture);
     const cardEvents = events.filter((e) => e.type === "YELLOW_CARD" || e.type === "RED_CARD");
@@ -5674,64 +5624,29 @@ function getSoccerLineupData(fixture) {
       awayStarters,
       homeSubstitutes,
       awaySubstitutes,
-      homeCoach: fixture.liveRosters.homeCoach || generateHumanCoachName(fixture.homeTeam.name),
-      awayCoach: fixture.liveRosters.awayCoach || generateHumanCoachName(fixture.awayTeam.name),
-      stadiumName: fixture.venue?.name || `Estadio Municipal de ${fixture.homeTeam.name.split(" ")[0]}`,
-      stadiumCity: fixture.venue?.city || fixture.homeTeam.name.split(" ")[0],
-      refereeName: fixture.referee?.name || "\xC1rbitro Principal Oficial",
-      status: fixture.status === "IN_PLAY" || fixture.status === "FINISHED" || Boolean(fixture.liveRosters && fixture.liveRosters.homeStarters?.length >= 7 && fixture.liveRosters.awayStarters?.length >= 7) ? "CONFIRMED" : "PROBABLE"
+      homeCoach: fixture.liveRosters.homeCoach || "",
+      awayCoach: fixture.liveRosters.awayCoach || "",
+      stadiumName: fixture.venue?.name || "",
+      stadiumCity: fixture.venue?.city || "",
+      refereeName: fixture.referee?.name,
+      status: hasOfficialLineups(fixture) ? "CONFIRMED" : "PROBABLE"
     };
   }
   const homeRoster = findSoccerRosterForTeam(fixture.homeTeam.name);
   const awayRoster = findSoccerRosterForTeam(fixture.awayTeam.name);
-  const generateFallbackSquad = (teamName, isHome) => {
-    const formation = isHome ? "4-3-3" : "4-2-3-1";
-    const coach = generateHumanCoachName(teamName);
-    const starCandidate = isHome ? fixture.homeTeam.starPlayer?.name : fixture.awayTeam.starPlayer?.name;
-    const positions = [
-      "POR",
-      "DEF",
-      "DEF",
-      "DEF",
-      "DEF",
-      "MED",
-      "MED",
-      "MED",
-      "DEL",
-      "DEL",
-      "DEL"
-    ];
-    const starters = positions.map((pos, idx) => ({
-      id: `${isHome ? "h" : "a"}_p_${idx}`,
-      name: idx === 9 ? resolveTeamStarPlayerName(teamName, starCandidate) : generateHumanPlayerName(teamName, idx, false),
-      number: idx === 0 ? 1 : idx === 9 ? 9 : idx + 2,
-      position: pos,
-      isCaptain: idx === 2,
-      matchYellowCards: 0,
-      hasPreviousYellow: idx === 5
-    }));
-    const subPositions = ["POR", "DEF", "MED", "DEL", "DEL"];
-    const subs = subPositions.map((pos, idx) => ({
-      id: `${isHome ? "h" : "a"}_sub_${idx}`,
-      name: generateHumanPlayerName(teamName, idx + 12, true),
-      number: idx === 0 ? 12 : idx + 14,
-      position: pos,
-      matchYellowCards: 0
-    }));
-    return { coach, formation, starters, subs };
-  };
+  const emptySquad = { coach: "", formation: "", starters: [], subs: [] };
   const homeData = homeRoster ? {
     coach: homeRoster.coach,
     formation: homeRoster.formation,
     starters: homeRoster.starters.map((p) => ({ ...p, matchYellowCards: 0 })),
     subs: homeRoster.subs.map((p) => ({ ...p, matchYellowCards: 0 }))
-  } : generateFallbackSquad(fixture.homeTeam.name, true);
+  } : emptySquad;
   const awayData = awayRoster ? {
     coach: awayRoster.coach,
     formation: awayRoster.formation,
     starters: awayRoster.starters.map((p) => ({ ...p, matchYellowCards: 0 })),
     subs: awayRoster.subs.map((p) => ({ ...p, matchYellowCards: 0 }))
-  } : generateFallbackSquad(fixture.awayTeam.name, false);
+  } : emptySquad;
   if (fixture.status === "IN_PLAY" || fixture.status === "FINISHED") {
     const events = getSoccerMatchEvents(fixture);
     const cardEvents = events.filter((e) => e.type === "YELLOW_CARD" || e.type === "RED_CARD");
@@ -5756,10 +5671,10 @@ function getSoccerLineupData(fixture) {
     awaySubstitutes: awayData.subs,
     homeCoach: homeData.coach,
     awayCoach: awayData.coach,
-    stadiumName: fixture.venue?.name || `Estadio Municipal de ${fixture.homeTeam.name.split(" ")[0]}`,
-    stadiumCity: fixture.venue?.city || fixture.homeTeam.name.split(" ")[0],
-    refereeName: fixture.referee?.name || "\xC1rbitro Principal Oficial",
-    status: fixture.status === "IN_PLAY" || fixture.status === "FINISHED" ? "CONFIRMED" : "PROBABLE"
+    stadiumName: fixture.venue?.name || "",
+    stadiumCity: fixture.venue?.city || "",
+    refereeName: fixture.referee?.name,
+    status: homeRoster && awayRoster ? "PROBABLE" : "UNAVAILABLE"
   };
 }
 function getNBALineupData(fixture) {
@@ -5769,48 +5684,10 @@ function getNBALineupData(fixture) {
   const aShort = fixture.awayTeam.shortName || "";
   const homeRoster = findNBARosterForTeam(hName) || findNBARosterForTeam(hShort) || findNBARosterForTeam(fixture.homeTeam.city || "");
   const awayRoster = findNBARosterForTeam(aName) || findNBARosterForTeam(aShort) || findNBARosterForTeam(fixture.awayTeam.city || "");
-  const homeStarters = homeRoster ? homeRoster.starters.map((p) => ({ ...p })) : fixture.homeTeam.keyPlayers?.length ? fixture.homeTeam.keyPlayers.map((kp, idx) => ({
-    id: kp.id || `hp_${idx}`,
-    name: kp.name,
-    number: idx * 3 + 2,
-    position: kp.position,
-    ppg: kp.seasonPpg,
-    apg: kp.seasonApg,
-    rpg: kp.seasonRpg,
-    threePm: kp.season3pm
-  })) : [
-    { id: "hp1", name: `Base Titular (${hShort})`, number: 1, position: "PG", ppg: 16, apg: 5.5, rpg: 3.2, threePm: 1.8 },
-    { id: "hp2", name: `Escolta Titular (${hShort})`, number: 2, position: "SG", ppg: 15.5, apg: 3.2, rpg: 3.6, threePm: 2.1 },
-    { id: "hp3", name: `Alero Titular (${hShort})`, number: 3, position: "SF", ppg: 14.2, apg: 2.4, rpg: 4.8, threePm: 1.5 },
-    { id: "hp4", name: `Ala-P\xEDvot Titular (${hShort})`, number: 4, position: "PF", ppg: 13.5, apg: 1.9, rpg: 6.5, threePm: 0.9 },
-    { id: "hp5", name: `P\xEDvot Titular (${hShort})`, number: 5, position: "C", ppg: 12.8, apg: 1.8, rpg: 8.6, threePm: 0.2 }
-  ];
-  const awayStarters = awayRoster ? awayRoster.starters.map((p) => ({ ...p })) : fixture.awayTeam.keyPlayers?.length ? fixture.awayTeam.keyPlayers.map((kp, idx) => ({
-    id: kp.id || `ap_${idx}`,
-    name: kp.name,
-    number: idx * 4 + 1,
-    position: kp.position,
-    ppg: kp.seasonPpg,
-    apg: kp.seasonApg,
-    rpg: kp.seasonRpg,
-    threePm: kp.season3pm
-  })) : [
-    { id: "ap1", name: `Base Titular (${aShort})`, number: 1, position: "PG", ppg: 16, apg: 5.5, rpg: 3.2, threePm: 1.8 },
-    { id: "ap2", name: `Escolta Titular (${aShort})`, number: 2, position: "SG", ppg: 15.5, apg: 3.2, rpg: 3.6, threePm: 2.1 },
-    { id: "ap3", name: `Alero Titular (${aShort})`, number: 3, position: "SF", ppg: 14.2, apg: 2.4, rpg: 4.8, threePm: 1.5 },
-    { id: "ap4", name: `Ala-P\xEDvot Titular (${aShort})`, number: 4, position: "PF", ppg: 13.5, apg: 1.9, rpg: 6.5, threePm: 0.9 },
-    { id: "ap5", name: `P\xEDvot Titular (${aShort})`, number: 5, position: "C", ppg: 12.8, apg: 1.8, rpg: 8.6, threePm: 0.2 }
-  ];
-  const homeBench = homeRoster ? homeRoster.bench.map((p) => ({ ...p })) : [
-    { id: "hb1", name: "Buddy Hield", number: 7, position: "SG", ppg: 15.8, apg: 1.8, rpg: 3.8, threePm: 3.4 },
-    { id: "hb2", name: "Moses Moody", number: 4, position: "SG", ppg: 9.2, apg: 1.2, rpg: 2.4, threePm: 1.5 },
-    { id: "hb3", name: "Kevon Looney", number: 5, position: "C", ppg: 5.6, apg: 1.8, rpg: 7.8, threePm: 0 }
-  ];
-  const awayBench = awayRoster ? awayRoster.bench.map((p) => ({ ...p })) : [
-    { id: "ab1", name: "Daniel Gafford", number: 21, position: "C", ppg: 11.5, apg: 1.4, rpg: 6.8, threePm: 0 },
-    { id: "ab2", name: "Spencer Dinwiddie", number: 26, position: "PG", ppg: 7.8, apg: 3.2, rpg: 2.2, threePm: 1.2 },
-    { id: "ab3", name: "Naji Marshall", number: 13, position: "SF", ppg: 9.4, apg: 2.6, rpg: 3.8, threePm: 0.8 }
-  ];
+  const homeStarters = homeRoster ? homeRoster.starters.map((p) => ({ ...p })) : [];
+  const awayStarters = awayRoster ? awayRoster.starters.map((p) => ({ ...p })) : [];
+  const homeBench = homeRoster ? homeRoster.bench.map((p) => ({ ...p })) : [];
+  const awayBench = awayRoster ? awayRoster.bench.map((p) => ({ ...p })) : [];
   if (Array.isArray(fixture.officialInjuries) && fixture.officialInjuries.length > 0) {
     const applyInjuries = (list) => {
       list.forEach((p) => {
@@ -5842,11 +5719,12 @@ function getNBALineupData(fixture) {
     awayStarters,
     homeBench,
     awayBench,
-    homeCoach: homeRoster?.coach || "Entrenador Principal",
-    awayCoach: awayRoster?.coach || "Entrenador Principal",
-    arenaName: fixture.arena?.name || `Arena de ${fixture.homeTeam.name}`,
-    arenaCity: fixture.arena?.city || fixture.homeTeam.name,
-    status: fixture.status === "IN_PLAY" || fixture.status === "FINISHED" ? "CONFIRMED" : "PROBABLE"
+    homeCoach: homeRoster?.coach || "",
+    awayCoach: awayRoster?.coach || "",
+    arenaName: fixture.arena?.name || "",
+    arenaCity: fixture.arena?.city || "",
+    // Los quintetos salen del plantel guardado: no hay fuente oficial, así que nunca se marcan como confirmados
+    status: homeRoster && awayRoster ? "PROBABLE" : "UNAVAILABLE"
   };
 }
 
@@ -7169,16 +7047,17 @@ function calculateNBAAnalysis(fixture) {
     threePointLine,
     over3PMProb,
     under3PMProb,
-    topShooterName: sanitizePlayerName(topShooter?.name, homeTeam.name, 1, false),
+    topShooterName: sanitizePlayerName(topShooter?.name, homeTeam.name) || homeTeam.shortName,
     topShooter3PM: topShooter?.projected3pm || 2.8
   };
   const paceDiff = Math.abs(homeTeam.pace - awayTeam.pace);
   const fasterTeam = homeTeam.pace > awayTeam.pace ? homeTeam.shortName : awayTeam.shortName;
   const slowerTeam = homeTeam.pace > awayTeam.pace ? awayTeam.shortName : homeTeam.shortName;
   const paceDifferentialExplanation = paceDiff >= 4 ? `Duelo de ritmos: ${fasterTeam} buscar\xE1 transici\xF3n r\xE1pida (${Math.max(homeTeam.pace, awayTeam.pace)} posesiones), mientras que ${slowerTeam} intentar\xE1 frenar el tempo en media cancha.` : `Ritmo emparejado: Ambos conjuntos promedian ~${expectedPace} posesiones por 48 minutos, favoreciendo posesiones ordenadas de media cancha.`;
-  const starHome = sanitizePlayerName(homeTeam.keyPlayers?.[0]?.name, homeTeam.name, 0, false);
-  const starAway = sanitizePlayerName(awayTeam.keyPlayers?.[0]?.name, awayTeam.name, 0, false);
-  const keyMatchup = `Emparejamiento estelar: ${starHome} (${homeTeam.shortName}) vs ${starAway} (${awayTeam.shortName}).`;
+  const starHome = sanitizePlayerName(homeTeam.keyPlayers?.[0]?.name, homeTeam.name);
+  const starAway = sanitizePlayerName(awayTeam.keyPlayers?.[0]?.name, awayTeam.name);
+  const hasRealStars = starHome && starAway && starHome !== homeTeam.shortName && starAway !== awayTeam.shortName;
+  const keyMatchup = hasRealStars ? `Emparejamiento estelar: ${starHome} (${homeTeam.shortName}) vs ${starAway} (${awayTeam.shortName}).` : "";
   const fairOddsHome = Math.max(1.05, Math.min(12, Math.round(100 / Math.max(8, pHomeWin) * 100) / 100));
   const fairOddsAway = Math.max(1.05, Math.min(12, Math.round(100 / Math.max(8, pAwayWin) * 100) / 100));
   const bookmakerHomeOdds = hasValidTwoWayOdds && realHomeOdds ? realHomeOdds : fairOddsHome;
@@ -8728,36 +8607,6 @@ function generateSmartParlays(availableMatches, targetDate, availableNBAMatches,
 }
 
 // src/services/apiService.ts
-function computeH2H(homeId, awayId, homeAttack, homeDefense, awayAttack, awayDefense) {
-  const seed = (Math.abs(homeId) * 37 + Math.abs(awayId) * 19) % 100;
-  const strengthDiff = homeAttack / Math.max(0.1, homeDefense) - awayAttack / Math.max(0.1, awayDefense);
-  let homeWins = 2;
-  let draws = 1;
-  let awayWins = 2;
-  if (strengthDiff > 0.3) {
-    homeWins = 3 + seed % 2;
-    draws = (seed + 1) % 2;
-    awayWins = Math.max(0, 5 - homeWins - draws);
-  } else if (strengthDiff < -0.3) {
-    awayWins = 3 + seed % 2;
-    draws = (seed + 1) % 2;
-    homeWins = Math.max(0, 5 - awayWins - draws);
-  } else {
-    draws = 1 + seed % 2;
-    const bias = seed % 3;
-    homeWins = bias === 0 ? 2 : bias === 1 ? 1 : 2;
-    awayWins = Math.max(0, 5 - homeWins - draws);
-  }
-  homeWins = Math.max(0, homeWins);
-  awayWins = Math.max(0, awayWins);
-  draws = Math.max(0, 5 - homeWins - awayWins);
-  return {
-    totalMatches: 5,
-    homeWins,
-    draws,
-    awayWins
-  };
-}
 function matchKnownClub(name, country) {
   const raw = (name || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
   const cNorm = (country || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
@@ -9190,8 +9039,8 @@ function mapApiSportsFixture(raw, fallbackTargetDate) {
     isHalfTime,
     statusShort: isHalfTime ? "HT" : statusShort || (status === "IN_PLAY" ? "2H" : "FT")
   } : void 0;
-  const refName = raw.fixture?.referee || "\xC1rbitro Principal Oficial";
-  const rigor = refName.toLowerCase().includes("manzano") || refName.toLowerCase().includes("lahoz") || refName.toLowerCase().includes("marciniak") || refName.toLowerCase().includes("sampaio") ? "Severo" : refName.toLowerCase().includes("turpin") || refName.toLowerCase().includes("taylor") || refName.toLowerCase().includes("zwayer") ? "Flexible" : "Moderado";
+  const refName = raw.fixture?.referee || "Por confirmar";
+  const rigor = "Moderado";
   const homeTeamName = raw.teams?.home?.name || "Equipo Local";
   const homeTeamId = raw.teams?.home?.id || 1;
   const awayTeamName = raw.teams?.away?.name || "Equipo Visitante";
@@ -9218,6 +9067,7 @@ function mapApiSportsFixture(raw, fallbackTargetDate) {
       name: raw.league?.name || "Liga de Primera Divisi\xF3n",
       country: raw.league?.country || "Internacional",
       flag: raw.league?.flag || "\u26BD",
+      logo: raw.league?.logo || void 0,
       round: raw.league?.round || "Jornada Regular",
       avgGoalsPerMatch: 2.75,
       avgCardsPerMatch: 4.5
@@ -9227,6 +9077,8 @@ function mapApiSportsFixture(raw, fallbackTargetDate) {
       name: homeTeamName,
       shortName: resolveRecognizableTeamShortName(homeTeamName, raw.teams?.home?.shortName),
       logo: raw.teams?.home?.logo || "",
+      color: raw.teams?.home?.color || void 0,
+      alternateColor: raw.teams?.home?.alternateColor || void 0,
       rank: homeRating.rank,
       points: homeRating.points,
       form: homeRating.form,
@@ -9253,6 +9105,8 @@ function mapApiSportsFixture(raw, fallbackTargetDate) {
       name: awayTeamName,
       shortName: resolveRecognizableTeamShortName(awayTeamName, raw.teams?.away?.shortName),
       logo: raw.teams?.away?.logo || "",
+      color: raw.teams?.away?.color || void 0,
+      alternateColor: raw.teams?.away?.alternateColor || void 0,
       rank: awayRating.rank,
       points: awayRating.points,
       form: awayRating.form,
@@ -9278,8 +9132,8 @@ function mapApiSportsFixture(raw, fallbackTargetDate) {
       name: refName,
       nationality: raw.league?.country || "Internacional",
       rigor,
-      avgYellowCards: rigor === "Severo" ? 4.8 : rigor === "Flexible" ? 3.4 : 4,
-      avgRedCards: rigor === "Severo" ? 0.22 : 0.12,
+      avgYellowCards: 4,
+      avgRedCards: 0.12,
       foulsPerCard: 5.2
     },
     venue: {
@@ -9291,15 +9145,7 @@ function mapApiSportsFixture(raw, fallbackTargetDate) {
       awayDistanceKm: 420,
       awayFlightHours: 1.2
     },
-    derbyOrRivalry: Boolean(homeRating.rank <= 4 && awayRating.rank <= 4),
-    h2h: computeH2H(
-      homeTeamId,
-      awayTeamId,
-      homeRating.attackStrength,
-      homeRating.defenseStrength,
-      awayRating.attackStrength,
-      awayRating.defenseStrength
-    )
+    derbyOrRivalry: Boolean(homeRating.rank <= 4 && awayRating.rank <= 4)
   };
 }
 var UPCOMING_CACHE_TTL_MS = 5 * 60 * 1e3;
@@ -10913,7 +10759,7 @@ function resolveNBATeam(comp, leagueName = "NBA", overrideRecord) {
     for (const key of Object.keys(NBA_TEAMS)) {
       const t = NBA_TEAMS[key];
       const tName = t.name.toLowerCase();
-      if (dispName && tName === dispName || name && name.length >= 4 && tName.endsWith(name) || abbr === key || key === name || key === "sixers" && (name.includes("76ers") || dispName.includes("76ers") || abbr === "phi") || key === "cavaliers" && (name.includes("cavs") || dispName.includes("cavaliers") || abbr === "cle") || key === "clippers" && (abbr === "lac" || dispName.includes("clippers")) || key === "warriors" && (abbr === "gsw" || dispName === "golden state warriors") || key === "lakers" && (abbr === "lal" || dispName.includes("lakers")) || key === "spurs" && (abbr === "sas" || dispName.includes("spurs")) || key === "pelicans" && (abbr === "nop" || dispName.includes("pelicans")) || key === "thunder" && (abbr === "okc" || dispName.includes("thunder")) || key === "hawks" && (abbr === "atl" || dispName === "atlanta hawks") || key === "knicks" && (abbr === "nyk" || dispName.includes("knicks")) || key === "nets" && (abbr === "bkn" || dispName.includes("brooklyn nets")) || key === "celtics" && (abbr === "bos" || dispName.includes("celtics")) || key === "heat" && (abbr === "mia" || dispName === "miami heat") || key === "bucks" && (abbr === "mil" || dispName.includes("bucks")) || key === "bulls" && (abbr === "chi" || dispName === "chicago bulls") || key === "mavericks" && (abbr === "dal" || dispName.includes("mavericks")) || key === "nuggets" && (abbr === "den" || dispName.includes("nuggets")) || key === "rockets" && (abbr === "hou" || dispName.includes("rockets")) || key === "pacers" && (abbr === "ind" || dispName.includes("pacers")) || key === "grizzlies" && (abbr === "mem" || dispName.includes("grizzlies")) || key === "timberwolves" && (abbr === "min" || dispName.includes("timberwolves")) || key === "magic" && (abbr === "orl" || dispName.includes("orlando magic")) || key === "suns" && (abbr === "phx" || dispName.includes("phoenix suns")) || key === "kings" && (abbr === "sac" || dispName.includes("sacramento kings")) || key === "raptors" && (abbr === "tor" || dispName.includes("raptors")) || key === "jazz" && (abbr === "uta" || dispName.includes("utah jazz")) || key === "wizards" && (abbr === "was" || dispName.includes("wizards")) || key === "hornets" && (abbr === "cha" || dispName.includes("hornets")) || key === "pistons" && (abbr === "det" || dispName.includes("pistons")) || key === "blazers" && (abbr === "por" || dispName.includes("trail blazers") || dispName.includes("blazers"))) {
+      if (dispName && tName === dispName || name && name.length >= 4 && (tName === name || tName.endsWith(` ${name}`)) || abbr === key || key === name || key === "sixers" && (name.includes("76ers") || dispName.includes("76ers") || abbr === "phi") || key === "cavaliers" && (name.includes("cavs") || dispName.includes("cavaliers") || abbr === "cle") || key === "clippers" && (abbr === "lac" || dispName.includes("clippers")) || key === "warriors" && (abbr === "gsw" || dispName === "golden state warriors") || key === "lakers" && (abbr === "lal" || dispName.includes("lakers")) || key === "spurs" && (abbr === "sas" || dispName.includes("spurs")) || key === "pelicans" && (abbr === "nop" || dispName.includes("pelicans")) || key === "thunder" && (abbr === "okc" || dispName.includes("thunder")) || key === "hawks" && (abbr === "atl" || dispName === "atlanta hawks") || key === "knicks" && (abbr === "nyk" || dispName.includes("knicks")) || key === "nets" && (abbr === "bkn" || dispName.includes("brooklyn nets")) || key === "celtics" && (abbr === "bos" || dispName.includes("celtics")) || key === "heat" && (abbr === "mia" || dispName === "miami heat") || key === "bucks" && (abbr === "mil" || dispName.includes("bucks")) || key === "bulls" && (abbr === "chi" || dispName === "chicago bulls") || key === "mavericks" && (abbr === "dal" || dispName.includes("mavericks")) || key === "nuggets" && (abbr === "den" || dispName.includes("nuggets")) || key === "rockets" && (abbr === "hou" || dispName.includes("rockets")) || key === "pacers" && (abbr === "ind" || dispName.includes("pacers")) || key === "grizzlies" && (abbr === "mem" || dispName.includes("grizzlies")) || key === "timberwolves" && (abbr === "min" || dispName.includes("timberwolves")) || key === "magic" && (abbr === "orl" || dispName.includes("orlando magic")) || key === "suns" && (abbr === "phx" || dispName.includes("phoenix suns")) || key === "kings" && (abbr === "sac" || dispName.includes("sacramento kings")) || key === "raptors" && (abbr === "tor" || dispName.includes("raptors")) || key === "jazz" && (abbr === "uta" || dispName.includes("utah jazz")) || key === "wizards" && (abbr === "was" || dispName.includes("wizards")) || key === "hornets" && (abbr === "cha" || dispName.includes("hornets")) || key === "pistons" && (abbr === "det" || dispName.includes("pistons")) || key === "blazers" && (abbr === "por" || dispName.includes("trail blazers") || dispName.includes("blazers"))) {
         const recordSummary2 = comp?.records?.find((r) => r.type === "total")?.summary || `${t.wins}-${t.losses}`;
         const [rawW2, rawL2] = recordSummary2.split("-").map((v) => parseInt(v, 10));
         const finalWins = parsedOverride.wins !== void 0 ? parsedOverride.wins : !isNaN(rawW2) ? rawW2 : t.wins;
@@ -11155,9 +11001,8 @@ function convertESPNEventToNBAMatch(ev, dateStr) {
       const isHomePlay = playTeamId && String(homeComp.team?.id) === playTeamId ? true : playTeamId && String(awayComp.team?.id) === playTeamId ? false : (homeScoreNum + awayScoreNum) % 2 === 0;
       const teamSide = isHomePlay ? "HOME" : "AWAY";
       const activeTeamObj = isHomePlay ? homeTeam : awayTeam;
-      const defaultStar = activeTeamObj.keyPlayers?.[0];
-      const athleteName = lastPlay?.athletesInvolved?.[0]?.displayName || lastPlay?.athletesInvolved?.[0]?.shortName || defaultStar?.name || activeTeamObj.shortName;
-      const athletePos = lastPlay?.athletesInvolved?.[0]?.position?.abbreviation || defaultStar?.position || "PF";
+      const athleteName = lastPlay?.athletesInvolved?.[0]?.displayName || lastPlay?.athletesInvolved?.[0]?.shortName || activeTeamObj.shortName;
+      const athletePos = lastPlay?.athletesInvolved?.[0]?.position?.abbreviation || "PF";
       const isScoringPlay = Boolean(lastPlay?.scoringPlay);
       let actionKind = "POSSESSION";
       let typeLabel = "Circulaci\xF3n en Per\xEDmetro";
@@ -11669,7 +11514,7 @@ var ESPN_LEAGUE_CATALOG = {
   "700": { id: 39, name: "Premier League", country: "Inglaterra", flag: "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}" },
   "3920": { id: 48, name: "EFL Cup (Carabao Cup)", country: "Inglaterra", flag: "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}" },
   "3914": { id: 40, name: "EFL Championship", country: "Inglaterra", flag: "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}" },
-  "3915": { id: 40, name: "EFL Championship", country: "Inglaterra", flag: "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}" },
+  "3915": { id: 40, name: "EFL League One", country: "Inglaterra", flag: "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}" },
   "740": { id: 140, name: "LaLiga EA Sports", country: "Espa\xF1a", flag: "\u{1F1EA}\u{1F1F8}" },
   "3951": { id: 143, name: "Copa del Rey", country: "Espa\xF1a", flag: "\u{1F1EA}\u{1F1F8}" },
   "3921": { id: 141, name: "LaLiga Hypermotion", country: "Espa\xF1a", flag: "\u{1F1EA}\u{1F1F8}" },
@@ -11884,32 +11729,14 @@ function reconcileCornerEvents(existingEvents, homeCorners, awayCorners, homeNam
   }
   return [...existingEvents, ...added].sort((a, b) => b.minute - a.minute);
 }
-function resolveServerPlayerName(rawName, teamName, index = 9, isSub = false) {
+function resolveServerPlayerName(rawName, teamName) {
   const candidate = String(rawName || "").trim();
   const cleanTeam = String(teamName || "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const cleanCand = candidate.toLowerCase().replace(/[^a-z0-9]/g, "");
   if (candidate.length >= 3 && !/^(jugador|goleador|player|titular|suplente|delantero|local|visitante)\b/i.test(candidate) && !/#\d+/.test(candidate) && cleanCand !== cleanTeam) {
     return candidate;
   }
-  let hash = 0;
-  const str = `${teamName}_${index}_${isSub ? "sub" : "starter"}`;
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash << 5) - hash + str.charCodeAt(i);
-    hash |= 0;
-  }
-  const posHash = Math.abs(hash);
-  const isFemale = /w\b|women|femenino|femenil|u17 w|u20 w/i.test(teamName);
-  const isLatin = /chile|colombia|argentina|spain|españa|mexico|méxico|brazil|brasil|uruguay|paraguay|peru|perú|ecuador|venezuela|costa rica|nicaragua|honduras|guatemala|salvador|panama|bolivia|jalapa|managua|unan|dirian|esteli|real|deportivo|municipal|atletico|atlético|alianza|independiente|universidad|nacional|olimpia|saprissa|alajuelense|herediano|motagua|comunicaciones|millonarios|santa fe|junior|medellin|cali|america|tolima|bucaramanga|once caldas|pereira|pasto|envigado|equidad|fortaleza|llaneros|boca|river|racing|velez|talleres|lanus|belgrano|flamengo|palmeiras|botafogo|corinthians|sao paulo|gremio|cruzeiro|vasco|bahia|fluminense|santos|cruz azul|toluca|monterrey|tigres|pumas|chivas|guadalajara|atlas|pachuca|leon|sevilla|valencia|betis|villarreal|athletic|sociedad|osasuna|celta|girona|espanyol|benfica|porto|sporting|braga/i.test(
-    teamName
-  );
-  if (isFemale) {
-    const firstList2 = isLatin ? ["Ana\xEDs", "Catalina", "Monserrat", "Valeria", "Camila", "Sof\xEDa", "Martina", "Isabella", "Luc\xEDa", "Valentina", "Pau", "Celia", "Aiara", "Ainoa", "Irune", "Paloma", "Natsumy", "Vaitiare", "Daniela", "Fernanda", "Maitte", "Nicole", "Claudia"] : ["Emma", "Olivia", "Sophia", "Ava", "Isla", "Mia", "Charlotte", "Grace", "Chloe", "Ella", "Hannah", "Zoe", "Freya", "Maya", "Nora", "Lucy", "Lily"];
-    const lastList2 = isLatin ? ["Figueroa", "\xC1lvarez", "Cifuentes", "Mellado", "Gonz\xE1lez", "Tapia", "Bustamante", "Carter", "Comendador", "Segura", "Garc\xEDa", "Mart\xEDnez", "Rodr\xEDguez", "L\xF3pez", "Hern\xE1ndez", "Silva", "Morales", "Vargas", "Rojas", "Castro"] : ["Smith", "Johnson", "Williams", "Brown", "Jones", "Miller", "Davis", "Wilson", "Anderson", "Thomas", "Taylor", "Moore", "Jackson", "White", "Harris"];
-    return `${firstList2[posHash % firstList2.length]} ${lastList2[(posHash >> 2) % lastList2.length]}`;
-  }
-  const firstList = isLatin ? ["Mateo", "Santiago", "Sebasti\xE1n", "Alejandro", "Diego", "Lucas", "Nicol\xE1s", "Joaqu\xEDn", "Gabriel", "Tom\xE1s", "Javier", "Carlos", "Andr\xE9s", "Felipe", "Emanuel", "Rodrigo", "Gonzalo", "Mat\xEDas", "Esteban", "\xC1lvaro", "Marcos", "Franco", "Ignacio"] : ["James", "John", "Robert", "Michael", "William", "David", "Richard", "Joseph", "Thomas", "Charles", "Christopher", "Daniel", "Matthew", "Anthony", "Mark", "Marcus", "Brandon", "Justin", "Tyler", "Austin"];
-  const lastList = isLatin ? ["Gonz\xE1lez", "Rodr\xEDguez", "G\xF3mez", "Fern\xE1ndez", "L\xF3pez", "D\xEDaz", "Mart\xEDnez", "P\xE9rez", "Garc\xEDa", "S\xE1nchez", "Romero", "Sosa", "Torres", "\xC1lvarez", "Ruiz", "Ram\xEDrez", "Flores", "Ben\xEDtez", "Acosta", "Medina"] : ["Smith", "Johnson", "Williams", "Brown", "Jones", "Miller", "Davis", "Wilson", "Anderson", "Taylor", "Thomas", "Moore", "Jackson", "Martin", "Lee", "Perez", "Thompson", "White", "Harris", "Clark"];
-  return `${firstList[posHash % firstList.length]} ${lastList[(posHash >> 2) % lastList.length]}`;
+  return "";
 }
 function extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, homeName, awayName, elapsedMin, isFinished) {
   const homeStatsArr = Array.isArray(homeComp?.statistics) ? homeComp.statistics : [];
@@ -11937,7 +11764,7 @@ function extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, homeName, 
     const teamLabel = side === "HOME" ? homeName : awayName;
     const clockInfo = parseClockMinute(d?.clock?.displayValue, 30);
     const rawAthlete = d?.athletesInvolved?.[0]?.displayName || d?.athletesInvolved?.[0]?.fullName || d?.athletesInvolved?.[0]?.shortName;
-    const athleteName = resolveServerPlayerName(rawAthlete, teamLabel, 9 - idx % 3, false);
+    const athleteName = resolveServerPlayerName(rawAthlete, teamLabel);
     const assistName = d?.athletesInvolved?.[1]?.displayName;
     if (d?.scoringPlay || /goal/i.test(String(d?.type?.text || ""))) {
       const isPen = Boolean(d?.penaltyKick);
@@ -11949,9 +11776,9 @@ function extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, homeName, 
         type: "GOAL",
         teamSide: side,
         teamName: teamLabel,
-        playerPrimary: athleteName,
+        playerPrimary: athleteName || void 0,
         playerSecondary: assistName,
-        detail: isPen ? `Gol de penal convertido por ${athleteName}` : isOG ? `Gol en propia puerta (${athleteName})` : assistName ? `Gol de ${athleteName} \xB7 Asistencia de ${assistName}` : `Anotaci\xF3n oficial de ${athleteName} para ${teamLabel}`
+        detail: isPen ? `Gol de penal convertido por ${athleteName || teamLabel}` : isOG ? athleteName ? `Gol en propia puerta (${athleteName})` : "Gol en propia puerta" : assistName ? `Gol de ${athleteName || teamLabel} \xB7 Asistencia de ${assistName}` : athleteName ? `Gol de ${athleteName} para ${teamLabel}` : `Gol de ${teamLabel}`
       });
     } else if (d?.redCard || /red card/i.test(String(d?.type?.text || ""))) {
       if (side === "HOME") detailHomeRed++;
@@ -11963,8 +11790,8 @@ function extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, homeName, 
         type: "RED_CARD",
         teamSide: side,
         teamName: teamLabel,
-        playerPrimary: athleteName,
-        detail: `Tarjeta roja directa / expulsi\xF3n para ${athleteName}`
+        playerPrimary: athleteName || void 0,
+        detail: `Tarjeta roja directa / expulsi\xF3n para ${athleteName || teamLabel}`
       });
     } else if (d?.yellowCard || /yellow card/i.test(String(d?.type?.text || ""))) {
       if (side === "HOME") detailHomeYellow++;
@@ -11976,8 +11803,8 @@ function extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, homeName, 
         type: "YELLOW_CARD",
         teamSide: side,
         teamName: teamLabel,
-        playerPrimary: athleteName,
-        detail: `Amonestaci\xF3n con tarjeta amarilla para ${athleteName}`
+        playerPrimary: athleteName || void 0,
+        detail: `Amonestaci\xF3n con tarjeta amarilla para ${athleteName || teamLabel}`
       });
     }
   });
@@ -12212,8 +12039,8 @@ async function fetchEspnMatchSummaryTelemetry(espnEventId, homeName, awayName, e
       } else if (typeKey === "goal" || typeKey.includes("penalty---scored") || typeKey.includes("own-goal") || ke?.scoringPlay === true) {
         const isOwnGoal = typeKey.includes("own-goal");
         const isPen = typeKey.includes("penalty");
-        const p1 = resolveServerPlayerName(rawP1, teamLabel, 9 - idx % 3, false);
-        const p2 = rawP2 ? resolveServerPlayerName(rawP2, teamLabel, 7, false) : void 0;
+        const p1 = resolveServerPlayerName(rawP1, teamLabel);
+        const p2 = rawP2 ? resolveServerPlayerName(rawP2, teamLabel) : void 0;
         parsedEvents.push({
           id: `goal_${espnEventId}_${idx}`,
           minute: clockInfo.minute,
@@ -12221,14 +12048,14 @@ async function fetchEspnMatchSummaryTelemetry(espnEventId, homeName, awayName, e
           type: "GOAL",
           teamSide: side,
           teamName: teamLabel,
-          playerPrimary: p1,
-          playerSecondary: p2,
-          detail: isPen ? `Gol de penal convertido por ${p1}` : isOwnGoal ? `Gol en propia puerta (${p1})` : p2 ? `Gol de ${p1} \xB7 Asistencia de ${p2}` : `Anotaci\xF3n oficial de ${p1} para ${teamLabel}`
+          playerPrimary: p1 || void 0,
+          playerSecondary: p2 || void 0,
+          detail: isPen ? `Gol de penal convertido por ${p1 || teamLabel}` : isOwnGoal ? p1 ? `Gol en propia puerta (${p1})` : "Gol en propia puerta" : p2 ? `Gol de ${p1 || teamLabel} \xB7 Asistencia de ${p2}` : p1 ? `Gol de ${p1} para ${teamLabel}` : `Gol de ${teamLabel}`
         });
       } else if (typeKey.includes("red-card") || typeKey.includes("second-yellow")) {
         if (side === "HOME") keyHomeRed++;
         else keyAwayRed++;
-        const p1 = resolveServerPlayerName(rawP1, teamLabel, (3 + idx) % 10, false);
+        const p1 = resolveServerPlayerName(rawP1, teamLabel);
         parsedEvents.push({
           id: `rc_${espnEventId}_${idx}`,
           minute: clockInfo.minute,
@@ -12236,13 +12063,13 @@ async function fetchEspnMatchSummaryTelemetry(espnEventId, homeName, awayName, e
           type: "RED_CARD",
           teamSide: side,
           teamName: teamLabel,
-          playerPrimary: p1,
-          detail: `Tarjeta roja / expulsi\xF3n para ${p1}`
+          playerPrimary: p1 || void 0,
+          detail: `Tarjeta roja / expulsi\xF3n para ${p1 || teamLabel}`
         });
       } else if (typeKey.includes("yellow-card")) {
         if (side === "HOME") keyHomeYellow++;
         else keyAwayYellow++;
-        const p1 = resolveServerPlayerName(rawP1, teamLabel, (4 + idx) % 10, false);
+        const p1 = resolveServerPlayerName(rawP1, teamLabel);
         parsedEvents.push({
           id: `yc_${espnEventId}_${idx}`,
           minute: clockInfo.minute,
@@ -12250,12 +12077,12 @@ async function fetchEspnMatchSummaryTelemetry(espnEventId, homeName, awayName, e
           type: "YELLOW_CARD",
           teamSide: side,
           teamName: teamLabel,
-          playerPrimary: p1,
-          detail: `Tarjeta amarilla mostrada a ${p1}`
+          playerPrimary: p1 || void 0,
+          detail: `Tarjeta amarilla mostrada a ${p1 || teamLabel}`
         });
       } else if (typeKey.includes("substitution")) {
-        const p1 = resolveServerPlayerName(rawP1, teamLabel, 12 + idx % 5, true);
-        const p2 = resolveServerPlayerName(rawP2, teamLabel, 6 + idx % 5, false);
+        const p1 = resolveServerPlayerName(rawP1, teamLabel);
+        const p2 = resolveServerPlayerName(rawP2, teamLabel);
         parsedEvents.push({
           id: `sub_${espnEventId}_${idx}`,
           minute: clockInfo.minute,
@@ -12263,9 +12090,9 @@ async function fetchEspnMatchSummaryTelemetry(espnEventId, homeName, awayName, e
           type: "SUBSTITUTION",
           teamSide: side,
           teamName: teamLabel,
-          playerPrimary: p1,
-          playerSecondary: p2,
-          detail: `Ingresa ${p1} en reemplazo de ${p2}`
+          playerPrimary: p1 || void 0,
+          playerSecondary: p2 || void 0,
+          detail: p1 && p2 ? `Ingresa ${p1} en reemplazo de ${p2}` : `Cambio en ${teamLabel}`
         });
       }
     });
@@ -12385,7 +12212,7 @@ async function fetchEspnMatchSummaryTelemetry(espnEventId, homeName, awayName, e
         const rawAthleteName = item?.athlete?.displayName || item?.athlete?.fullName;
         return {
           id: String(item?.athlete?.id || `p_${idx}`),
-          name: resolveServerPlayerName(rawAthleteName, teamName, isStarter ? idx : idx + 12, !isStarter),
+          name: resolveServerPlayerName(rawAthleteName, teamName),
           number: parseInt(String(item?.jersey || idx + 1), 10) || idx + 1,
           position: mapEspnPosition(String(item?.position?.abbreviation || "")),
           isCaptain: Boolean(item?.captain),
@@ -12415,7 +12242,7 @@ async function fetchEspnMatchSummaryTelemetry(espnEventId, homeName, awayName, e
     return fallbackTelemetry;
   }
 }
-async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") {
+async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota", onlyFinished = false) {
   const espnDateStr = targetDate.replace(/-/g, "");
   try {
     const res = await fetchWithStrictTimeout(
@@ -12445,13 +12272,16 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") 
       const awayComp = competitors.find((c) => c.homeAway === "away") || competitors[1];
       if (!homeComp || !awayComp) continue;
       const state = String(ev?.status?.type?.state || "pre").toLowerCase();
-      if (!isPastDate && (state === "post" || ev?.status?.type?.completed === true)) {
+      const isCompleted = ev?.status?.type?.completed === true;
+      if (onlyFinished) {
+        if (!isCompleted) continue;
+      } else if (!isPastDate && (state === "post" || isCompleted)) {
         continue;
       }
       const matchDateObj = new Date(ev.date);
       const matchTimestampMs = matchDateObj.getTime();
       if (isNaN(matchTimestampMs)) continue;
-      if (!isPastDate && state !== "in" && matchTimestampMs < now - 120 * 60 * 1e3) {
+      if (!onlyFinished && !isPastDate && state !== "in" && matchTimestampMs < now - 120 * 60 * 1e3) {
         continue;
       }
       let eventLocalDate = targetDate;
@@ -12539,18 +12369,20 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") 
       } : void 0;
       const homeRecordSummary = (Array.isArray(homeComp?.records) ? (homeComp.records.find((r) => r?.type === "total") || homeComp.records[0])?.summary : void 0) || void 0;
       const awayRecordSummary = (Array.isArray(awayComp?.records) ? (awayComp.records.find((r) => r?.type === "total") || awayComp.records[0])?.summary : void 0) || void 0;
+      const homePre = isCompleted ? rewindTeamContext(homeComp?.form, homeRecordSummary, homeComp?.score, awayComp?.score) : { form: homeComp?.form, record: homeRecordSummary };
+      const awayPre = isCompleted ? rewindTeamContext(awayComp?.form, awayRecordSummary, awayComp?.score, homeComp?.score) : { form: awayComp?.form, record: awayRecordSummary };
       mapped.push({
         espnEventId,
         liveStats: sbTelemetry?.liveStats,
         liveEvents: sbTelemetry?.liveEvents,
         externalOdds,
         espnForm: {
-          home: typeof homeComp?.form === "string" ? homeComp.form : void 0,
-          away: typeof awayComp?.form === "string" ? awayComp.form : void 0
+          home: typeof homePre.form === "string" ? homePre.form : void 0,
+          away: typeof awayPre.form === "string" ? awayPre.form : void 0
         },
         espnRecords: {
-          home: typeof homeRecordSummary === "string" ? homeRecordSummary : void 0,
-          away: typeof awayRecordSummary === "string" ? awayRecordSummary : void 0
+          home: typeof homePre.record === "string" ? homePre.record : void 0,
+          away: typeof awayPre.record === "string" ? awayPre.record : void 0
         },
         fixture: {
           id: parseInt(espnEventId || "0", 10) || Math.floor(Math.random() * 9e5 + 1e5),
@@ -12570,18 +12402,23 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") 
           name: leagueName,
           country: countryName,
           flag,
+          logo: espnLeagueLogo(espnLeagueId),
           round: slug
         },
         teams: {
           home: {
             id: parseInt(String(homeComp?.team?.id || homeComp?.id || "1"), 10) || 1,
             name: homeName,
-            logo: String(homeComp?.team?.logo || homeComp?.team?.logos?.[0]?.href || "").replace(/^http:\/\//i, "https://")
+            logo: String(homeComp?.team?.logo || homeComp?.team?.logos?.[0]?.href || "").replace(/^http:\/\//i, "https://"),
+            color: homeComp?.team?.color,
+            alternateColor: homeComp?.team?.alternateColor
           },
           away: {
             id: parseInt(String(awayComp?.team?.id || awayComp?.id || "2"), 10) || 2,
             name: awayName,
-            logo: String(awayComp?.team?.logo || awayComp?.team?.logos?.[0]?.href || "").replace(/^http:\/\//i, "https://")
+            logo: String(awayComp?.team?.logo || awayComp?.team?.logos?.[0]?.href || "").replace(/^http:\/\//i, "https://"),
+            color: awayComp?.team?.color,
+            alternateColor: awayComp?.team?.alternateColor
           }
         },
         goals: {
@@ -12657,6 +12494,7 @@ function mapFootballDataMatch(match) {
       date: match.utcDate,
       timestamp: Math.floor(timestampMs / 1e3),
       status: { short: statusMap[String(match.status || "").toUpperCase()] || "NS", elapsed: null },
+      referee: extractFootballDataReferee(match),
       venue: { name: match.venue || "Estadio oficial", city: country }
     },
     league: {
@@ -12677,8 +12515,9 @@ function mapFootballDataMatch(match) {
 async function fetchFootballDataFixtures(targetDate) {
   const token = getSecretKey("FOOTBALL_DATA_KEY");
   if (!token) return [];
-  const cacheKey = `footballdata_schedule_v1_${targetDate}`;
-  const cacheTtlMs = 6 * 60 * 60 * 1e3;
+  const cacheKey = `footballdata_schedule_v2_${targetDate}`;
+  const isNearDate = targetDate === getColombiaDateStr(0) || targetDate === getColombiaDateStr(-1);
+  const cacheTtlMs = (isNearDate ? 1 : 6) * 60 * 60 * 1e3;
   const cached = getCacheItem(cacheKey);
   if (cached && Date.now() - cached.timestamp < cacheTtlMs) {
     footballDataCacheHits++;
@@ -12751,6 +12590,9 @@ function mergeProviderFixtures(fixtures) {
       /* @__PURE__ */ new Set([...duplicate.sourceProviders || [], ...fixture.sourceProviders || []])
     );
     duplicate.league.round = duplicate.league.round || fixture.league.round;
+    if (duplicate.fixture && !duplicate.fixture.referee && fixture.fixture?.referee) {
+      duplicate.fixture.referee = fixture.fixture.referee;
+    }
     duplicate.teams.home.logo ||= fixture.teams.home.logo;
     duplicate.teams.away.logo ||= fixture.teams.away.logo;
     duplicate.league.name = duplicate.league.name || fixture.league.name;
@@ -12777,8 +12619,8 @@ var SERVER_ALLOWED_PRIME_COUNTRIES = {
   },
   ENGLAND: {
     countryMatches: ["england", "inglaterra"],
-    allowedLeaguesPattern: /\b(premier league|championship|fa cup|efl cup|carabao cup|community shield)\b/i,
-    excludedLeaguesPattern: /\b(premier league 2|u18|u21|u23|national league|league one|league two|efl trophy|isthmian|southern|northern|women|femenina)\b/i
+    allowedLeaguesPattern: /\b(premier league|championship|efl league one|fa cup|efl cup|carabao cup|community shield)\b/i,
+    excludedLeaguesPattern: /\b(premier league 2|u18|u21|u23|national league|league two|efl trophy|isthmian|southern|northern|women|femenina)\b/i
   },
   SPAIN: {
     countryMatches: ["spain", "espana", "espa\xF1a"],
@@ -13202,6 +13044,45 @@ function filterActiveUpcomingFixtures(list, targetDate, clientTz) {
     return matchTime > now - 115 * 60 * 1e3;
   });
 }
+var prematchOddsSavedAt = /* @__PURE__ */ new Map();
+async function loadPrematchOdds(targetDate) {
+  const key = `soccer_prematch_odds_v1_${targetDate}`;
+  const local = getCacheItem(key);
+  if (local?.data && Object.keys(local.data).length > 0) return local.data;
+  if (!isSupabaseConfigured()) return {};
+  try {
+    const remote = await getSupabaseKvCache(key);
+    if (remote?.data && typeof remote.data === "object") {
+      setCacheItem(key, remote.data);
+      return remote.data;
+    }
+  } catch {
+  }
+  return {};
+}
+async function savePrematchOdds(targetDate, fixtures) {
+  const key = `soccer_prematch_odds_v1_${targetDate}`;
+  const fresh = {};
+  for (const f of fixtures) {
+    if (f?.espnEventId && f.externalOdds && String(f.fixture?.status?.short) === "NS") {
+      fresh[String(f.espnEventId)] = f.externalOdds;
+    }
+  }
+  if (Object.keys(fresh).length === 0) return;
+  const merged = { ...await loadPrematchOdds(targetDate), ...fresh };
+  setCacheItem(key, merged);
+  if (isSupabaseConfigured() && Date.now() - (prematchOddsSavedAt.get(key) || 0) > 15 * 60 * 1e3) {
+    prematchOddsSavedAt.set(key, Date.now());
+    await setSupabaseKvCache(key, merged).catch(() => false);
+  }
+}
+async function restorePrematchOdds(targetDate, fixtures) {
+  const odds = await loadPrematchOdds(targetDate);
+  for (const f of fixtures) {
+    if (!f.externalOdds && f.espnEventId && odds[f.espnEventId]) f.externalOdds = odds[f.espnEventId];
+  }
+  return fixtures;
+}
 async function fetchHybridSoccerFixtures(targetDate, clientTz) {
   const [espnFixtures, footballDataFixtures] = await Promise.all([
     fetchEspnSoccerFixtures(targetDate, clientTz),
@@ -13212,6 +13093,8 @@ async function fetchHybridSoccerFixtures(targetDate, clientTz) {
     targetDate,
     clientTz
   );
+  if (targetDate >= getColombiaDateStr(0, clientTz)) await savePrematchOdds(targetDate, fixtures);
+  await restorePrematchOdds(targetDate, fixtures);
   fixtures.sort((a, b) => {
     const aLive = ["1H", "2H", "HT", "ET", "1ET", "2ET", "PEN", "LIVE"].includes(
       String(a.fixture?.status?.short || "").toUpperCase()
@@ -13232,7 +13115,7 @@ app.get(["/api/upcoming", "/api/matches"], dataRateLimitMiddleware, async (req, 
   const force = req.query.force === "true" && isValidAdminPin(extractAdminCredential(req), getAdminConfig());
   const todayLocal = getColombiaDateStr(0, clientTz);
   const targetDate = requestedDate || todayLocal;
-  const cacheKey = `upcoming_v13_${targetDate}`;
+  const cacheKey = `upcoming_v14_${targetDate}`;
   const cached = getCacheItem(cacheKey);
   const nowMs = Date.now();
   const hasLiveOrStartedInCache = cached && Array.isArray(cached.data) && cached.data.some((f) => {
@@ -13293,6 +13176,68 @@ app.get(["/api/upcoming", "/api/matches"], dataRateLimitMiddleware, async (req, 
       });
     }
     return res.json({ success: false, error: msg, fixtures: [] });
+  }
+});
+app.get("/api/finished-today", dataRateLimitMiddleware, async (req, res) => {
+  res.setHeader("Cache-Control", "public, s-maxage=120, stale-while-revalidate=240");
+  const clientTz = (req.query.tz || "America/Bogota").trim() || "America/Bogota";
+  try {
+    const targetDate = getColombiaDateStr(0, clientTz);
+    const cacheKey = `finished_today_v1_${targetDate}`;
+    const cached = getCacheItem(cacheKey);
+    if (cached && Date.now() - cached.timestamp < 2 * 60 * 1e3) {
+      serverCacheHits++;
+      return res.json({ success: true, date: targetDate, fixtures: cached.data });
+    }
+    const fixtures = await runSingleFlight(cacheKey, async () => {
+      const [finished, footballData] = await Promise.all([
+        fetchEspnSoccerFixtures(targetDate, clientTz, true),
+        fetchFootballDataFixtures(targetDate)
+      ]);
+      const list = mergeProviderFixtures([...finished, ...footballData]).filter(
+        (f) => f.espnEventId && ["FT", "AET", "PEN"].includes(String(f.fixture?.status?.short || "").toUpperCase()) && !isServerYouthOrLowTierMatch(
+          String(f?.league?.name || ""),
+          String(f?.league?.country || ""),
+          String(f?.teams?.home?.name || ""),
+          String(f?.teams?.away?.name || "")
+        )
+      );
+      await restorePrematchOdds(targetDate, list);
+      setCacheItem(cacheKey, list);
+      return list;
+    });
+    return res.json({ success: true, date: targetDate, fixtures });
+  } catch (err) {
+    return res.json({ success: false, fixtures: [], error: err instanceof Error ? err.message : String(err) });
+  }
+});
+app.get("/api/match-history", dataRateLimitMiddleware, async (req, res) => {
+  res.setHeader("Cache-Control", "public, s-maxage=3600, stale-while-revalidate=21600");
+  const espnId = String(req.query.espnId || "").trim();
+  if (!/^\d{5,12}$/.test(espnId)) return res.status(400).json({ success: false, error: "Partido no v\xE1lido" });
+  const cacheKey = `match_history_v1_${espnId}`;
+  const cached = getCacheItem(cacheKey);
+  if (cached && Date.now() - cached.timestamp < 6 * 60 * 60 * 1e3) {
+    serverCacheHits++;
+    return res.json({ success: true, ...cached.data });
+  }
+  try {
+    const history = await runSingleFlight(cacheKey, async () => {
+      const response = await fetchWithStrictTimeout(
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${espnId}`,
+        {
+          headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0" },
+          timeoutMs: 6e3
+        }
+      );
+      if (!response.ok) throw new Error(`ESPN respondi\xF3 ${response.status}`);
+      const parsed = parseEspnMatchHistory(await response.json(), espnId);
+      setCacheItem(cacheKey, parsed);
+      return parsed;
+    });
+    return res.json({ success: true, ...history });
+  } catch (err) {
+    return res.json({ success: false, error: err instanceof Error ? err.message : String(err) });
   }
 });
 var ledgerSealRateMap = /* @__PURE__ */ new Map();

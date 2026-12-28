@@ -135,11 +135,15 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
   const awayAbbr = useMemo(() => buildTeamCode(effectiveAwayName), [effectiveAwayName]);
   const homeAbbr = useMemo(() => buildTeamCode(effectiveHomeName), [effectiveHomeName]);
 
+  const hasLineups = effectiveHomeStarters.length > 0 && effectiveAwayStarters.length > 0;
   const slideOrder: CourtSlideMode[] = useMemo(() => {
-    return isLive ? ['TRACKER', 'LINEUPS', 'HEATMAP'] : ['LINEUPS', 'HEATMAP'];
-  }, [isLive]);
+    const order: CourtSlideMode[] = isLive ? ['TRACKER', 'LINEUPS', 'HEATMAP'] : ['LINEUPS', 'HEATMAP'];
+    return hasLineups ? order : order.filter((mode) => mode !== 'LINEUPS');
+  }, [isLive, hasLineups]);
 
-  const [slideMode, setSlideMode] = useState<CourtSlideMode>(isLive ? 'TRACKER' : 'LINEUPS');
+  const [slideMode, setSlideMode] = useState<CourtSlideMode>(
+    isLive ? 'TRACKER' : hasLineups ? 'LINEUPS' : 'HEATMAP'
+  );
   const [activeBench, setActiveBench] = useState<'HOME' | 'AWAY' | null>(null);
   const [trackerPhase, setTrackerPhase] = useState<LiveTrackerAnimPhase>('SLIM_POSSESSION');
   const [simulatedPlayIdx, setSimulatedPlayIdx] = useState<number>(0);
@@ -149,9 +153,9 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
     if (isLive) {
       setSlideMode('TRACKER');
     } else {
-      setSlideMode('LINEUPS');
+      setSlideMode(hasLineups ? 'LINEUPS' : 'HEATMAP');
     }
-  }, [isLive, effectiveHomeName, effectiveAwayName]);
+  }, [isLive, hasLineups, effectiveHomeName, effectiveAwayName]);
 
   // Detect official Halftime / Descanso state in NBA match
   const isHalfTime = useMemo(() => {
@@ -274,14 +278,8 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
       };
     }
 
-    const pool = isHomeSide ? effectiveHomeStarters : effectiveAwayStarters;
-    const player = pool[simulatedPlayIdx % Math.max(1, pool.length)] || {
-      name: isHomeSide ? effectiveHomeName : effectiveAwayName,
-      position: 'PF',
-      number: 23,
-      ppg: 21.4,
-      threePm: 2.4
-    };
+    // Animación entre jugadas reales: se atribuye al equipo, nunca a un jugador concreto
+    const sideName = isHomeSide ? effectiveHomeName : effectiveAwayName;
 
     const sequenceTypes: Array<{
       kind: NBALivePlaySituation['actionKind'];
@@ -294,7 +292,7 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
       {
         kind: 'POSSESSION',
         label: '🏀 Circulación en Perímetro',
-        stat: `Creación ofensiva · ${player.ppg || 20.5} PPG`,
+        stat: 'Creación ofensiva',
         pts: 0,
         ballX: isHomeSide ? 72 : 28,
         ballY: 46
@@ -302,7 +300,7 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
       {
         kind: 'POSSESSION',
         label: '⚡ Rotación en Media Cancha',
-        stat: `Lectura de bloqueo · ${player.apg || 4.8} APG`,
+        stat: 'Lectura de bloqueo',
         pts: 0,
         ballX: isHomeSide ? 66 : 34,
         ballY: 28
@@ -320,12 +318,11 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
 
     return {
       id: `seq-${simulatedPlayIdx}`,
-      text: `${player.name} · ${chosen.label}`,
+      text: `${sideName} · ${chosen.label}`,
       typeLabel: chosen.label,
       actionKind: chosen.kind,
       teamSide: isHomeSide ? 'HOME' : 'AWAY',
-      playerName: player.name,
-      playerPosition: player.position,
+      playerName: sideName,
       statSummary: chosen.stat,
       pointsAdded: chosen.pts,
       ballX: chosen.ballX,
@@ -698,6 +695,7 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
             </button>
           )}
 
+          {hasLineups && (
           <button
             type="button"
             onClick={() => setSlideMode('LINEUPS')}
@@ -710,6 +708,7 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
             <Users className="w-2.5 h-2.5" />
             <span>5 vs 5 (Props)</span>
           </button>
+          )}
 
           <button
             type="button"
@@ -727,7 +726,7 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
 
         <span className="text-[8.5px] font-mono text-slate-400 hidden sm:inline">
           {slideMode === 'LINEUPS'
-            ? (isConfirmed ? '✓ Quinteto oficial confirmado' : 'Quinteto probable · Pendiente oficial')
+            ? (isConfirmed ? '✓ Quinteto oficial confirmado' : 'Plantel de referencia · sin confirmar')
             : isLive
             ? 'Reloj sincronizado en vivo'
             : leagueName}
@@ -736,7 +735,7 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
 
       {/* 3. HORIZONTAL 2D COURT (Fits 100% in View, Zero Blur, Subtle Tactical Radar) */}
       <div className="p-2 bg-[#111927]">
-        <div className="preserve-dark relative w-full aspect-[16/8.2] max-h-[190px] mx-auto rounded-xl overflow-hidden border border-amber-500/30 shadow-inner bg-[#182234] select-none">
+        <div className="preserve-dark field-scale relative w-full aspect-[16/8.2] max-h-[190px] mx-auto rounded-xl overflow-hidden border border-amber-500/30 shadow-inner bg-[#182234] select-none">
           <svg
             viewBox="0 0 280 150"
             preserveAspectRatio="none"
@@ -1123,7 +1122,7 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
                 <div className="absolute top-1.5 left-1/2 -translate-x-1/2 z-30 pointer-events-none">
                   <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-950/90 border border-amber-400/40 text-amber-300 text-[8.5px] font-mono font-bold shadow-md">
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                    <span>🟡 Quinteto Probable (~30m antes oficial)</span>
+                    <span>Plantel de referencia · sin confirmar</span>
                   </div>
                 </div>
               ) : (
@@ -1249,7 +1248,7 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
 
       {/* 4. COMPACT COLLAPSIBLE BENCHES FOOTER */}
       <div className="px-2.5 pb-2 pt-0.5 bg-[#0B0F19] space-y-1.5">
-        {!isConfirmed && homeBench.length === 0 && awayBench.length === 0 ? (
+        {!hasLineups ? null : !isConfirmed && homeBench.length === 0 && awayBench.length === 0 ? (
           <div className="py-2 px-3 rounded-lg bg-slate-950/70 border border-slate-800/80 text-center text-[10px] font-mono text-slate-400 flex items-center justify-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
             <span>Rotación de banca y bajas pendientes de confirmación oficial (~30m antes)</span>
@@ -1360,7 +1359,7 @@ export const BasketballCourt25D: React.FC<BasketballCourt25DProps> = ({
         <div className="flex items-center justify-between text-[8.5px] text-slate-400 px-1 font-mono">
           <span className="flex items-center gap-1 text-slate-300">
             <UserCheck className="w-2.5 h-2.5 text-amber-400" />
-            <span>Tracker Horizontal 2D (60 FPS)</span>
+            <span>Vista de cancha</span>
           </span>
           <span className="text-slate-500">Izq: Visita · Der: Local</span>
         </div>

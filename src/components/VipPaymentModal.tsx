@@ -132,13 +132,13 @@ export const VipPaymentModal: React.FC<VipPaymentModalProps> = ({
         className="fixed inset-0 bg-black/75 modal-backdrop-dim transition-opacity animate-in fade-in duration-150"
       />
 
-      <div className="relative z-10 w-full max-w-xl my-auto rounded-3xl bg-[#161b22] border border-[#30363d] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col text-white animate-in zoom-in-95 duration-200">
+      <div className="relative z-10 w-full max-w-xl my-auto rounded-3xl bg-[#1f1d1a] border border-[#38342e] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col text-white animate-in zoom-in-95 duration-200">
         {/* Cabecera Bento Blanca */}
-        <div className="bg-[#0b0e14] border-b border-[#30363d] px-4 sm:px-6 pt-5 pb-4 text-center flex flex-col items-center gap-1.5 relative shrink-0">
+        <div className="bg-[#141311] border-b border-[#38342e] px-4 sm:px-6 pt-5 pb-4 text-center flex flex-col items-center gap-1.5 relative shrink-0">
           {/* Botón cerrar */}
           <button
             onClick={onClose}
-            className="absolute top-3.5 right-3.5 p-1.5 rounded-xl bg-[#161b22] text-[#8b949e] hover:text-white hover:bg-[#1c2129] border border-[#30363d] transition-colors cursor-pointer"
+            className="absolute top-3.5 right-3.5 p-1.5 rounded-xl bg-[#1f1d1a] text-[#b0a798] hover:text-white hover:bg-[#292622] border border-[#38342e] transition-colors cursor-pointer"
             aria-label="Cerrar modal"
           >
             <X className="w-4 h-4" />
@@ -150,20 +150,20 @@ export const VipPaymentModal: React.FC<VipPaymentModalProps> = ({
           <h2 className="text-lg sm:text-2xl font-extrabold tracking-tight text-white">
             Desbloquea Todas las Métricas VIP
           </h2>
-          <p className="text-[#8b949e] text-[11px] sm:text-xs max-w-sm leading-snug">
+          <p className="text-[#b0a798] text-[11px] sm:text-xs max-w-sm leading-snug">
             Pronósticos cuantitativos, métricas avanzadas y telemetría de jugadores en tiempo real.
           </p>
 
           <div className="mt-1 bento-card-gold inline-flex items-baseline gap-1.5 rounded-2xl px-4 py-1.5">
-            <span className="text-xl sm:text-2xl font-black font-mono text-[#d9b114] tracking-tight">
+            <span className="text-xl sm:text-2xl font-black font-mono text-[#e2b95f] tracking-tight">
               $9.900 COP
             </span>
-            <span className="text-[#8b949e] text-xs font-semibold">/ mes (~$3.50 USD)</span>
+            <span className="text-[#b0a798] text-xs font-semibold">/ mes (~$3.50 USD)</span>
           </div>
         </div>
 
         {/* Cuerpo Scrollable Bento */}
-        <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-3.5 bg-[#0b0e14]/70">
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-3.5 bg-[#141311]/70">
           {/* Paso 1: Canjear Código si ya lo tiene */}
           <div className="bento-card-gold rounded-2xl p-3 sm:p-3.5">
             <div className="flex items-center justify-between gap-2 mb-2">
@@ -181,7 +181,7 @@ export const VipPaymentModal: React.FC<VipPaymentModalProps> = ({
                 placeholder="Ej: VIP-8K2F-30D"
                 value={activationCode}
                 onChange={(e) => setActivationCode(e.target.value.toUpperCase())}
-                className="flex-1 px-3 py-2 rounded-xl bg-[#0b0e14] border border-[#30363d] text-white placeholder-[#8b949e] text-xs focus:outline-none focus:border-[#d9b114] transition-colors uppercase font-mono shadow-2xs"
+                className="flex-1 px-3 py-2 rounded-xl bg-[#141311] border border-[#38342e] text-white placeholder-[#b0a798] text-xs focus:outline-none focus:border-[#e2b95f] transition-colors uppercase font-mono shadow-2xs"
               />
               <button
                 type="submit"
@@ -219,9 +219,9 @@ export const VipPaymentModal: React.FC<VipPaymentModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {/* 1. Nequi */}
-              <div className="bg-[#0b0e14] border border-[#30363d] rounded-2xl p-3 flex flex-col justify-between gap-2.5 hover:border-[#d9b114]/50 transition-all">
+              <div className="bg-[#141311] border border-[#38342e] rounded-2xl p-3 flex flex-col justify-between gap-2.5 hover:border-[#e2b95f]/50 transition-all">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="h-7 px-2 rounded-lg bg-[#161b22] border border-[#30363d] flex items-center justify-center shrink-0">
+                  <div className="h-7 px-2 rounded-lg bg-[#1f1d1a] border border-[#38342e] flex items-center justify-center shrink-0">
                     <img
                       src="/payments/nequi.png"
                       onError={(e) => { e.currentTarget.src = '/payments/nequi.svg'; }}
@@ -230,30 +230,30 @@ export const VipPaymentModal: React.FC<VipPaymentModalProps> = ({
                       title="Nequi Colombia"
                     />
                   </div>
-                  <span className="text-[10px] font-bold text-[#8b949e] uppercase tracking-wider">
+                  <span className="text-[10px] font-bold text-[#b0a798] uppercase tracking-wider">
                     Nequi
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#30363d]">
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#38342e]">
                   <span className="text-xs sm:text-sm font-bold text-white font-mono tabular-nums tracking-wider select-all truncate">
                     3213902708
                   </span>
                   <button
                     type="button"
                     onClick={() => handleCopy('3213902708', 'nequi')}
-                    className="h-7 px-2.5 rounded-lg bg-[#161b22] hover:bg-[#21262d] hover:border-[#d9b114]/50 text-white border border-[#30363d] transition-all text-[11px] flex items-center gap-1 font-semibold cursor-pointer shadow-2xs shrink-0"
+                    className="h-7 px-2.5 rounded-lg bg-[#1f1d1a] hover:bg-[#2c2925] hover:border-[#e2b95f]/50 text-white border border-[#38342e] transition-all text-[11px] flex items-center gap-1 font-semibold cursor-pointer shadow-2xs shrink-0"
                     title="Copiar número Nequi"
                   >
-                    {copiedKey === 'nequi' ? <Check className="w-3.5 h-3.5 text-[#00ff66]" /> : <Copy className="w-3.5 h-3.5 text-[#8b949e]" />}
-                    <span className={copiedKey === 'nequi' ? 'text-[#00ff66]' : 'text-white'}>{copiedKey === 'nequi' ? 'Copiado' : 'Copiar'}</span>
+                    {copiedKey === 'nequi' ? <Check className="w-3.5 h-3.5 text-[#94c096]" /> : <Copy className="w-3.5 h-3.5 text-[#b0a798]" />}
+                    <span className={copiedKey === 'nequi' ? 'text-[#94c096]' : 'text-white'}>{copiedKey === 'nequi' ? 'Copiado' : 'Copiar'}</span>
                   </button>
                 </div>
               </div>
 
               {/* 2. Daviplata */}
-              <div className="bg-[#0b0e14] border border-[#30363d] rounded-2xl p-3 flex flex-col justify-between gap-2.5 hover:border-[#d9b114]/50 transition-all">
+              <div className="bg-[#141311] border border-[#38342e] rounded-2xl p-3 flex flex-col justify-between gap-2.5 hover:border-[#e2b95f]/50 transition-all">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="h-7 px-2 rounded-lg bg-[#161b22] border border-[#30363d] flex items-center justify-center shrink-0">
+                  <div className="h-7 px-2 rounded-lg bg-[#1f1d1a] border border-[#38342e] flex items-center justify-center shrink-0">
                     <img
                       src="/payments/daviplata.png"
                       onError={(e) => { e.currentTarget.src = '/payments/daviplata.svg'; }}
@@ -262,30 +262,30 @@ export const VipPaymentModal: React.FC<VipPaymentModalProps> = ({
                       title="Daviplata"
                     />
                   </div>
-                  <span className="text-[10px] font-bold text-[#8b949e] uppercase tracking-wider">
+                  <span className="text-[10px] font-bold text-[#b0a798] uppercase tracking-wider">
                     Daviplata
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#30363d]">
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#38342e]">
                   <span className="text-xs sm:text-sm font-bold text-white font-mono tabular-nums tracking-wider select-all truncate">
                     3213902708
                   </span>
                   <button
                     type="button"
                     onClick={() => handleCopy('3213902708', 'daviplata')}
-                    className="h-7 px-2.5 rounded-lg bg-[#161b22] hover:bg-[#21262d] hover:border-[#d9b114]/50 text-white border border-[#30363d] transition-all text-[11px] flex items-center gap-1 font-semibold cursor-pointer shadow-2xs shrink-0"
+                    className="h-7 px-2.5 rounded-lg bg-[#1f1d1a] hover:bg-[#2c2925] hover:border-[#e2b95f]/50 text-white border border-[#38342e] transition-all text-[11px] flex items-center gap-1 font-semibold cursor-pointer shadow-2xs shrink-0"
                     title="Copiar número Daviplata"
                   >
-                    {copiedKey === 'daviplata' ? <Check className="w-3.5 h-3.5 text-[#00ff66]" /> : <Copy className="w-3.5 h-3.5 text-[#8b949e]" />}
-                    <span className={copiedKey === 'daviplata' ? 'text-[#00ff66]' : 'text-white'}>{copiedKey === 'daviplata' ? 'Copiado' : 'Copiar'}</span>
+                    {copiedKey === 'daviplata' ? <Check className="w-3.5 h-3.5 text-[#94c096]" /> : <Copy className="w-3.5 h-3.5 text-[#b0a798]" />}
+                    <span className={copiedKey === 'daviplata' ? 'text-[#94c096]' : 'text-white'}>{copiedKey === 'daviplata' ? 'Copiado' : 'Copiar'}</span>
                   </button>
                 </div>
               </div>
 
               {/* 3. Llave Bre-B (Banco de la República) */}
-              <div className="bg-[#0b0e14] border border-[#30363d] rounded-2xl p-3 flex flex-col justify-between gap-2.5 hover:border-[#d9b114]/50 transition-all">
+              <div className="bg-[#141311] border border-[#38342e] rounded-2xl p-3 flex flex-col justify-between gap-2.5 hover:border-[#e2b95f]/50 transition-all">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="h-7 px-1.5 rounded-lg bg-[#161b22] border border-[#30363d] flex items-center justify-center shrink-0 overflow-hidden">
+                  <div className="h-7 px-1.5 rounded-lg bg-[#1f1d1a] border border-[#38342e] flex items-center justify-center shrink-0 overflow-hidden">
                     <img
                       src="/payments/breb.png"
                       onError={(e) => { e.currentTarget.src = '/payments/breb.svg'; }}
@@ -294,30 +294,30 @@ export const VipPaymentModal: React.FC<VipPaymentModalProps> = ({
                       title="Bre-B (Banco de la República)"
                     />
                   </div>
-                  <span className="text-[10px] font-bold text-[#8b949e] uppercase tracking-wider">
+                  <span className="text-[10px] font-bold text-[#b0a798] uppercase tracking-wider">
                     Llave Bre-B
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#30363d]">
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#38342e]">
                   <span className="text-xs sm:text-sm font-bold text-white font-mono tabular-nums tracking-wider select-all truncate">
                     @3213902708
                   </span>
                   <button
                     type="button"
                     onClick={() => handleCopy('@3213902708', 'llave')}
-                    className="h-7 px-2.5 rounded-lg bg-[#161b22] hover:bg-[#21262d] hover:border-[#d9b114]/50 text-white border border-[#30363d] transition-all text-[11px] flex items-center gap-1 font-semibold cursor-pointer shadow-2xs shrink-0"
+                    className="h-7 px-2.5 rounded-lg bg-[#1f1d1a] hover:bg-[#2c2925] hover:border-[#e2b95f]/50 text-white border border-[#38342e] transition-all text-[11px] flex items-center gap-1 font-semibold cursor-pointer shadow-2xs shrink-0"
                     title="Copiar llave Bre-B"
                   >
-                    {copiedKey === 'llave' ? <Check className="w-3.5 h-3.5 text-[#00ff66]" /> : <Copy className="w-3.5 h-3.5 text-[#8b949e]" />}
-                    <span className={copiedKey === 'llave' ? 'text-[#00ff66]' : 'text-white'}>{copiedKey === 'llave' ? 'Copiado' : 'Copiar'}</span>
+                    {copiedKey === 'llave' ? <Check className="w-3.5 h-3.5 text-[#94c096]" /> : <Copy className="w-3.5 h-3.5 text-[#b0a798]" />}
+                    <span className={copiedKey === 'llave' ? 'text-[#94c096]' : 'text-white'}>{copiedKey === 'llave' ? 'Copiado' : 'Copiar'}</span>
                   </button>
                 </div>
               </div>
 
               {/* 4. PayPal (Internacional) */}
-              <div className="bg-[#0b0e14] border border-[#30363d] rounded-2xl p-3 flex flex-col justify-between gap-2.5 hover:border-[#d9b114]/50 transition-all">
+              <div className="bg-[#141311] border border-[#38342e] rounded-2xl p-3 flex flex-col justify-between gap-2.5 hover:border-[#e2b95f]/50 transition-all">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="h-7 px-2 rounded-lg bg-[#161b22] border border-[#30363d] flex items-center justify-center shrink-0">
+                  <div className="h-7 px-2 rounded-lg bg-[#1f1d1a] border border-[#38342e] flex items-center justify-center shrink-0">
                     <img
                       src="/payments/paypal.png"
                       onError={(e) => { e.currentTarget.src = '/payments/paypal.svg'; }}
@@ -326,22 +326,22 @@ export const VipPaymentModal: React.FC<VipPaymentModalProps> = ({
                       title="PayPal Internacional"
                     />
                   </div>
-                  <span className="text-[10px] font-bold text-[#8b949e] uppercase tracking-wider">
+                  <span className="text-[10px] font-bold text-[#b0a798] uppercase tracking-wider">
                     PayPal
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#30363d]">
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#38342e]">
                   <span className="text-[11px] sm:text-xs font-bold text-white font-mono tabular-nums truncate select-all">
                     dgcontrerasb@gmail.com
                   </span>
                   <button
                     type="button"
                     onClick={() => handleCopy('dgcontrerasb@gmail.com', 'paypal')}
-                    className="h-7 px-2.5 rounded-lg bg-[#161b22] hover:bg-[#21262d] hover:border-[#d9b114]/50 text-white border border-[#30363d] transition-all text-[11px] flex items-center gap-1 font-semibold shrink-0 cursor-pointer shadow-2xs"
+                    className="h-7 px-2.5 rounded-lg bg-[#1f1d1a] hover:bg-[#2c2925] hover:border-[#e2b95f]/50 text-white border border-[#38342e] transition-all text-[11px] flex items-center gap-1 font-semibold shrink-0 cursor-pointer shadow-2xs"
                     title="Copiar correo PayPal"
                   >
-                    {copiedKey === 'paypal' ? <Check className="w-3.5 h-3.5 text-[#00ff66]" /> : <Copy className="w-3.5 h-3.5 text-[#8b949e]" />}
-                    <span className={copiedKey === 'paypal' ? 'text-[#00ff66]' : 'text-white'}>{copiedKey === 'paypal' ? 'Copiado' : 'Copiar'}</span>
+                    {copiedKey === 'paypal' ? <Check className="w-3.5 h-3.5 text-[#94c096]" /> : <Copy className="w-3.5 h-3.5 text-[#b0a798]" />}
+                    <span className={copiedKey === 'paypal' ? 'text-[#94c096]' : 'text-white'}>{copiedKey === 'paypal' ? 'Copiado' : 'Copiar'}</span>
                   </button>
                 </div>
               </div>
@@ -349,12 +349,12 @@ export const VipPaymentModal: React.FC<VipPaymentModalProps> = ({
           </div>
 
           {/* Paso 3: CTA WhatsApp + Garantía Bento */}
-          <div className="bg-[#161b22] border border-[#30363d] rounded-2xl p-3.5 flex flex-col gap-2.5">
+          <div className="bg-[#1f1d1a] border border-[#38342e] rounded-2xl p-3.5 flex flex-col gap-2.5">
             <div className="flex items-start gap-2">
-              <div className="w-4.5 h-4.5 rounded-full bg-[#00ff66]/10 text-[#00ff66] border border-[#00ff66]/30 flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5">
+              <div className="w-4.5 h-4.5 rounded-full bg-[#94c096]/10 text-[#94c096] border border-[#94c096]/30 flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5">
                 ✓
               </div>
-              <p className="text-[11px] text-[#8b949e] leading-snug">
+              <p className="text-[11px] text-[#b0a798] leading-snug">
                 Transfiere <strong className="text-white font-mono tabular-nums">$9.900 COP</strong> o <strong className="text-white font-mono tabular-nums">$3.50 USD</strong>, envía la captura del comprobante por WhatsApp y recibe tu código de activación inmediato.
               </p>
             </div>
@@ -369,7 +369,7 @@ export const VipPaymentModal: React.FC<VipPaymentModalProps> = ({
               Enviar Comprobante por WhatsApp
             </a>
 
-            <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1 border-t border-[#30363d] text-[10px] text-[#8b949e] font-medium">
+            <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1 border-t border-[#38342e] text-[10px] text-[#b0a798] font-medium">
               <span>⚡ Activación inmediata</span>
               <span>•</span>
               <span>🔒 1 Dispositivo Activo (1/1)</span>

@@ -91,13 +91,13 @@ export const SoccerFilterBar: React.FC<SoccerFilterBarProps> = ({
               }}
               className="bg-slate-900/50 border border-slate-800 rounded-xl px-2 py-2 text-[11px] font-mono text-white focus:outline-none cursor-pointer truncate"
             >
-              <option value="TODAY" className="bg-[#161b22] text-white">
+              <option value="TODAY" className="bg-[#1f1d1a] text-white">
                 📅 Hoy
               </option>
-              <option value="TOMORROW" className="bg-[#161b22] text-white">
+              <option value="TOMORROW" className="bg-[#1f1d1a] text-white">
                 📅 Mañana
               </option>
-              <option value="DAY_AFTER" className="bg-[#161b22] text-white">
+              <option value="DAY_AFTER" className="bg-[#1f1d1a] text-white">
                 📅 Pasado Mañana
               </option>
             </select>
@@ -108,31 +108,31 @@ export const SoccerFilterBar: React.FC<SoccerFilterBarProps> = ({
               onChange={(e) => onFilterChange(e.target.value as SoccerFilterType)}
               className="bg-slate-900/50 border border-slate-800 rounded-xl px-2 py-2 text-[11px] font-mono text-white focus:outline-none cursor-pointer truncate"
             >
-              <option value="ALL" className="bg-[#161b22] text-white">
+              <option value="ALL" className="bg-[#1f1d1a] text-white">
                 🎯 En Vivo y Próximos
               </option>
-              <option value="LIVE_ONLY" className="bg-[#161b22] text-rose-400 font-bold">
+              <option value="LIVE_ONLY" className="bg-[#1f1d1a] text-rose-400 font-bold">
                 🔴 Solo En Vivo
               </option>
-              <option value="UPCOMING_ONLY" className="bg-[#161b22] text-sky-300">
+              <option value="UPCOMING_ONLY" className="bg-[#1f1d1a] text-sky-300">
                 ⏳ Solo Próximos
               </option>
-              <option value="RECOMMENDED" className="bg-[#161b22] text-emerald-400 font-bold">
+              <option value="RECOMMENDED" className="bg-[#1f1d1a] text-emerald-400 font-bold">
                 🟢 Seguras (&ge;68%)
               </option>
-              <option value="CORNERS_SAFE" className="bg-[#161b22] text-amber-300">
+              <option value="CORNERS_SAFE" className="bg-[#1f1d1a] text-amber-300">
                 🚩 Córners
               </option>
-              <option value="CARDS_SAFE" className="bg-[#161b22] text-yellow-300">
+              <option value="CARDS_SAFE" className="bg-[#1f1d1a] text-yellow-300">
                 🟨 Tarjetas
               </option>
-              <option value="DOUBLE_CHANCE" className="bg-[#161b22] text-blue-300">
+              <option value="DOUBLE_CHANCE" className="bg-[#1f1d1a] text-blue-300">
                 🛡️ Doble Op.
               </option>
-              <option value="FAVORITES" className="bg-[#161b22] text-white">
+              <option value="FAVORITES" className="bg-[#1f1d1a] text-white">
                 ⭐ Favorito
               </option>
-              <option value="HIGH_GOALS" className="bg-[#161b22] text-white">
+              <option value="HIGH_GOALS" className="bg-[#1f1d1a] text-white">
                 ⚽ +2.5 Goles
               </option>
             </select>
@@ -143,10 +143,10 @@ export const SoccerFilterBar: React.FC<SoccerFilterBarProps> = ({
               onChange={(e) => onLeagueChange(e.target.value)}
               className="bg-slate-900/50 border border-slate-800 rounded-xl px-2 py-2 text-[11px] font-mono text-white focus:outline-none cursor-pointer truncate"
             >
-              <option value="PRIME_CO" className="bg-[#161b22] text-emerald-300 font-bold">
+              <option value="PRIME_CO" className="bg-[#1f1d1a] text-emerald-300 font-bold">
                 🇨🇴 Principales Casas CO ({primeFixturesCount})
               </option>
-              <option value="ALL" className="bg-[#161b22] text-white">
+              <option value="ALL" className="bg-[#1f1d1a] text-white">
                 🌐 Todas las Ligas ({totalFixturesCount})
               </option>
               <option value="GROUP_INTL" className="bg-[#0b1220] text-white">

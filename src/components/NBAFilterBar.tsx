@@ -94,13 +94,13 @@ export const NBAFilterBar: React.FC<NBAFilterBarProps> = ({
               }}
               className="bg-slate-900/50 border border-slate-800 rounded-xl px-2 py-2 text-[11px] font-mono text-white focus:outline-none cursor-pointer truncate"
             >
-              <option value="TODAY" className="bg-[#161b22] text-white">
+              <option value="TODAY" className="bg-[#1f1d1a] text-white">
                 📅 Hoy
               </option>
-              <option value="TOMORROW" className="bg-[#161b22] text-white">
+              <option value="TOMORROW" className="bg-[#1f1d1a] text-white">
                 📅 Mañana
               </option>
-              <option value="DAY_AFTER" className="bg-[#161b22] text-white">
+              <option value="DAY_AFTER" className="bg-[#1f1d1a] text-white">
                 📅 Pasado Mañana
               </option>
             </select>
@@ -111,25 +111,25 @@ export const NBAFilterBar: React.FC<NBAFilterBarProps> = ({
               onChange={(e) => onFilterChange(e.target.value as NBAFilterType)}
               className="bg-slate-900/50 border border-slate-800 rounded-xl px-2 py-2 text-[11px] font-mono text-white focus:outline-none cursor-pointer truncate"
             >
-              <option value="ALL" className="bg-[#161b22] text-white">
+              <option value="ALL" className="bg-[#1f1d1a] text-white">
                 🎯 En Vivo y Próximos
               </option>
-              <option value="LIVE" className="bg-[#161b22] text-rose-400 font-bold">
+              <option value="LIVE" className="bg-[#1f1d1a] text-rose-400 font-bold">
                 🔴 Solo En Vivo
               </option>
-              <option value="UPCOMING_ONLY" className="bg-[#161b22] text-sky-300">
+              <option value="UPCOMING_ONLY" className="bg-[#1f1d1a] text-sky-300">
                 ⏳ Solo Próximos
               </option>
-              <option value="RECOMMENDED" className="bg-[#161b22] text-amber-300 font-bold">
+              <option value="RECOMMENDED" className="bg-[#1f1d1a] text-amber-300 font-bold">
                 🟢 Te Conviene
               </option>
-              <option value="FAVORITES" className="bg-[#161b22] text-white">
+              <option value="FAVORITES" className="bg-[#1f1d1a] text-white">
                 ⭐ Favorito
               </option>
-              <option value="HIGH_POINTS" className="bg-[#161b22] text-white">
+              <option value="HIGH_POINTS" className="bg-[#1f1d1a] text-white">
                 🔥 +225 pts
               </option>
-              <option value="HIGH_3PM" className="bg-[#161b22] text-white">
+              <option value="HIGH_3PM" className="bg-[#1f1d1a] text-white">
                 🎯 +26 Triples
               </option>
             </select>
@@ -140,21 +140,21 @@ export const NBAFilterBar: React.FC<NBAFilterBarProps> = ({
               onChange={(e) => onConferenceChange(e.target.value)}
               className="bg-slate-900/50 border border-slate-800 rounded-xl px-2 py-2 text-[11px] font-mono text-white focus:outline-none cursor-pointer truncate"
             >
-              <option value="ALL" className="bg-[#161b22] text-white">
+              <option value="ALL" className="bg-[#1f1d1a] text-white">
                 🏀 Todo Baloncesto ({totalNBAFixturesCount})
               </option>
               {availableBasketballLeagues.map((l) => (
-                <option key={l.key} value={l.key} className="bg-[#161b22] text-amber-300 font-bold">
+                <option key={l.key} value={l.key} className="bg-[#1f1d1a] text-amber-300 font-bold">
                   {l.flag} {l.name} ({l.count})
                 </option>
               ))}
               {nbaEsteCount > 0 && (
-                <option value="Este" className="bg-[#161b22] text-white">
+                <option value="Este" className="bg-[#1f1d1a] text-white">
                   🌟 NBA Conf. Este ({nbaEsteCount})
                 </option>
               )}
               {nbaOesteCount > 0 && (
-                <option value="Oeste" className="bg-[#161b22] text-white">
+                <option value="Oeste" className="bg-[#1f1d1a] text-white">
                   ⚡ NBA Conf. Oeste ({nbaOesteCount})
                 </option>
               )}

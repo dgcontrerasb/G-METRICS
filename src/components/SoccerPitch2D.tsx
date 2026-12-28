@@ -90,18 +90,18 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
     [awayTeam.name, awayTeam.shortName]
   );
 
+  const hasLineups = homeStarters.length > 0 && awayStarters.length > 0;
   const slideOrder: PitchSlideMode[] = useMemo(() => {
-    if (isPenaltyShootout) {
-      return ['PENALTIES', 'TRACKER', 'LINEUPS', 'HEATMAP'];
-    }
-    if (isLive) {
-      return ['TRACKER', 'LINEUPS', 'HEATMAP'];
-    }
-    return ['LINEUPS', 'HEATMAP'];
-  }, [isPenaltyShootout, isLive]);
+    const order: PitchSlideMode[] = isPenaltyShootout
+      ? ['PENALTIES', 'TRACKER', 'LINEUPS', 'HEATMAP']
+      : isLive
+      ? ['TRACKER', 'LINEUPS', 'HEATMAP']
+      : ['LINEUPS', 'HEATMAP'];
+    return hasLineups ? order : order.filter((mode) => mode !== 'LINEUPS');
+  }, [isPenaltyShootout, isLive, hasLineups]);
 
   const [slideMode, setSlideMode] = useState<PitchSlideMode>(
-    isPenaltyShootout ? 'PENALTIES' : isLive ? 'TRACKER' : 'LINEUPS'
+    isPenaltyShootout ? 'PENALTIES' : isLive ? 'TRACKER' : hasLineups ? 'LINEUPS' : 'HEATMAP'
   );
   const [activeBench, setActiveBench] = useState<'HOME' | 'AWAY' | null>(null);
   const [trackerPhase, setTrackerPhase] = useState<PitchAnimPhase>('SLIM_POSSESSION');
@@ -114,9 +114,9 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
     } else if (isLive) {
       setSlideMode('TRACKER');
     } else {
-      setSlideMode('LINEUPS');
+      setSlideMode(hasLineups ? 'LINEUPS' : 'HEATMAP');
     }
-  }, [fixture.id, isLive, isPenaltyShootout]);
+  }, [fixture.id, isLive, isPenaltyShootout, hasLineups]);
 
   const penaltyScore = fixture.score?.penalties || fixture.currentScore?.penalties;
   const homePenGoals = penaltyScore?.home ?? 0;
@@ -392,7 +392,6 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
         teamCode: isHome ? homeAbbr : awayAbbr,
         playerName:
           justHappenedEvent.playerPrimary ||
-          (isHome ? homeStarters[9]?.name : awayStarters[9]?.name) ||
           (isHome ? homeTeam.name : awayTeam.name),
         minuteLabel: `${justHappenedEvent.minute}'`,
         typeLabel,
@@ -449,14 +448,11 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
 
     // Live tactical radar state always stamped with the exact current minute
     const isHome = stepCursor % 2 === 0;
-    const starters = isHome ? homeStarters : awayStarters;
-    const keyPlayer =
-      starters[(stepCursor * 3 + 7) % Math.max(1, starters.length)] || starters[0];
 
     const liveStates = [
       {
         typeLabel: isLive ? '⚡ Ataque en Campo Rival' : '⚡ Proyección Ofensiva',
-        subLabel: `${keyPlayer?.name || (isHome ? homeAbbr : awayAbbr)} · Remates al arco: ${
+        subLabel: `${isHome ? homeAbbr : awayAbbr} · Remates al arco: ${
           isHome ? statsRow.homeShots : statsRow.awayShots
         }`,
         ballX: isHome ? 76 : 24,
@@ -476,7 +472,7 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
       },
       {
         typeLabel: isLive ? '🚩 Presión en Área' : '🚩 Peligro en Área (xG)',
-        subLabel: `${keyPlayer?.name || (isHome ? homeAbbr : awayAbbr)} · Marcador: ${
+        subLabel: `${isHome ? homeAbbr : awayAbbr} · Marcador: ${
           statsRow.homeGoals
         }-${statsRow.awayGoals}`,
         ballX: isHome ? 84 : 16,
@@ -494,7 +490,7 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
       isHome,
       teamName: isHome ? homeTeam.name : awayTeam.name,
       teamCode: isHome ? homeAbbr : awayAbbr,
-      playerName: keyPlayer?.name || (isHome ? homeTeam.name : awayTeam.name),
+      playerName: isHome ? homeTeam.name : awayTeam.name,
       minuteLabel,
       typeLabel: chosen.typeLabel,
       subLabel: chosen.subLabel,
@@ -596,7 +592,7 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
               </span>
             )}
 
-            <span className="text-slate-300 inline-flex items-center gap-1 border-l border-slate-700 pl-1.5 text-[8.5px]">
+            <span className={`${stadiumName ? 'inline-flex' : 'hidden'} text-slate-300 items-center gap-1 border-l border-slate-700 pl-1.5 text-[8.5px]`}>
               <MapPin className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
               <span className="truncate max-w-[140px] sm:max-w-none">{stadiumName}</span>
               {refereeName && <span className="hidden sm:inline text-slate-400">· ⚖️ {refereeName}</span>}
@@ -631,7 +627,7 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
               ) : null}
               <span className="text-[11px] font-bold text-white truncate">{homeTeam.name}</span>
               <span className="text-[8.5px] font-mono text-emerald-400/90 hidden sm:inline shrink-0">
-                ({homeFormation})
+                {homeFormation && `(${homeFormation})`}
               </span>
             </div>
 
@@ -661,7 +657,7 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
               ) : null}
               <span className="text-[11px] font-bold text-white truncate">{awayTeam.name}</span>
               <span className="text-[8.5px] font-mono text-sky-400/90 hidden sm:inline shrink-0">
-                ({awayFormation})
+                {awayFormation && `(${awayFormation})`}
               </span>
             </div>
 
@@ -711,6 +707,7 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
             </button>
           )}
 
+          {hasLineups && (
           <button
             type="button"
             onClick={() => setSlideMode('LINEUPS')}
@@ -723,6 +720,7 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
             <Users className="w-2.5 h-2.5" />
             <span>11 vs 11 (Props)</span>
           </button>
+          )}
 
           <button
             type="button"
@@ -742,14 +740,14 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
           {slideMode === 'PENALTIES'
             ? `Tanda de Penales: ${homePenGoals} - ${awayPenGoals}`
             : slideMode === 'LINEUPS'
-            ? (isConfirmed ? '✓ Alineación oficial confirmada' : 'Alineación probable · Pendiente oficial')
+            ? (isConfirmed ? '✓ Alineación oficial confirmada' : 'Plantel de referencia · sin confirmar')
             : 'Reloj sincronizado en vivo'}
         </span>
       </div>
 
       {/* 3. HORIZONTAL 2D SOCCER PITCH (Fits 100% in View, Zero Blur, Subtle Tactical Vector) */}
       <div className="p-2 bg-[#0c1614]">
-        <div className="preserve-dark relative w-full aspect-[16/8.2] max-h-[190px] mx-auto rounded-xl overflow-hidden border border-emerald-500/30 shadow-inner bg-[#0f241c] select-none">
+        <div className="preserve-dark field-scale relative w-full aspect-[16/8.2] max-h-[190px] mx-auto rounded-xl overflow-hidden border border-emerald-500/30 shadow-inner bg-[#0f241c] select-none">
           {/* Pure 2D Horizontal Soccer Pitch SVG */}
           <svg
             viewBox="0 0 280 145"
@@ -932,10 +930,10 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
           {/* Crisp Corner Team Labels (Never blurred) */}
           <div className="absolute top-1 left-2.5 z-10 text-[8px] font-mono font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-1 pointer-events-none">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            <span>{homeAbbr} · Local ({homeFormation})</span>
+            <span>{homeAbbr} · Local {homeFormation && `(${homeFormation})`}</span>
           </div>
           <div className="absolute top-1 right-2.5 z-10 text-[8px] font-mono font-bold text-sky-300 uppercase tracking-wider flex items-center gap-1 pointer-events-none">
-            <span>{awayAbbr} · Visita ({awayFormation})</span>
+            <span>{awayAbbr} · Visita {awayFormation && `(${awayFormation})`}</span>
             <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
           </div>
 
@@ -1148,7 +1146,7 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
                 <div className="absolute top-1.5 left-1/2 -translate-x-1/2 z-30 pointer-events-none">
                   <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-950/90 border border-amber-400/40 text-amber-300 text-[8.5px] font-mono font-bold shadow-md">
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                    <span>🟡 Alineación Probable (~45m antes oficial)</span>
+                    <span>Plantel de referencia · sin confirmar</span>
                   </div>
                 </div>
               ) : (
@@ -1419,7 +1417,7 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
 
       {/* 4. COMPACT COLLAPSIBLE BENCHES FOOTER */}
       <div className="px-2.5 pb-2 pt-1 bg-slate-900 space-y-1.5">
-        {!isConfirmed && homeSubstitutes.length === 0 && awaySubstitutes.length === 0 ? (
+        {!hasLineups ? null : !isConfirmed && homeSubstitutes.length === 0 && awaySubstitutes.length === 0 ? (
           <div className="py-2 px-3 rounded-lg bg-slate-950/70 border border-slate-800/80 text-center text-[10px] font-mono text-slate-400 flex items-center justify-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
             <span>Bancos de suplentes y bajas pendientes de confirmación oficial (~45m antes)</span>
@@ -1518,7 +1516,7 @@ export const SoccerPitch2D: React.FC<SoccerPitch2DProps> = ({
         <div className="flex items-center justify-between text-[8.5px] text-slate-400 px-1 font-mono">
           <span className="flex items-center gap-1 text-slate-300">
             <UserCheck className="w-2.5 h-2.5 text-emerald-400" />
-            <span>Cancha Horizontal 2D (60 FPS)</span>
+            <span>Vista de cancha</span>
           </span>
           <span className="text-slate-500">Izq: Local · Der: Visita</span>
         </div>

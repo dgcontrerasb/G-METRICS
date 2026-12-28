@@ -244,8 +244,8 @@ const ALLOWED_PRIME_COUNTRIES: Record<string, {
   },
   ENGLAND: {
     countryMatches: ['england', 'inglaterra'],
-    allowedLeaguesPattern: /\b(premier league|championship|fa cup|efl cup|carabao cup|community shield)\b/i,
-    excludedLeaguesPattern: /\b(premier league 2|u18|u21|u23|national league|league one|league two|efl trophy|isthmian|southern|northern|women|femenina)\b/i
+    allowedLeaguesPattern: /\b(premier league|championship|efl league one|fa cup|efl cup|carabao cup|community shield)\b/i,
+    excludedLeaguesPattern: /\b(premier league 2|u18|u21|u23|national league|league two|efl trophy|isthmian|southern|northern|women|femenina)\b/i
   },
   SPAIN: {
     countryMatches: ['spain', 'espana', 'españa'],

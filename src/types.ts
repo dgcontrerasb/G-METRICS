@@ -3,6 +3,8 @@ export interface TeamInfo {
   name: string;
   shortName: string;
   logo: string;
+  color?: string; // hex sin '#', según ESPN
+  alternateColor?: string;
   rank: number;
   points: number;
   form: ('W' | 'D' | 'L')[];
@@ -107,6 +109,7 @@ export interface MatchFixture {
     name: string;
     country: string;
     flag: string;
+    logo?: string;
     round: string;
     avgGoalsPerMatch: number;
     avgCardsPerMatch: number;
@@ -131,7 +134,6 @@ export interface MatchFixture {
     awayFlightHours: number;
   };
   derbyOrRivalry?: boolean;
-  h2h?: H2HSummary;
   externalOdds?: {
     homeOdds?: number;
     drawOdds?: number;
@@ -142,13 +144,6 @@ export interface MatchFixture {
 }
 
 export type Match = MatchFixture;
-
-export interface H2HSummary {
-  totalMatches: number;
-  homeWins: number;
-  draws: number;
-  awayWins: number;
-}
 
 export type MatchEventType =
   | 'GOAL'

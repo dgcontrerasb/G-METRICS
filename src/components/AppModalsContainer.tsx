@@ -6,7 +6,6 @@ import type { GuideModalTab } from './DidacticGuideModal';
 const AdminLicenseModal = React.lazy(() => import('./AdminLicenseModal').then(m => ({ default: m.AdminLicenseModal })));
 const SimulatorModal = React.lazy(() => import('./SimulatorModal').then(m => ({ default: m.SimulatorModal })));
 const MatchDetailModal = React.lazy(() => import('./MatchDetailModal').then(m => ({ default: m.MatchDetailModal })));
-const WallpaperSelectorModal = React.lazy(() => import('./WallpaperSelectorModal').then(m => ({ default: m.WallpaperSelectorModal })));
 const DidacticGuideModal = React.lazy(() => import('./DidacticGuideModal').then(m => ({ default: m.DidacticGuideModal })));
 const SavedSlipsHistoryModal = React.lazy(() => import('./SavedSlipsHistoryModal').then(m => ({ default: m.SavedSlipsHistoryModal })));
 const ParlayBuilderDrawer = React.lazy(() => import('./ParlayBuilderDrawer').then(m => ({ default: m.ParlayBuilderDrawer })));
@@ -26,15 +25,6 @@ export interface AppModalsContainerProps {
   onCloseDetailModal: () => void;
   selectedFixtureIds: Set<string>;
   onToggleSelect: (fixtureId: string) => void;
-  onOpenSimulator: (fixture: MatchFixture) => void;
-  isWallpaperModalOpen: boolean;
-  onCloseWallpaperModal: () => void;
-  selectedWallpaper: string;
-  onSelectWallpaper: (url: string) => void;
-  wallpaperOpacity: number;
-  onChangeOpacity: (val: number) => void;
-  wallpaperBlur: number;
-  onChangeBlur: (val: number) => void;
   isGuideOpen: boolean;
   onCloseGuideModal: () => void;
   guideInitialTab: GuideModalTab;
@@ -61,15 +51,6 @@ export const AppModalsContainer: React.FC<AppModalsContainerProps> = ({
   onCloseDetailModal,
   selectedFixtureIds,
   onToggleSelect,
-  onOpenSimulator,
-  isWallpaperModalOpen,
-  onCloseWallpaperModal,
-  selectedWallpaper,
-  onSelectWallpaper,
-  wallpaperOpacity,
-  onChangeOpacity,
-  wallpaperBlur,
-  onChangeBlur,
   isGuideOpen,
   onCloseGuideModal,
   guideInitialTab,
@@ -112,22 +93,7 @@ export const AppModalsContainer: React.FC<AppModalsContainerProps> = ({
           onClose={onCloseDetailModal}
           isSelected={detailModalPayload ? selectedFixtureIds.has(detailModalPayload.fixture.id) : false}
           onToggleSelect={onToggleSelect}
-          onOpenSimulator={onOpenSimulator}
           isPro={isPro}
-        />
-      )}
-
-      {/* Cinematic Wallpaper Customizer Modal */}
-      {isWallpaperModalOpen && (
-        <WallpaperSelectorModal
-          isOpen={isWallpaperModalOpen}
-          onClose={onCloseWallpaperModal}
-          currentWallpaperUrl={selectedWallpaper}
-          onSelectWallpaper={onSelectWallpaper}
-          opacity={wallpaperOpacity}
-          onChangeOpacity={onChangeOpacity}
-          blur={wallpaperBlur}
-          onChangeBlur={onChangeBlur}
         />
       )}
 
@@ -149,7 +115,7 @@ export const AppModalsContainer: React.FC<AppModalsContainerProps> = ({
       )}
 
       {/* Floating Parlay Builder Drawer & Action Pill */}
-      <ParlayBuilderDrawer onOpenHistory={onOpenSavedSlipsModal} />
+      {isAdminModalOpen && <ParlayBuilderDrawer onOpenHistory={onOpenSavedSlipsModal} />}
 
       {/* Interactive Cyber-Fintech Onboarding Tour Modal */}
       {isOnboardingTourOpen && onCloseOnboardingTour && (

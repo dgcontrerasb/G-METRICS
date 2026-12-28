@@ -73,7 +73,7 @@ export const ProGate: React.FC<ProGateProps> = ({
     <div className={`relative overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center ${className}`}>
       {/* Capa de bloqueo y botón de activación - Cero filtración en DOM */}
       <div className="flex flex-col items-center justify-center max-w-sm mx-auto">
-        <div className="w-11 h-11 rounded-xl bg-[var(--accent-cyber-subtle)] border border-[var(--accent-cyber-border)] text-[#00ff66] flex items-center justify-center mb-3">
+        <div className="w-11 h-11 rounded-xl bg-[var(--accent-cyber-subtle)] border border-[var(--accent-cyber-border)] text-[#94c096] flex items-center justify-center mb-3">
           <Lock className="w-5 h-5 stroke-[2]" />
         </div>
         

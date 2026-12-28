@@ -20,8 +20,6 @@ import {
   Globe,
   Calendar,
   Filter,
-  History,
-  Image as ImageIcon,
   BookOpen,
   ShieldCheck,
   Power,
@@ -70,9 +68,7 @@ export interface FintechSidebarProps {
   isAdminVisible: boolean;
   onSecretAdminLogoClick: () => void;
   onOpenAdminModal: () => void;
-  onOpenSavedSlips: () => void;
   onOpenDefaultSimulator: () => void;
-  onOpenWallpaperModal: () => void;
   onOpenGuideModal: (tab?: GuideModalTab) => void;
   onLogoutSession: () => void;
 }
@@ -129,8 +125,6 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
   isAdminVisible,
   onSecretAdminLogoClick,
   onOpenAdminModal,
-  onOpenSavedSlips,
-  onOpenWallpaperModal,
   onOpenGuideModal,
   onLogoutSession
 }) => {
@@ -256,7 +250,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
   const renderInlineSoccerMatches = (matches: MatchFixture[]) => {
     if (!matches || matches.length === 0) return null;
     return (
-      <div className="mt-1 mb-1.5 ml-2 pl-2 border-l border-[#d9b114]/45 space-y-1">
+      <div className="mt-1 mb-1.5 ml-2 pl-2 border-l border-[#e2b95f]/45 space-y-1">
         {matches.map((f) => {
           const isLive = f.status === 'IN_PLAY';
           return (
@@ -284,10 +278,10 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                     }}
                   />
                 ) : null}
-                <span className="text-[10.5px] font-medium text-[#8b949e] group-hover:text-white truncate">
+                <span className="text-[10.5px] font-medium text-[#b0a798] group-hover:text-white truncate">
                   {formatCompactTeamName(f.homeTeam.name)}
                 </span>
-                <span className="text-[9px] font-mono text-[#6e7681] shrink-0">vs</span>
+                <span className="text-[9px] font-mono text-[#8f8778] shrink-0">vs</span>
                 {f.awayTeam.logo?.trim() ? (
                   <img
                     src={f.awayTeam.logo}
@@ -298,7 +292,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                     }}
                   />
                 ) : null}
-                <span className="text-[10.5px] font-medium text-[#8b949e] group-hover:text-white truncate">
+                <span className="text-[10.5px] font-medium text-[#b0a798] group-hover:text-white truncate">
                   {formatCompactTeamName(f.awayTeam.name)}
                 </span>
               </div>
@@ -306,7 +300,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                 className={`font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded-lg shrink-0 ${
                   isLive
                     ? 'bg-rose-950/60 text-rose-400 border border-rose-500/50'
-                    : 'bg-[#0b0e14] text-white border border-[#30363d]'
+                    : 'bg-[#141311] text-white border border-[#38342e]'
                 }`}
               >
                 {isLive && f.currentScore
@@ -323,7 +317,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
   const renderInlineNBAMatches = (matches: NBAMatchFixture[]) => {
     if (!matches || matches.length === 0) return null;
     return (
-      <div className="mt-1 mb-1.5 ml-2 pl-2 border-l border-[#d9b114]/45 space-y-1">
+      <div className="mt-1 mb-1.5 ml-2 pl-2 border-l border-[#e2b95f]/45 space-y-1">
         {matches.map((f) => {
           const isLive = f.status === 'IN_PLAY';
           return (
@@ -351,10 +345,10 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                     }}
                   />
                 ) : null}
-                <span className="text-[10.5px] font-medium text-[#8b949e] group-hover:text-white truncate">
+                <span className="text-[10.5px] font-medium text-[#b0a798] group-hover:text-white truncate">
                   {f.homeTeam.shortName || f.homeTeam.name}
                 </span>
-                <span className="text-[9px] font-mono text-[#6e7681] shrink-0">vs</span>
+                <span className="text-[9px] font-mono text-[#8f8778] shrink-0">vs</span>
                 {f.awayTeam.logo?.trim() ? (
                   <img
                     src={f.awayTeam.logo}
@@ -365,7 +359,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                     }}
                   />
                 ) : null}
-                <span className="text-[10.5px] font-medium text-[#8b949e] group-hover:text-white truncate">
+                <span className="text-[10.5px] font-medium text-[#b0a798] group-hover:text-white truncate">
                   {f.awayTeam.shortName || f.awayTeam.name}
                 </span>
               </div>
@@ -373,7 +367,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                 className={`font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded-lg shrink-0 ${
                   isLive
                     ? 'bg-rose-950/60 text-rose-400 border border-rose-500/50'
-                    : 'bg-[#0b0e14] text-white border border-[#30363d]'
+                    : 'bg-[#141311] text-white border border-[#38342e]'
                 }`}
               >
                 {isLive && f.currentScore
@@ -390,7 +384,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
   const renderSidebarContent = (isCompactRail: boolean) => {
     if (isCompactRail) {
       return (
-        <div className="flex flex-col items-center justify-between h-full py-3 px-1.5 select-none bg-[#0b0e14] text-white">
+        <div className="flex flex-col items-center justify-between h-full py-3 px-1.5 select-none bg-[#141311] text-white">
           {/* Zona Superior: Isotipo + Toggle + Selector de Deportes + Navegación */}
           <div className="flex flex-col items-center gap-2.5 w-full">
             {/* Isotipo reducido en modo colapsado (Paso 2.5) */}
@@ -408,18 +402,18 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
               <button
                 type="button"
                 onClick={onToggleDesktopCollapse}
-                className="w-10 h-10 rounded-xl bg-[#161b22] hover:bg-[#1c2129] text-[#8b949e] hover:text-white flex items-center justify-center transition-all cursor-pointer border border-[#30363d] hover:border-[#d9b114]/50 active:scale-95"
+                className="w-10 h-10 rounded-xl bg-[#1f1d1a] hover:bg-[#292622] text-[#b0a798] hover:text-white flex items-center justify-center transition-all cursor-pointer border border-[#38342e] hover:border-[#e2b95f]/50 active:scale-95"
                 aria-label="Expandir menú lateral"
               >
                 <PanelLeftOpen className="w-4 h-4" strokeWidth={2} />
               </button>
-              <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#161b22] border border-[#30363d] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
+              <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#1f1d1a] border border-[#38342e] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
                 Expandir menú lateral
               </div>
             </div>
 
             {/* Sport Switcher Vectorial */}
-            <div data-tour="tour-sports" className="p-1 rounded-2xl bg-[#161b22] border border-[#30363d] flex flex-col gap-1 w-11 items-center">
+            <div data-tour="tour-sports" className="p-1 rounded-2xl bg-[#1f1d1a] border border-[#38342e] flex flex-col gap-1 w-11 items-center">
               {/* Fútbol */}
               <div className="group relative flex items-center justify-center w-full">
                 <button
@@ -427,8 +421,8 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                   onClick={() => onSelectSport('SOCCER')}
                   className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all cursor-pointer border ${
                     activeSport === 'SOCCER'
-                      ? 'bg-[#1c2129] text-[#d9b114] border-[#d9b114]/65'
-                      : 'bg-transparent border-transparent text-[#8b949e] hover:text-white hover:bg-[#1c2129]'
+                      ? 'bg-[#292622] text-[#e2b95f] border-[#e2b95f]/65'
+                      : 'bg-transparent border-transparent text-[#b0a798] hover:text-white hover:bg-[#292622]'
                   }`}
                   aria-label="Fútbol"
                 >
@@ -443,7 +437,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                     <path d="M12 16v6" />
                   </svg>
                 </button>
-                <div className="pointer-events-none absolute left-full ml-3 z-50 whitespace-nowrap rounded-xl bg-[#161b22] text-white border border-[#30363d] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
+                <div className="pointer-events-none absolute left-full ml-3 z-50 whitespace-nowrap rounded-xl bg-[#1f1d1a] text-white border border-[#38342e] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
                   Fútbol Pro
                 </div>
               </div>
@@ -455,8 +449,8 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                   onClick={() => onSelectSport('NBA')}
                   className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all cursor-pointer border ${
                     activeSport === 'NBA'
-                      ? 'bg-[#1c2129] text-[#d9b114] border-[#d9b114]/65'
-                      : 'bg-transparent border-transparent text-[#8b949e] hover:text-white hover:bg-[#1c2129]'
+                      ? 'bg-[#292622] text-[#e2b95f] border-[#e2b95f]/65'
+                      : 'bg-transparent border-transparent text-[#b0a798] hover:text-white hover:bg-[#292622]'
                   }`}
                   aria-label="Baloncesto NBA"
                 >
@@ -468,14 +462,14 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                     <path d="M19.07 4.93a10 10 0 0 0 0 14.14" />
                   </svg>
                 </button>
-                <div className="pointer-events-none absolute left-full ml-3 z-50 whitespace-nowrap rounded-xl bg-[#161b22] text-white border border-[#30363d] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
+                <div className="pointer-events-none absolute left-full ml-3 z-50 whitespace-nowrap rounded-xl bg-[#1f1d1a] text-white border border-[#38342e] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
                   Baloncesto NBA
                 </div>
               </div>
             </div>
 
             {/* Separador fino */}
-            <div className="w-8 h-px bg-[#21262d] my-0.5" />
+            <div className="w-8 h-px bg-[#2c2925] my-0.5" />
 
             {/* Navegación Principal (En Vivo, Joyas, Cartelera) */}
             <div className="flex flex-col gap-2 w-full items-center">
@@ -487,7 +481,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                   className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer border active:scale-95 ${
                     mainTab === 'LIVE'
                       ? 'bg-rose-950/60 text-rose-300 border-rose-500/70'
-                      : 'bg-[#161b22] text-rose-400 border-[#30363d] hover:bg-[#1c2129] hover:border-rose-500/50'
+                      : 'bg-[#1f1d1a] text-rose-400 border-[#38342e] hover:bg-[#292622] hover:border-rose-500/50'
                   }`}
                   aria-label={`Partidos en Vivo (${liveMatchesCount})`}
                 >
@@ -501,7 +495,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                     </span>
                   )}
                 </button>
-                <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#161b22] text-white border border-[#30363d] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
+                <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#1f1d1a] text-white border border-[#38342e] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
                   Partidos en Vivo ({liveMatchesCount})
                 </div>
               </div>
@@ -513,14 +507,14 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                   onClick={() => onSelectMainTab('TOP_PICKS')}
                   className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer border active:scale-95 ${
                     mainTab === 'TOP_PICKS'
-                      ? 'bg-[#1c2129] text-[#d9b114] border-[#d9b114]/65'
-                      : 'bg-[#161b22] text-[#8b949e] border-[#30363d] hover:bg-[#1c2129] hover:text-white'
+                      ? 'bg-[#292622] text-[#e2b95f] border-[#e2b95f]/65'
+                      : 'bg-[#1f1d1a] text-[#b0a798] border-[#38342e] hover:bg-[#292622] hover:text-white'
                   }`}
                   aria-label={`Joyas del Día (${topPicksCount})`}
                 >
                   <Flame className="w-4.5 h-4.5" strokeWidth={2} />
                 </button>
-                <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#161b22] text-white border border-[#30363d] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
+                <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#1f1d1a] text-white border border-[#38342e] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
                   Top Picks ({topPicksCount})
                 </div>
               </div>
@@ -532,33 +526,33 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                   onClick={() => onSelectMainTab('ALL_LEAGUES')}
                   className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer border active:scale-95 ${
                     mainTab === 'ALL_LEAGUES'
-                      ? 'bg-[#1c2129] text-[#d9b114] border-[#d9b114]/65'
-                      : 'bg-[#161b22] text-[#8b949e] border-[#30363d] hover:bg-[#1c2129] hover:text-white'
+                      ? 'bg-[#292622] text-[#e2b95f] border-[#e2b95f]/65'
+                      : 'bg-[#1f1d1a] text-[#b0a798] border-[#38342e] hover:bg-[#292622] hover:text-white'
                   }`}
                   aria-label={`Cartelera Completa (${allLeaguesCount})`}
                 >
                   <Globe className="w-4.5 h-4.5" strokeWidth={2} />
                 </button>
-                <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#161b22] text-white border border-[#30363d] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
+                <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#1f1d1a] text-white border border-[#38342e] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
                   Cartelera ({allLeaguesCount})
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Zona Inferior: Boletos + Guía + Fondo + Salir + (Admin si aplica) */}
-          <div className="flex flex-col items-center gap-2 w-full pt-2.5 border-t border-[#21262d]">
+          {/* Zona Inferior: Guía + Salir + (Admin si aplica) */}
+          <div className="flex flex-col items-center gap-2 w-full pt-2.5 border-t border-[#2c2925]">
             {isAdminVisible && (
               <div className="group relative flex items-center justify-center w-full">
                 <button
                   type="button"
                   onClick={onOpenAdminModal}
-                  className="w-10 h-10 rounded-xl bg-[#161b22] hover:bg-[#1c2129] text-[#d9b114] border border-[#d9b114]/55 flex items-center justify-center transition-all cursor-pointer active:scale-95"
+                  className="w-10 h-10 rounded-xl bg-[#1f1d1a] hover:bg-[#292622] text-[#e2b95f] border border-[#e2b95f]/55 flex items-center justify-center transition-all cursor-pointer active:scale-95"
                   aria-label="Panel de Administración"
                 >
                   <ShieldCheck className="w-4.5 h-4.5" strokeWidth={2} />
                 </button>
-                <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#161b22] text-white border border-[#30363d] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
+                <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#1f1d1a] text-white border border-[#38342e] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
                   Panel de Administración
                 </div>
               </div>
@@ -567,27 +561,13 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
             <div className="group relative flex items-center justify-center w-full">
               <button
                 type="button"
-                onClick={onOpenSavedSlips}
-                className="w-10 h-10 rounded-xl bg-[#161b22] hover:bg-[#1c2129] text-[#8b949e] hover:text-white border border-[#30363d] flex items-center justify-center transition-all cursor-pointer active:scale-95"
-                aria-label="Mis Boletos Guardados"
-              >
-                <History className="w-4.5 h-4.5" strokeWidth={2} />
-              </button>
-              <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#161b22] text-white border border-[#30363d] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
-                Mis Boletos Guardados
-              </div>
-            </div>
-
-            <div className="group relative flex items-center justify-center w-full">
-              <button
-                type="button"
                 onClick={() => onOpenGuideModal('GUIDE')}
-                className="w-10 h-10 rounded-xl bg-[#161b22] hover:bg-[#1c2129] text-[#8b949e] hover:text-white border border-[#30363d] flex items-center justify-center transition-all cursor-pointer active:scale-95"
+                className="w-10 h-10 rounded-xl bg-[#1f1d1a] hover:bg-[#292622] text-[#b0a798] hover:text-white border border-[#38342e] flex items-center justify-center transition-all cursor-pointer active:scale-95"
                 aria-label="Guía Didáctica y Glosario A-Z"
               >
                 <BookOpen className="w-4.5 h-4.5" strokeWidth={2} />
               </button>
-              <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#161b22] text-white border border-[#30363d] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
+              <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#1f1d1a] text-white border border-[#38342e] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
                 Guía y Glosario A-Z
               </div>
             </div>
@@ -595,27 +575,13 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
             <div className="group relative flex items-center justify-center w-full">
               <button
                 type="button"
-                onClick={onOpenWallpaperModal}
-                className="w-10 h-10 rounded-xl bg-[#161b22] hover:bg-[#1c2129] text-[#8b949e] hover:text-white border border-[#30363d] flex items-center justify-center transition-all cursor-pointer active:scale-95"
-                aria-label="Cambiar Fondo de Pantalla"
-              >
-                <ImageIcon className="w-4.5 h-4.5" strokeWidth={2} />
-              </button>
-              <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#161b22] text-white border border-[#30363d] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
-                Fondo Cinematográfico
-              </div>
-            </div>
-
-            <div className="group relative flex items-center justify-center w-full">
-              <button
-                type="button"
                 onClick={onLogoutSession}
-                className="w-10 h-10 rounded-xl bg-[#161b22] hover:bg-[#1c2129] text-[#8b949e] hover:text-white border border-[#30363d] flex items-center justify-center transition-all cursor-pointer active:scale-95"
+                className="w-10 h-10 rounded-xl bg-[#1f1d1a] hover:bg-[#292622] text-[#b0a798] hover:text-white border border-[#38342e] flex items-center justify-center transition-all cursor-pointer active:scale-95"
                 aria-label="Cerrar sesión en este dispositivo"
               >
                 <Power className="w-4.5 h-4.5" strokeWidth={2} />
               </button>
-              <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#161b22] text-white border border-[#30363d] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
+              <div className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-xl bg-[#1f1d1a] text-white border border-[#38342e] px-2.5 py-1 text-[11px] font-semibold shadow-2xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
                 Cerrar Sesión
               </div>
             </div>
@@ -625,9 +591,9 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
     }
 
     return (
-      <div className="flex flex-col h-full select-none bg-[#0b0e14] text-white">
+      <div className="flex flex-col h-full select-none bg-[#141311] text-white">
         {/* 1. Encabezado Canónico de Marca (Paso 2.5): G ampliada + Titular + Switcher */}
-        <div className="p-3 border-b border-[#21262d] space-y-2.5 bg-[#0b0e14]">
+        <div className="p-3 border-b border-[#2c2925] space-y-2.5 bg-[#141311]">
           <div className="flex items-center justify-between gap-2">
             <div
               onClick={onSecretAdminLogoClick}
@@ -639,8 +605,8 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                 <span className="gmetrics-brand-title text-[14px] leading-none block truncate">
                   G METRICS
                 </span>
-                <span className="text-[8px] font-bold uppercase tracking-tight text-[#8b949e] group-hover:text-white/90 transition-colors block truncate leading-none mt-1">
-                  LA CIENCIA DETRÁS DE LA VICTORIA ({activeSport === 'NBA' ? 'Baloncesto' : 'Fútbol'})
+                <span className="text-[8px] font-bold uppercase tracking-tight text-[#b0a798] group-hover:text-white/90 transition-colors block leading-tight mt-1">
+                  LA CIENCIA DETRÁS DE LA VICTORIA
                 </span>
               </div>
             </div>
@@ -649,7 +615,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
             <button
               type="button"
               onClick={onToggleDesktopCollapse}
-              className="hidden lg:flex w-8 h-8 rounded-xl bg-[#161b22] hover:bg-[#1c2129] border border-[#30363d] text-[#8b949e] hover:text-white items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="hidden lg:flex w-8 h-8 rounded-xl bg-[#1f1d1a] hover:bg-[#292622] border border-[#38342e] text-[#b0a798] hover:text-white items-center justify-center transition-colors cursor-pointer shrink-0"
               title="Colapsar menú lateral"
             >
               <PanelLeftClose className="w-4 h-4" strokeWidth={2} />
@@ -659,7 +625,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
             <button
               type="button"
               onClick={onCloseMobileDrawer}
-              className="lg:hidden w-8 h-8 rounded-xl bg-[#161b22] hover:bg-[#1c2129] border border-[#30363d] text-[#8b949e] hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              className="lg:hidden w-8 h-8 rounded-xl bg-[#1f1d1a] hover:bg-[#292622] border border-[#38342e] text-[#b0a798] hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
               aria-label="Cerrar menú lateral"
             >
               <X className="w-4 h-4" strokeWidth={2} />
@@ -678,7 +644,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
               <span className="text-xs leading-none">⚽</span>
               <span>Fútbol</span>
               {activeSport === 'SOCCER' && (
-                <span className="w-1.5 h-1.5 rounded-full bg-[#d9b114] shrink-0" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#e2b95f] shrink-0" />
               )}
             </button>
             <button
@@ -691,7 +657,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
               <span className="text-xs leading-none">🏀</span>
               <span>Baloncesto</span>
               {activeSport === 'NBA' && (
-                <span className="w-1.5 h-1.5 rounded-full bg-[#d9b114] shrink-0" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#e2b95f] shrink-0" />
               )}
             </button>
           </div>
@@ -711,7 +677,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
               className={`w-full h-8 px-3 rounded-xl flex items-center justify-between text-xs font-semibold tracking-tight transition-all cursor-pointer border ${
                 mainTab === 'LIVE'
                   ? 'bg-rose-950/60 text-white border-rose-500/75 shadow-[0_0_12px_rgba(244,63,94,0.2)]'
-                  : 'bg-[#161b22] hover:bg-[#1c2129] text-[#8b949e] hover:text-white border-[#30363d]'
+                  : 'bg-[#1f1d1a] hover:bg-[#292622] text-[#b0a798] hover:text-white border-[#38342e]'
               }`}
             >
               <div className="flex items-center gap-2 min-w-0">
@@ -741,13 +707,13 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                 <span className="flex items-center gap-1.5 truncate">
                   <Flame
                     className={`w-3.5 h-3.5 shrink-0 ${
-                      mainTab === 'TOP_PICKS' ? 'text-[#d9b114]' : 'text-[#8b949e]'
+                      mainTab === 'TOP_PICKS' ? 'text-[#e2b95f]' : 'text-[#b0a798]'
                     }`}
                     strokeWidth={2}
                   />
-                  <span className="truncate">Top Picks</span>
+                  <span>Top Picks</span>
                 </span>
-                <span className="px-1.5 py-0.5 rounded-lg font-mono tabular-nums text-[10px] font-bold leading-none shrink-0 bg-[#0b0e14] text-white border border-[#30363d]">
+                <span className="px-1.5 py-0.5 rounded-lg font-mono tabular-nums text-[10px] font-bold leading-none shrink-0 bg-[#141311] text-white border border-[#38342e]">
                   {topPicksCount}
                 </span>
               </button>
@@ -765,13 +731,13 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                 <span className="flex items-center gap-1.5 truncate">
                   <Globe
                     className={`w-3.5 h-3.5 shrink-0 ${
-                      mainTab === 'ALL_LEAGUES' ? 'text-[#d9b114]' : 'text-[#8b949e]'
+                      mainTab === 'ALL_LEAGUES' ? 'text-[#e2b95f]' : 'text-[#b0a798]'
                     }`}
                     strokeWidth={2}
                   />
-                  <span className="truncate">Cartelera</span>
+                  <span>Todos</span>
                 </span>
-                <span className="px-1.5 py-0.5 rounded-lg font-mono tabular-nums text-[10px] font-bold leading-none shrink-0 bg-[#0b0e14] text-white border border-[#30363d]">
+                <span className="px-1.5 py-0.5 rounded-lg font-mono tabular-nums text-[10px] font-bold leading-none shrink-0 bg-[#141311] text-white border border-[#38342e]">
                   {allLeaguesCount}
                 </span>
               </button>
@@ -779,13 +745,13 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
           </div>
 
           {/* Horizonte de Programación: 5 Días Adelante */}
-          <div className="space-y-1.5 pt-2 border-t border-[#21262d]">
+          <div className="space-y-1.5 pt-2 border-t border-[#2c2925]">
             <div className="flex items-center justify-between px-0.5">
-              <span className="text-[10.5px] font-semibold text-[#8b949e] flex items-center gap-1.5">
-                <Calendar className="w-3 h-3 text-[#d9b114]" strokeWidth={2} />
+              <span className="text-[10.5px] font-semibold text-[#b0a798] flex items-center gap-1.5">
+                <Calendar className="w-3 h-3 text-[#e2b95f]" strokeWidth={2} />
                 <span>Calendario (5 Días)</span>
               </span>
-              <span className="text-[10px] font-mono tabular-nums text-[#6e7681]">{currentDate}</span>
+              <span className="text-[10px] font-mono tabular-nums text-[#8f8778]">{currentDate}</span>
             </div>
             <div className="grid grid-cols-5 gap-1">
               {fiveDayOptions.map((item) => {
@@ -800,13 +766,13 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                     }}
                     className={`min-h-[40px] py-1 px-0.5 rounded-xl flex flex-col items-center justify-center transition-all cursor-pointer border ${
                       isSelectedDate
-                        ? 'bg-[#1c2129] text-white border-[#d9b114]/70 shadow-[0_0_12px_rgba(217,177,20,0.18)] font-semibold'
-                        : 'bg-[#161b22] hover:bg-[#1c2129] text-[#8b949e] hover:text-white border-[#30363d]'
+                        ? 'bg-[#292622] text-white border-[#e2b95f]/70 shadow-[0_0_12px_rgba(226,185,95,0.18)] font-semibold'
+                        : 'bg-[#1f1d1a] hover:bg-[#292622] text-[#b0a798] hover:text-white border-[#38342e]'
                     }`}
                   >
                     <span
                       className={`text-[9px] leading-none truncate max-w-full ${
-                        isSelectedDate ? 'text-[#d9b114] font-bold' : 'text-[#8b949e]'
+                        isSelectedDate ? 'text-[#e2b95f] font-bold' : 'text-[#b0a798]'
                       }`}
                     >
                       {item.shortLabel}
@@ -821,9 +787,9 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
           </div>
 
           {/* Enfoque de Mercado Cuantitativo */}
-          <div className="space-y-1.5 pt-2 border-t border-[#21262d]">
-            <label className="text-[10.5px] font-semibold text-[#8b949e] flex items-center gap-1.5 px-0.5">
-              <Filter className="w-3 h-3 text-[#d9b114]" strokeWidth={2} />
+          <div className="space-y-1.5 pt-2 border-t border-[#2c2925]">
+            <label className="text-[10.5px] font-semibold text-[#b0a798] flex items-center gap-1.5 px-0.5">
+              <Filter className="w-3 h-3 text-[#e2b95f]" strokeWidth={2} />
               <span>Filtro de Mercado</span>
             </label>
             {activeSport === 'SOCCER' ? (
@@ -833,17 +799,17 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                   onFilterChange(e.target.value as SoccerFilterType);
                   onCloseMobileDrawer();
                 }}
-                className="w-full h-8.5 bg-[#161b22] border border-[#30363d] hover:border-[#484f58] focus:border-[#d9b114] rounded-xl px-2.5 text-xs font-medium text-white focus:outline-none cursor-pointer"
+                className="w-full h-8.5 bg-[#1f1d1a] border border-[#38342e] hover:border-[#5b544a] focus:border-[#e2b95f] rounded-xl px-2.5 text-xs font-medium text-white focus:outline-none cursor-pointer"
               >
-                <option value="ALL" className="bg-[#161b22] text-white">En Vivo y Próximos (Todos)</option>
-                <option value="LIVE_ONLY" className="bg-[#161b22] text-white">Solo En Vivo Ahora</option>
-                <option value="UPCOMING_ONLY" className="bg-[#161b22] text-white">Solo Próximos por Jugar</option>
-                <option value="RECOMMENDED" className="bg-[#161b22] text-white">Recomendados (Certeza &ge;68%)</option>
-                <option value="CORNERS_SAFE" className="bg-[#161b22] text-white">Especial Córners (&ge;65%)</option>
-                <option value="CARDS_SAFE" className="bg-[#161b22] text-white">Especial Tarjetas (&ge;65%)</option>
-                <option value="DOUBLE_CHANCE" className="bg-[#161b22] text-white">Doble Oportunidad Segura (&ge;72%)</option>
-                <option value="FAVORITES" className="bg-[#161b22] text-white">Favoritos Claros (&ge;55%)</option>
-                <option value="HIGH_GOALS" className="bg-[#161b22] text-white">Alta Probabilidad de Goles</option>
+                <option value="ALL" className="bg-[#1f1d1a] text-white">En Vivo y Próximos (Todos)</option>
+                <option value="LIVE_ONLY" className="bg-[#1f1d1a] text-white">Solo En Vivo Ahora</option>
+                <option value="UPCOMING_ONLY" className="bg-[#1f1d1a] text-white">Solo Próximos por Jugar</option>
+                <option value="RECOMMENDED" className="bg-[#1f1d1a] text-white">Recomendados (Certeza &ge;68%)</option>
+                <option value="CORNERS_SAFE" className="bg-[#1f1d1a] text-white">Especial Córners (&ge;65%)</option>
+                <option value="CARDS_SAFE" className="bg-[#1f1d1a] text-white">Especial Tarjetas (&ge;65%)</option>
+                <option value="DOUBLE_CHANCE" className="bg-[#1f1d1a] text-white">Doble Oportunidad Segura (&ge;72%)</option>
+                <option value="FAVORITES" className="bg-[#1f1d1a] text-white">Favoritos Claros (&ge;55%)</option>
+                <option value="HIGH_GOALS" className="bg-[#1f1d1a] text-white">Alta Probabilidad de Goles</option>
               </select>
             ) : (
               <select
@@ -852,24 +818,24 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                   onNBAFilterChange(e.target.value as NBAFilterType);
                   onCloseMobileDrawer();
                 }}
-                className="w-full h-8.5 bg-[#161b22] border border-[#30363d] hover:border-[#484f58] focus:border-[#d9b114] rounded-xl px-2.5 text-xs font-medium text-white focus:outline-none cursor-pointer"
+                className="w-full h-8.5 bg-[#1f1d1a] border border-[#38342e] hover:border-[#5b544a] focus:border-[#e2b95f] rounded-xl px-2.5 text-xs font-medium text-white focus:outline-none cursor-pointer"
               >
-                <option value="ALL" className="bg-[#161b22] text-white">Todos los Mercados Baloncesto</option>
-                <option value="RECOMMENDED" className="bg-[#161b22] text-white">Selecciones Seguras (&ge;65%)</option>
-                <option value="HIGH_POINTS" className="bg-[#161b22] text-white">Ritmo Alto (Over Puntos)</option>
-                <option value="FAVORITES" className="bg-[#161b22] text-white">Favoritos Claros (Moneyline)</option>
+                <option value="ALL" className="bg-[#1f1d1a] text-white">Todos los Mercados Baloncesto</option>
+                <option value="RECOMMENDED" className="bg-[#1f1d1a] text-white">Selecciones Seguras (&ge;65%)</option>
+                <option value="HIGH_POINTS" className="bg-[#1f1d1a] text-white">Ritmo Alto (Over Puntos)</option>
+                <option value="FAVORITES" className="bg-[#1f1d1a] text-white">Favoritos Claros (Moneyline)</option>
               </select>
             )}
           </div>
 
           {/* 3. Catálogo Completo de Competiciones */}
-          <div className="space-y-2 pt-2 border-t border-[#21262d]">
+          <div className="space-y-2 pt-2 border-t border-[#2c2925]">
             <div className="flex items-center justify-between px-0.5">
-              <span className="text-[10.5px] font-semibold text-[#8b949e] flex items-center gap-1.5">
-                <Trophy className="w-3 h-3 text-[#d9b114]" strokeWidth={2} />
+              <span className="text-[10.5px] font-semibold text-[#b0a798] flex items-center gap-1.5">
+                <Trophy className="w-3 h-3 text-[#e2b95f]" strokeWidth={2} />
                 <span>Catálogo de Competiciones</span>
               </span>
-              <span className="text-[10px] font-mono tabular-nums font-bold text-[#6e7681]">
+              <span className="text-[10px] font-mono tabular-nums font-bold text-[#8f8778]">
                 {activeSport === 'SOCCER'
                   ? STATIC_SOCCER_CATALOG.length + extraDynamicSoccerGroups.length
                   : STATIC_BASKETBALL_CATALOG.length}
@@ -885,15 +851,15 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                     onClick={() => handleSelectLeagueAndView('ALL')}
                     className={`w-full min-h-[34px] px-2.5 py-1 rounded-xl flex items-center justify-between text-[11.5px] transition-all cursor-pointer border ${
                       selectedLeague === 'ALL' && mainTab === 'ALL_LEAGUES'
-                        ? 'bg-[#1c2129] text-white border-[#d9b114]/65 font-semibold'
-                        : 'bg-[#161b22] hover:bg-[#1c2129] text-[#8b949e] hover:text-white border-[#30363d]'
+                        ? 'bg-[#292622] text-white border-[#e2b95f]/65 font-semibold'
+                        : 'bg-[#1f1d1a] hover:bg-[#292622] text-[#b0a798] hover:text-white border-[#38342e]'
                     }`}
                   >
                     <span className="flex items-center gap-1.5 truncate">
-                      <Globe className="w-3.5 h-3.5 text-[#8b949e] shrink-0" strokeWidth={2} />
-                      <span className="truncate">Todas las Competiciones</span>
+                      <Globe className="w-3.5 h-3.5 text-[#b0a798] shrink-0" strokeWidth={2} />
+                      <span className="leading-tight text-left">Todas las Competiciones</span>
                     </span>
-                    <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-lg font-bold bg-[#0b0e14] text-white border border-[#30363d]">
+                    <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-lg font-bold bg-[#141311] text-white border border-[#38342e]">
                       {totalFixturesCount}
                     </span>
                   </button>
@@ -903,15 +869,15 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                     onClick={() => handleSelectLeagueAndView('PRIME_CO')}
                     className={`w-full min-h-[34px] px-2.5 py-1 rounded-xl flex items-center justify-between text-[11.5px] transition-all cursor-pointer border ${
                       selectedLeague === 'PRIME_CO' && mainTab === 'ALL_LEAGUES'
-                        ? 'bg-[#1c2129] text-white border-[#d9b114]/65 font-semibold'
-                        : 'bg-[#161b22] hover:bg-[#1c2129] text-[#8b949e] hover:text-white border-[#30363d]'
+                        ? 'bg-[#292622] text-white border-[#e2b95f]/65 font-semibold'
+                        : 'bg-[#1f1d1a] hover:bg-[#292622] text-[#b0a798] hover:text-white border-[#38342e]'
                     }`}
                   >
                     <span className="flex items-center gap-1.5 truncate">
-                      <Star className="w-3.5 h-3.5 text-[#d9b114] shrink-0" strokeWidth={2} />
-                      <span className="truncate">Solo Ligas Top + Colombia</span>
+                      <Star className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
+                      <span className="leading-tight text-left">Solo Ligas Top + Colombia</span>
                     </span>
-                    <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-lg bg-[#0b0e14] text-white border border-[#30363d] font-bold">
+                    <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-lg bg-[#141311] text-white border border-[#38342e] font-bold">
                       {primeFixturesCount}
                     </span>
                   </button>
@@ -919,9 +885,9 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
 
                 {/* SECCIÓN A: LIGAS PRINCIPALES */}
                 <div className="space-y-1 pt-1">
-                  <div className="px-1 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#d9b114] flex items-center justify-between">
+                  <div className="px-1 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#e2b95f] flex items-center justify-between">
                     <span>⭐ Ligas Principales</span>
-                    <span className="text-[9px] text-[#6e7681] font-normal normal-case">Toca para ver juegos</span>
+                    <span className="text-[9px] text-[#8f8778] font-normal normal-case">Toca para ver juegos</span>
                   </div>
                   {primarySoccerCatalog.map((item) => {
                     const dynamicGroup = dynamicGroupMap.get(item.key);
@@ -937,17 +903,17 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                           onClick={() => handleSelectLeagueAndView(item.key, count)}
                           className={`w-full min-h-[34px] px-2.5 py-1 rounded-xl flex items-center justify-between gap-1.5 text-[11.5px] transition-all cursor-pointer border ${
                             isSelectedGroup
-                              ? 'bg-[#1c2129] text-white border-[#d9b114]/65 font-semibold'
+                              ? 'bg-[#292622] text-white border-[#e2b95f]/65 font-semibold'
                               : count > 0
-                              ? 'bg-[#161b22] hover:bg-[#1c2129] text-[#c9d1d9] hover:text-white border-[#30363d] font-medium'
-                              : 'hover:bg-[#161b22]/70 text-[#6e7681] border-transparent font-normal'
+                              ? 'bg-[#1f1d1a] hover:bg-[#292622] text-[#dcd4c5] hover:text-white border-[#38342e] font-medium'
+                              : 'hover:bg-[#1f1d1a]/70 text-[#8f8778] border-transparent font-normal'
                           }`}
                         >
                           <div className="flex items-center gap-1.5 min-w-0 flex-1 text-left">
                             <span className="shrink-0">
                               <CountryFlag country={item.key} fallbackEmoji={item.flag} size="sm" />
                             </span>
-                            <span className="truncate">{item.displayName}</span>
+                            <span className="leading-tight text-left">{item.displayName}</span>
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
                             {hasLive && (
@@ -959,8 +925,8 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                             <span
                               className={`font-mono tabular-nums text-[10.5px] px-1.5 py-0.2 rounded-md ${
                                 count > 0
-                                  ? 'bg-[#0b0e14] text-white border border-[#30363d] font-bold'
-                                  : 'text-[#6e7681]'
+                                  ? 'bg-[#141311] text-white border border-[#38342e] font-bold'
+                                  : 'text-[#8f8778]'
                               }`}
                             >
                               {count}
@@ -969,14 +935,14 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                               <ChevronDown
                                 className={`w-3 h-3 transition-transform ${
                                   isExpanded ? 'rotate-180' : ''
-                                } ${isSelectedGroup ? 'text-[#d9b114]' : 'text-[#6e7681]'}`}
+                                } ${isSelectedGroup ? 'text-[#e2b95f]' : 'text-[#8f8778]'}`}
                                 strokeWidth={2}
                               />
                             )}
                           </div>
                         </button>
                         {isExpanded && dynamicGroup && item.key === 'GROUP_INTL' ? (
-                          <div className="mt-1 mb-1.5 ml-2 pl-2 border-l border-[#d9b114]/45 space-y-0.5">
+                          <div className="mt-1 mb-1.5 ml-2 pl-2 border-l border-[#e2b95f]/45 space-y-0.5">
                             {availableCompetitionGroups
                               .filter((group) => group.category === 'INTERNATIONAL')
                               .map((tournament) => {
@@ -988,13 +954,13 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                                     onClick={() => handleSelectLeagueAndView(tournament.key, tournament.totalMatches)}
                                     className={`w-full min-h-[30px] px-2 py-1 rounded-lg flex items-center justify-between gap-2 text-[10.5px] text-left cursor-pointer border ${
                                       isTournamentSelected
-                                        ? 'bg-[#1c2129] text-white border-[#d9b114]/55 font-semibold'
-                                        : 'border-transparent text-[#8b949e] hover:text-white hover:bg-[#161b22]'
+                                        ? 'bg-[#292622] text-white border-[#e2b95f]/55 font-semibold'
+                                        : 'border-transparent text-[#b0a798] hover:text-white hover:bg-[#1f1d1a]'
                                     }`}
                                   >
-                                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                                    <span className="inline-flex items-center gap-1.5 min-w-0">
                                       <CountryFlag country={tournament.key} fallbackEmoji={tournament.flag} size="xs" />
-                                      <span className="truncate">{tournament.name}</span>
+                                      <span className="leading-tight text-left">{tournament.name}</span>
                                     </span>
                                     <span className="shrink-0 font-mono tabular-nums font-bold text-white">
                                       {tournament.totalMatches}
@@ -1012,8 +978,8 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                 </div>
 
                 {/* SECCIÓN B: LIGAS SECUNDARIAS Y RESTO DEL MUNDO */}
-                <div className="space-y-1 pt-2 border-t border-[#21262d]">
-                  <div className="px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#8b949e] flex items-center justify-between">
+                <div className="space-y-1 pt-2 border-t border-[#2c2925]">
+                  <div className="px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#b0a798] flex items-center justify-between">
                     <span>🌍 Ligas Secundarias y Copas</span>
                   </div>
                   {secondarySoccerCatalog.map((item) => {
@@ -1030,17 +996,17 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                           onClick={() => handleSelectLeagueAndView(item.key, count)}
                           className={`w-full min-h-[34px] px-2.5 py-1 rounded-xl flex items-center justify-between gap-1.5 text-[11.5px] transition-all cursor-pointer border ${
                             isSelectedGroup
-                              ? 'bg-[#1c2129] text-white border-[#d9b114]/65 font-semibold'
+                              ? 'bg-[#292622] text-white border-[#e2b95f]/65 font-semibold'
                               : count > 0
-                              ? 'bg-[#161b22] hover:bg-[#1c2129] text-[#c9d1d9] hover:text-white border-[#30363d] font-medium'
-                              : 'hover:bg-[#161b22]/70 text-[#6e7681] border-transparent font-normal'
+                              ? 'bg-[#1f1d1a] hover:bg-[#292622] text-[#dcd4c5] hover:text-white border-[#38342e] font-medium'
+                              : 'hover:bg-[#1f1d1a]/70 text-[#8f8778] border-transparent font-normal'
                           }`}
                         >
                           <div className="flex items-center gap-1.5 min-w-0 flex-1 text-left">
                             <span className="shrink-0">
                               <CountryFlag country={item.key} fallbackEmoji={item.flag} size="sm" />
                             </span>
-                            <span className="truncate">{item.displayName}</span>
+                            <span className="leading-tight text-left">{item.displayName}</span>
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
                             {hasLive && (
@@ -1049,8 +1015,8 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                             <span
                               className={`font-mono tabular-nums text-[10.5px] px-1.5 py-0.2 rounded-md ${
                                 count > 0
-                                  ? 'bg-[#0b0e14] text-white border border-[#30363d] font-bold'
-                                  : 'text-[#6e7681]'
+                                  ? 'bg-[#141311] text-white border border-[#38342e] font-bold'
+                                  : 'text-[#8f8778]'
                               }`}
                             >
                               {count}
@@ -1059,7 +1025,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                               <ChevronDown
                                 className={`w-3 h-3 transition-transform ${
                                   isExpanded ? 'rotate-180' : ''
-                                } ${isSelectedGroup ? 'text-[#d9b114]' : 'text-[#6e7681]'}`}
+                                } ${isSelectedGroup ? 'text-[#e2b95f]' : 'text-[#8f8778]'}`}
                                 strokeWidth={2}
                               />
                             )}
@@ -1092,28 +1058,28 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                           onClick={() => handleSelectLeagueAndView(filterKey, count)}
                           className={`w-full min-h-[34px] px-2.5 py-1 rounded-xl flex items-center justify-between gap-1.5 text-[11.5px] transition-all cursor-pointer border ${
                             isSelectedGroup
-                              ? 'bg-[#1c2129] text-white border-[#d9b114]/65 font-semibold'
-                              : 'bg-[#161b22] hover:bg-[#1c2129] text-[#c9d1d9] hover:text-white border-[#30363d] font-medium'
+                              ? 'bg-[#292622] text-white border-[#e2b95f]/65 font-semibold'
+                              : 'bg-[#1f1d1a] hover:bg-[#292622] text-[#dcd4c5] hover:text-white border-[#38342e] font-medium'
                           }`}
                         >
                           <div className="flex items-center gap-1.5 min-w-0 flex-1 text-left">
                             <span className="shrink-0">
                               <CountryFlag country={group.key} fallbackEmoji={group.flag} size="sm" />
                             </span>
-                            <span className="truncate">{displayTitle}</span>
+                            <span className="leading-tight text-left">{displayTitle}</span>
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
                             {hasLiveInGroup && (
                               <span className="w-1.5 h-1.5 rounded-full animate-pulse bg-rose-500" />
                             )}
-                            <span className="font-mono tabular-nums text-[10.5px] px-1.5 py-0.2 rounded-md bg-[#0b0e14] text-white border border-[#30363d] font-bold">
+                            <span className="font-mono tabular-nums text-[10.5px] px-1.5 py-0.2 rounded-md bg-[#141311] text-white border border-[#38342e] font-bold">
                               {count}
                             </span>
                             {count > 0 && (
                               <ChevronDown
                                 className={`w-3 h-3 transition-transform ${
                                   isExpanded ? 'rotate-180' : ''
-                                } ${isSelectedGroup ? 'text-[#d9b114]' : 'text-[#6e7681]'}`}
+                                } ${isSelectedGroup ? 'text-[#e2b95f]' : 'text-[#8f8778]'}`}
                                 strokeWidth={2}
                               />
                             )}
@@ -1133,20 +1099,20 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                   onClick={() => handleSelectNBALeagueAndView('ALL', 0)}
                   className={`w-full min-h-[34px] px-2.5 py-1 rounded-xl flex items-center justify-between text-[11.5px] transition-all cursor-pointer border ${
                     selectedNBAConference === 'ALL'
-                      ? 'bg-[#1c2129] text-white border-[#d9b114]/65 font-semibold'
-                      : 'bg-[#161b22] hover:bg-[#1c2129] text-[#8b949e] hover:text-white border-[#30363d]'
+                      ? 'bg-[#292622] text-white border-[#e2b95f]/65 font-semibold'
+                      : 'bg-[#1f1d1a] hover:bg-[#292622] text-[#b0a798] hover:text-white border-[#38342e]'
                   }`}
                 >
                   <span>🏀 Todas las Competiciones</span>
-                  <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-lg bg-[#0b0e14] text-white border border-[#30363d] font-bold">
+                  <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-lg bg-[#141311] text-white border border-[#38342e] font-bold">
                     {totalNBAFixturesCount}
                   </span>
                 </button>
 
                 <div className="space-y-1 pt-1">
-                  <div className="px-1 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#d9b114] flex items-center justify-between">
+                  <div className="px-1 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#e2b95f] flex items-center justify-between">
                     <span>⭐ Ligas Principales</span>
-                    <span className="text-[9px] text-[#6e7681] font-normal normal-case">Toca para ver juegos</span>
+                    <span className="text-[9px] text-[#8f8778] font-normal normal-case">Toca para ver juegos</span>
                   </div>
                   {STATIC_BASKETBALL_CATALOG.filter((c) => c.tier === 'PRIMARY').map((item) => {
                     const matchesForKey = getNBAMatchesForCatalogKey(item.key);
@@ -1169,21 +1135,21 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                           onClick={() => handleSelectNBALeagueAndView(item.key, matchesForKey.length)}
                           className={`w-full min-h-[34px] px-2.5 py-1 rounded-xl flex items-center justify-between text-[11.5px] transition-all cursor-pointer border ${
                             isSelected
-                              ? 'bg-[#1c2129] text-white border-[#d9b114]/65 font-semibold'
+                              ? 'bg-[#292622] text-white border-[#e2b95f]/65 font-semibold'
                               : count > 0
-                              ? 'bg-[#161b22] hover:bg-[#1c2129] text-[#c9d1d9] hover:text-white border-[#30363d] font-medium'
-                              : 'hover:bg-[#161b22]/70 text-[#6e7681] border-transparent font-normal'
+                              ? 'bg-[#1f1d1a] hover:bg-[#292622] text-[#dcd4c5] hover:text-white border-[#38342e] font-medium'
+                              : 'hover:bg-[#1f1d1a]/70 text-[#8f8778] border-transparent font-normal'
                           }`}
                         >
-                          <span className="truncate">
+                          <span className="leading-tight text-left">
                             {item.flag} {item.displayName}
                           </span>
                           <div className="flex items-center gap-1 shrink-0">
                             <span
                               className={`font-mono tabular-nums text-[10.5px] px-1.5 py-0.2 rounded-md ${
                                 count > 0
-                                  ? 'bg-[#0b0e14] text-white border border-[#30363d] font-bold'
-                                  : 'text-[#6e7681]'
+                                  ? 'bg-[#141311] text-white border border-[#38342e] font-bold'
+                                  : 'text-[#8f8778]'
                               }`}
                             >
                               {count}
@@ -1192,7 +1158,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                               <ChevronDown
                                 className={`w-3 h-3 transition-transform ${
                                   isExpanded ? 'rotate-180' : ''
-                                } ${isSelected ? 'text-[#d9b114]' : 'text-[#6e7681]'}`}
+                                } ${isSelected ? 'text-[#e2b95f]' : 'text-[#8f8778]'}`}
                                 strokeWidth={2}
                               />
                             )}
@@ -1204,8 +1170,8 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                   })}
                 </div>
 
-                <div className="space-y-1 pt-2 border-t border-[#21262d]">
-                  <div className="px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#8b949e]">
+                <div className="space-y-1 pt-2 border-t border-[#2c2925]">
+                  <div className="px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#b0a798]">
                     🌍 Ligas Secundarias
                   </div>
                   {STATIC_BASKETBALL_CATALOG.filter((c) => c.tier === 'SECONDARY').map((item) => {
@@ -1222,21 +1188,21 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                           onClick={() => handleSelectNBALeagueAndView(item.key, matchesForKey.length)}
                           className={`w-full min-h-[34px] px-2.5 py-1 rounded-xl flex items-center justify-between text-[11.5px] transition-all cursor-pointer border ${
                             isSelected
-                              ? 'bg-[#1c2129] text-white border-[#d9b114]/65 font-semibold'
+                              ? 'bg-[#292622] text-white border-[#e2b95f]/65 font-semibold'
                               : count > 0
-                              ? 'bg-[#161b22] hover:bg-[#1c2129] text-[#c9d1d9] hover:text-white border-[#30363d] font-medium'
-                              : 'hover:bg-[#161b22]/70 text-[#6e7681] border-transparent font-normal'
+                              ? 'bg-[#1f1d1a] hover:bg-[#292622] text-[#dcd4c5] hover:text-white border-[#38342e] font-medium'
+                              : 'hover:bg-[#1f1d1a]/70 text-[#8f8778] border-transparent font-normal'
                           }`}
                         >
-                          <span className="truncate">
+                          <span className="leading-tight text-left">
                             {item.flag} {item.displayName}
                           </span>
                           <div className="flex items-center gap-1 shrink-0">
                             <span
                               className={`font-mono tabular-nums text-[10.5px] px-1.5 py-0.2 rounded-md ${
                                 count > 0
-                                  ? 'bg-[#0b0e14] text-white border border-[#30363d] font-bold'
-                                  : 'text-[#6e7681]'
+                                  ? 'bg-[#141311] text-white border border-[#38342e] font-bold'
+                                  : 'text-[#8f8778]'
                               }`}
                             >
                               {count}
@@ -1245,7 +1211,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
                               <ChevronDown
                                 className={`w-3 h-3 transition-transform ${
                                   isExpanded ? 'rotate-180' : ''
-                                } ${isSelected ? 'text-[#d9b114]' : 'text-[#6e7681]'}`}
+                                } ${isSelected ? 'text-[#e2b95f]' : 'text-[#8f8778]'}`}
                                 strokeWidth={2}
                               />
                             )}
@@ -1262,7 +1228,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
         </div>
 
         {/* 4. Pie del Menú Lateral (Lenguaje unificado .cyber-chrome-chip) */}
-        <div className="p-2.5 border-t border-[#21262d] bg-[#0b0e14] space-y-1.5 shrink-0">
+        <div className="p-2.5 border-t border-[#2c2925] bg-[#141311] space-y-1.5 shrink-0">
           {isAdminVisible && (
             <button
               type="button"
@@ -1272,38 +1238,12 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
               }}
               className="cyber-chrome-chip cyber-chrome-chip-gold w-full"
             >
-              <ShieldCheck className="w-3.5 h-3.5 text-[#d9b114]" strokeWidth={2} />
+              <ShieldCheck className="w-3.5 h-3.5 text-[#e2b95f]" strokeWidth={2} />
               <span>Panel Admin</span>
             </button>
           )}
 
-          <div className="grid grid-cols-4 gap-1 text-[10px]">
-            <button
-              type="button"
-              onClick={() => {
-                onOpenSavedSlips();
-                onCloseMobileDrawer();
-              }}
-              className="cyber-chrome-chip !h-8 !px-1 !text-[10px] w-full whitespace-nowrap"
-              title="Mis Boletos Guardados"
-            >
-              <History className="w-3 h-3 text-[#d9b114] shrink-0" strokeWidth={2} />
-              <span>Boletos</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onOpenWallpaperModal();
-                onCloseMobileDrawer();
-              }}
-              className="cyber-chrome-chip !h-8 !px-1 !text-[10px] w-full whitespace-nowrap"
-              title="Personalizar Fondo"
-            >
-              <ImageIcon className="w-3 h-3 text-[#8b949e] shrink-0" strokeWidth={2} />
-              <span>Fondo</span>
-            </button>
-
+          <div className="grid grid-cols-2 gap-2 text-[10px]">
             <button
               type="button"
               onClick={() => {
@@ -1313,7 +1253,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
               className="cyber-chrome-chip !h-8 !px-1 !text-[10px] w-full whitespace-nowrap"
               title="Guía y Glosario A-Z"
             >
-              <BookOpen className="w-3 h-3 text-[#d9b114] shrink-0" strokeWidth={2} />
+              <BookOpen className="w-3 h-3 text-[#e2b95f] shrink-0" strokeWidth={2} />
               <span>Guía</span>
             </button>
 
@@ -1323,7 +1263,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
               className="cyber-chrome-chip !h-8 !px-1 !text-[10px] w-full whitespace-nowrap"
               title="Cerrar sesión en este dispositivo"
             >
-              <Power className="w-3 h-3 text-[#8b949e] shrink-0" strokeWidth={2} />
+              <Power className="w-3 h-3 text-[#b0a798] shrink-0" strokeWidth={2} />
               <span>Salir</span>
             </button>
           </div>
@@ -1364,7 +1304,7 @@ export const FintechSidebar: React.FC<FintechSidebarProps> = ({
           aria-hidden="true"
         />
         <aside
-          className={`relative w-72 max-w-[85vw] bg-[#0b0e14] h-full shadow-2xl border-r border-[#30363d] flex flex-col z-10 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          className={`relative w-72 max-w-[85vw] bg-[#141311] h-full shadow-2xl border-r border-[#38342e] flex flex-col z-10 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
             isMobileDrawerOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
         >

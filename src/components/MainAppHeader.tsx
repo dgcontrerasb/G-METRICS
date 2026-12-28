@@ -8,12 +8,9 @@ import { SportStatsLogo } from './SportStatsLogo';
 import {
   ShieldCheck,
   BookOpen,
-  RefreshCw,
   ChevronDown,
   FileSpreadsheet,
   FileText,
-  History,
-  Image as ImageIcon,
   Power,
   Search,
   Download,
@@ -44,8 +41,6 @@ export interface MainAppHeaderProps {
   onClearSelection: () => void;
   onDownloadExcel: (onlySelected: boolean) => void;
   onDownloadPDF: (onlySelected: boolean) => void;
-  onOpenSavedSlips: () => void;
-  onOpenWallpaperModal: () => void;
   onOpenDefaultSimulator: () => void;
   onLogoutSession: () => void;
   mainTab: 'TOP_PICKS' | 'ALL_LEAGUES' | 'LIVE';
@@ -91,8 +86,6 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
   onClearSelection,
   onDownloadExcel,
   onDownloadPDF,
-  onOpenSavedSlips,
-  onOpenWallpaperModal,
   onOpenDefaultSimulator,
   onLogoutSession,
   searchQuery = '',
@@ -229,8 +222,8 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
               G METRICS
             </span>
           </div>
-          <div className="hidden lg:flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-[#8b949e] select-none">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#d9b114]" />
+          <div className="hidden lg:flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-[#b0a798] select-none">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#e2b95f]" />
             <span>
               Terminal Cuantitativo · <strong className="text-white">{activeSport === 'NBA' ? 'NBA' : 'Fútbol'}</strong>
             </span>
@@ -246,7 +239,7 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
               className="cyber-chrome-chip cyber-chrome-chip-gold active:scale-95"
               title="Abrir Panel de Administración"
             >
-              <ShieldCheck className="w-3.5 h-3.5 text-[#d9b114] shrink-0" strokeWidth={2} />
+              <ShieldCheck className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
               <span className="font-mono text-xs font-bold tracking-tight">Admin</span>
             </button>
           )}
@@ -261,7 +254,7 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
                 className="cyber-chrome-chip cyber-chrome-chip-gold cursor-default select-none"
                 title="Acceso Propietario / Vitalicio Activo"
               >
-                <Crown className="w-3.5 h-3.5 text-[#d9b114] shrink-0" strokeWidth={2} />
+                <Crown className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
                 <span className="hidden sm:inline font-mono tabular-nums font-bold">Vitalicio</span>
                 <span className="sm:hidden font-mono tabular-nums text-[11px] font-bold">VIP</span>
               </div>
@@ -272,7 +265,7 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
                 className="cyber-chrome-chip cyber-chrome-chip-gold"
                 title="Tu acceso VIP ha finalizado. Clic para reactivar tu pase"
               >
-                <Clock className="w-3.5 h-3.5 text-[#d9b114] shrink-0" strokeWidth={2} />
+                <Clock className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
                 <span className="font-mono tabular-nums font-bold text-white text-xs">0d</span>
                 <span className="hidden sm:inline font-sans text-[11px] font-semibold">Renovar</span>
               </button>
@@ -283,7 +276,7 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
                 className="cyber-chrome-chip cyber-chrome-chip-gold"
                 title={`Te quedan ${userPlanData.daysRemaining ?? 0} ${(userPlanData.daysRemaining ?? 0) === 1 ? 'día' : 'días'} de acceso VIP. Clic para recargar o ver opciones`}
               >
-                <Clock className="w-3.5 h-3.5 text-[#d9b114] shrink-0" strokeWidth={2} />
+                <Clock className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
                 <span className="font-mono tabular-nums font-bold text-white text-xs">
                   {userPlanData.daysRemaining ?? 0}d
                 </span>
@@ -299,7 +292,7 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
             className="cyber-chrome-chip cyber-chrome-chip-gold"
             title="Ver resultados, estadísticas y auditoría de los últimos 7 días"
           >
-            <ShieldCheck className="w-3.5 h-3.5 text-[#d9b114] shrink-0" strokeWidth={2} />
+            <ShieldCheck className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
             <span className="hidden md:inline font-sans font-semibold text-white">Histórico 7d</span>
           </button>
 
@@ -314,20 +307,9 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
             {isLight ? (
               <Moon className="w-3.5 h-3.5 text-[#475569] shrink-0" strokeWidth={2} />
             ) : (
-              <Sun className="w-3.5 h-3.5 text-[#d9b114] shrink-0" strokeWidth={2} />
+              <Sun className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
             )}
             <span className="hidden xl:inline">{isLight ? 'Oscuro' : 'Claro'}</span>
-          </button>
-
-          {/* Wallpaper / Appearance Quick Button */}
-          <button
-            type="button"
-            onClick={onOpenWallpaperModal}
-            className="hidden sm:inline-flex cyber-chrome-chip"
-            title="Personalizar fondo de pantalla y opacidad"
-          >
-            <ImageIcon className="w-3.5 h-3.5 text-[#8b949e]" strokeWidth={2} />
-            <span className="hidden xl:inline">Fondo</span>
           </button>
 
           {/* Export Dropdown (Excel / PDF) */}
@@ -339,12 +321,12 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
               className="cyber-chrome-chip disabled:opacity-40"
               title="Exportar pronósticos y estadísticas a Excel o PDF"
             >
-              <Download className="w-3.5 h-3.5 text-[#d9b114] shrink-0" strokeWidth={2} />
+              <Download className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
               <span className="hidden md:inline font-mono tabular-nums">
                 {hasSelection ? `Exportar (${selectedCount})` : 'Exportar'}
               </span>
               <ChevronDown
-                className={`w-3 h-3 text-[#6e7681] transition-transform ${
+                className={`w-3 h-3 text-[#8f8778] transition-transform ${
                   isDownloadMenuOpen ? 'rotate-180' : ''
                 }`}
                 strokeWidth={2}
@@ -353,8 +335,8 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
 
             {isDownloadMenuOpen && (
               <div className="absolute right-0 mt-1.5 w-60 rounded-xl cyber-glass-dropdown py-2 z-50 text-white shadow-2xl">
-                <div className="px-3.5 py-1.5 border-b border-[#30363d] flex items-center justify-between">
-                  <span className="text-[11px] font-mono tabular-nums font-bold text-[#8b949e]">
+                <div className="px-3.5 py-1.5 border-b border-[#38342e] flex items-center justify-between">
+                  <span className="text-[11px] font-mono tabular-nums font-bold text-[#b0a798]">
                     {hasSelection ? `${selectedCount} seleccionados` : `Todos (${currentTotalVisible})`}
                   </span>
                   {hasSelection && (
@@ -364,7 +346,7 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
                         onClearSelection();
                         setIsDownloadMenuOpen(false);
                       }}
-                      className="text-[11px] text-[#d9b114] hover:underline font-medium cursor-pointer"
+                      className="text-[11px] text-[#e2b95f] hover:underline font-medium cursor-pointer"
                     >
                       Limpiar
                     </button>
@@ -377,12 +359,12 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
                     onDownloadExcel(hasSelection);
                     setIsDownloadMenuOpen(false);
                   }}
-                  className="w-full px-3.5 py-2.5 text-left text-xs hover:bg-[#1c2129] flex items-center gap-2.5 transition-colors cursor-pointer"
+                  className="w-full px-3.5 py-2.5 text-left text-xs hover:bg-[#292622] flex items-center gap-2.5 transition-colors cursor-pointer"
                 >
-                  <FileSpreadsheet className="w-4 h-4 text-[#d9b114] shrink-0" strokeWidth={2} />
+                  <FileSpreadsheet className="w-4 h-4 text-[#e2b95f] shrink-0" strokeWidth={2} />
                   <div>
                     <div className="font-semibold text-white">Descargar Excel (.csv)</div>
-                    <div className="text-[10px] text-[#8b949e]">Tabla completa de probabilidades</div>
+                    <div className="text-[10px] text-[#b0a798]">Tabla completa de probabilidades</div>
                   </div>
                 </button>
 
@@ -392,36 +374,25 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
                     onDownloadPDF(hasSelection);
                     setIsDownloadMenuOpen(false);
                   }}
-                  className="w-full px-3.5 py-2.5 text-left text-xs hover:bg-[#1c2129] flex items-center gap-2.5 transition-colors cursor-pointer"
+                  className="w-full px-3.5 py-2.5 text-left text-xs hover:bg-[#292622] flex items-center gap-2.5 transition-colors cursor-pointer"
                 >
-                  <FileText className="w-4 h-4 text-[#8b949e] shrink-0" strokeWidth={2} />
+                  <FileText className="w-4 h-4 text-[#b0a798] shrink-0" strokeWidth={2} />
                   <div>
                     <div className="font-semibold text-white">Descargar Informe PDF</div>
-                    <div className="text-[10px] text-[#8b949e]">Resumen ejecutivo listo para compartir</div>
+                    <div className="text-[10px] text-[#b0a798]">Resumen ejecutivo listo para compartir</div>
                   </div>
                 </button>
 
-                <div className="border-t border-[#30363d] mt-1 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenSavedSlips();
-                      setIsDownloadMenuOpen(false);
-                    }}
-                    className="w-full px-3.5 py-2 text-left text-xs hover:bg-[#1c2129] flex items-center gap-2.5 text-[#8b949e] hover:text-white cursor-pointer"
-                  >
-                    <History className="w-3.5 h-3.5 text-[#d9b114]" strokeWidth={2} />
-                    <span>Mis Boletos Guardados</span>
-                  </button>
+                <div className="border-t border-[#38342e] mt-1 pt-1">
                   <button
                     type="button"
                     onClick={() => {
                       onOpenGuideModal('GUIDE');
                       setIsDownloadMenuOpen(false);
                     }}
-                    className="w-full px-3.5 py-2 text-left text-xs hover:bg-[#1c2129] flex items-center gap-2.5 text-[#8b949e] hover:text-white cursor-pointer"
+                    className="w-full px-3.5 py-2 text-left text-xs hover:bg-[#292622] flex items-center gap-2.5 text-[#b0a798] hover:text-white cursor-pointer"
                   >
-                    <BookOpen className="w-3.5 h-3.5 text-[#d9b114]" strokeWidth={2} />
+                    <BookOpen className="w-3.5 h-3.5 text-[#e2b95f]" strokeWidth={2} />
                     <span>Guía y Glosario A-Z</span>
                   </button>
                   {onOpenOnboardingTour && (
@@ -431,9 +402,9 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
                         onOpenOnboardingTour();
                         setIsDownloadMenuOpen(false);
                       }}
-                      className="w-full px-3.5 py-2 text-left text-xs hover:bg-[#1c2129] flex items-center gap-2.5 text-[#8b949e] hover:text-[#d9b114] cursor-pointer"
+                      className="w-full px-3.5 py-2 text-left text-xs hover:bg-[#292622] flex items-center gap-2.5 text-[#b0a798] hover:text-[#e2b95f] cursor-pointer"
                     >
-                      <Sparkles className="w-3.5 h-3.5 text-[#d9b114]" strokeWidth={2} />
+                      <Sparkles className="w-3.5 h-3.5 text-[#e2b95f]" strokeWidth={2} />
                       <span>Tour de Inicio Rápido</span>
                     </button>
                   )}
@@ -443,7 +414,7 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
                       onLogoutSession();
                       setIsDownloadMenuOpen(false);
                     }}
-                    className="w-full px-3.5 py-2 text-left text-xs hover:bg-[#1c2129] flex items-center gap-2.5 text-[#8b949e] hover:text-white font-medium cursor-pointer"
+                    className="w-full px-3.5 py-2 text-left text-xs hover:bg-[#292622] flex items-center gap-2.5 text-[#b0a798] hover:text-white font-medium cursor-pointer"
                   >
                     <Power className="w-3.5 h-3.5" strokeWidth={2} />
                     <span>Cerrar Sesión</span>
@@ -458,12 +429,12 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
       </div>
 
       {/* Fila 2: Sub-barra Compacta de Búsqueda y Selector de Días */}
-      <div className="border-t border-[#21262d] bg-[#0b0e14]/90 px-3 sm:px-6 py-1.5 transition-colors">
+      <div className="border-t border-[#2c2925] bg-[#141311]/90 px-3 sm:px-6 py-1.5 transition-colors">
         <div data-tour="tour-search-date" className="max-w-6xl mx-auto flex items-center gap-2">
           {onSearchChange && (
             <div className="relative flex-1 min-w-0">
               <Search
-                className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#6e7681] pointer-events-none"
+                className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#8f8778] pointer-events-none"
                 strokeWidth={2}
               />
               <input
@@ -472,16 +443,16 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder={
                   activeSport === 'NBA'
-                    ? 'Buscar equipo o jugador NBA (ej. Lakers, Curry)...'
-                    : 'Buscar equipo o competición (ej. Real Madrid, Premier)...'
+                    ? 'Buscar equipo o jugador'
+                    : 'Buscar equipo o liga'
                 }
-                className="w-full h-8 bg-[#161b22] border border-[#30363d] focus:border-[#d9b114] rounded-xl pl-8 pr-7 text-xs font-sans text-white placeholder-[#6e7681] focus:outline-none transition-all"
+                className="w-full h-8 bg-[#1f1d1a] border border-[#38342e] focus:border-[#e2b95f] rounded-xl pl-8 pr-7 text-xs font-sans text-white placeholder-[#8f8778] focus:outline-none transition-all"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => onSearchChange('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8b949e] hover:text-white text-xs p-0.5 cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#b0a798] hover:text-white text-xs p-0.5 cursor-pointer"
                   aria-label="Limpiar búsqueda"
                 >
                   ✕
@@ -490,15 +461,15 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
             </div>
           )}
 
-          {currentDate && onDateChange && (
+          {activeSport === 'NBA' && currentDate && onDateChange && (
             <select
               value={currentDate}
               onChange={(e) => onDateChange(e.target.value)}
-              className="h-8 bg-[#161b22] hover:bg-[#1c2129] border border-[#30363d] focus:border-[#d9b114] rounded-xl px-3 text-xs font-mono tabular-nums font-bold text-white focus:outline-none cursor-pointer shrink-0 transition-colors"
+              className="h-8 bg-[#1f1d1a] hover:bg-[#292622] border border-[#38342e] focus:border-[#e2b95f] rounded-xl px-3 text-xs font-mono tabular-nums font-bold text-white focus:outline-none cursor-pointer shrink-0 transition-colors"
               title="Consultar programación (hasta 5 días)"
             >
               {fiveDays.map((d) => (
-                <option key={d.dateStr} value={d.dateStr} className="bg-[#161b22] text-white">
+                <option key={d.dateStr} value={d.dateStr} className="bg-[#1f1d1a] text-white">
                   {d.label}
                 </option>
               ))}

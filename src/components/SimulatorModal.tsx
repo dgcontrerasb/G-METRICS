@@ -187,37 +187,37 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
         className="fixed inset-0 bg-black/75 modal-backdrop-dim transition-opacity animate-in fade-in duration-150"
       />
 
-      <div className="relative z-10 bg-[#161b22] border border-[#30363d] w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col text-white animate-in zoom-in-95 duration-200">
+      <div className="relative z-10 bg-[#1f1d1a] border border-[#38342e] w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col text-white animate-in zoom-in-95 duration-200">
         {/* Header */}
-        <div className="px-5 py-3.5 bg-[#0b0e14] border-b border-[#30363d] flex items-center justify-between">
+        <div className="px-5 py-3.5 bg-[#141311] border-b border-[#38342e] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[#161b22] border border-[#30363d] flex items-center justify-center">
-              <Sliders className="w-4 h-4 text-[#d9b114]" />
+            <div className="w-8 h-8 rounded-xl bg-[#1f1d1a] border border-[#38342e] flex items-center justify-center">
+              <Sliders className="w-4 h-4 text-[#e2b95f]" />
             </div>
             <div>
               <h3 className="text-sm sm:text-base font-bold text-white tracking-tight">
                 Laboratorio Táctico &amp; Simulador G METRICS
               </h3>
-              <p className="text-xs text-[#8b949e]">
+              <p className="text-xs text-[#b0a798]">
                 Ajusta parámetros tácticos y observa el recálculo en tiempo real.
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 text-[#8b949e] hover:text-white rounded-lg hover:bg-[#1c2129] transition-colors cursor-pointer"
+            className="p-1.5 text-[#b0a798] hover:text-white rounded-lg hover:bg-[#292622] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Content Body */}
-        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 bg-[#0b0e14]/70">
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 bg-[#141311]/70">
           {/* 1. Barra Compacta de Escenarios Rápidos */}
-          <div className="p-3 rounded-xl bg-[#161b22] border border-[#30363d] flex flex-wrap items-center justify-between gap-2 shadow-lg">
+          <div className="p-3 rounded-xl bg-[#1f1d1a] border border-[#38342e] flex flex-wrap items-center justify-between gap-2 shadow-lg">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] uppercase font-mono font-bold text-[#8b949e] flex items-center gap-1 mr-1">
-                <BookOpen className="w-3.5 h-3.5 text-[#00ff66]" />
+              <span className="text-[10px] uppercase font-mono font-bold text-[#b0a798] flex items-center gap-1 mr-1">
+                <BookOpen className="w-3.5 h-3.5 text-[#94c096]" />
                 Escenarios Rápidos:
               </span>
               <button
@@ -235,7 +235,7 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
                 onClick={() => {
                   setHomeAttack((prev) => Math.min(2.0, prev * 1.15));
                 }}
-                className="px-2.5 py-1 rounded-lg bg-[#00ff66]/10 hover:bg-[#00ff66]/20 border border-[#00ff66]/30 text-[#00ff66] text-[10px] font-mono font-semibold cursor-pointer transition-colors"
+                className="px-2.5 py-1 rounded-lg bg-[#94c096]/10 hover:bg-[#94c096]/20 border border-[#94c096]/30 text-[#94c096] text-[10px] font-mono font-semibold cursor-pointer transition-colors"
               >
                 🔥 Impulso Local (+15% Ataque)
               </button>
@@ -254,10 +254,10 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
             <button
               type="button"
               onClick={resetDefaults}
-              className="text-[11px] font-mono text-[#8b949e] hover:text-white flex items-center gap-1 cursor-pointer bg-[#0b0e14] hover:bg-[#161b22] px-2.5 py-1 rounded-lg border border-[#30363d] transition-colors"
+              className="text-[11px] font-mono text-[#b0a798] hover:text-white flex items-center gap-1 cursor-pointer bg-[#141311] hover:bg-[#1f1d1a] px-2.5 py-1 rounded-lg border border-[#38342e] transition-colors"
               title="Restablecer datos originales del partido"
             >
-              <RotateCcw className="w-3 h-3 text-[#00ff66]" />
+              <RotateCcw className="w-3 h-3 text-[#94c096]" />
               <span>Restablecer Reales</span>
             </button>
           </div>
@@ -265,32 +265,32 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
           {/* Team Names Inputs */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-mono font-bold text-[#d9b114] block mb-1">Equipo Local</label>
+              <label className="text-xs font-mono font-bold text-[#e2b95f] block mb-1">Equipo Local</label>
               <input
                 type="text"
                 value={homeName}
                 onChange={(e) => setHomeName(e.target.value)}
-                className="w-full bg-[#0b0e14] border border-[#30363d] text-sm text-white px-3 py-1.5 rounded-lg focus:outline-none focus:border-[#d9b114]"
+                className="w-full bg-[#141311] border border-[#38342e] text-sm text-white px-3 py-1.5 rounded-lg focus:outline-none focus:border-[#e2b95f]"
               />
             </div>
             <div>
-              <label className="text-xs font-mono font-bold text-[#8b949e] block mb-1">Equipo Visitante</label>
+              <label className="text-xs font-mono font-bold text-[#b0a798] block mb-1">Equipo Visitante</label>
               <input
                 type="text"
                 value={awayName}
                 onChange={(e) => setAwayName(e.target.value)}
-                className="w-full bg-[#0b0e14] border border-[#30363d] text-sm text-white px-3 py-1.5 rounded-lg focus:outline-none focus:border-[#d9b114]"
+                className="w-full bg-[#141311] border border-[#38342e] text-sm text-white px-3 py-1.5 rounded-lg focus:outline-none focus:border-[#e2b95f]"
               />
             </div>
           </div>
 
           {/* Sliders Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs font-mono bg-[#161b22] p-4 rounded-xl border border-[#30363d]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs font-mono bg-[#1f1d1a] p-4 rounded-xl border border-[#38342e]">
             {/* Home Attack */}
             <div>
               <div className="flex justify-between mb-1">
-                <span className="text-[#8b949e]">Poder Ofensivo Local</span>
-                <span className="text-[#00ff66] font-bold">{homeAttack.toFixed(2)}x</span>
+                <span className="text-[#b0a798]">Poder Ofensivo Local</span>
+                <span className="text-[#94c096] font-bold">{homeAttack.toFixed(2)}x</span>
               </div>
               <input
                 type="range"
@@ -299,14 +299,14 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
                 step="0.05"
                 value={homeAttack}
                 onChange={(e) => setHomeAttack(parseFloat(e.target.value))}
-                className="w-full accent-[#00ff66] cursor-pointer"
+                className="w-full accent-[#94c096] cursor-pointer"
               />
             </div>
 
             {/* Home Defense */}
             <div>
               <div className="flex justify-between mb-1">
-                <span className="text-[#8b949e]">Vulnerabilidad Def. Local</span>
+                <span className="text-[#b0a798]">Vulnerabilidad Def. Local</span>
                 <span className="text-white font-bold">{homeDefense.toFixed(2)}x</span>
               </div>
               <input
@@ -316,15 +316,15 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
                 step="0.05"
                 value={homeDefense}
                 onChange={(e) => setHomeDefense(parseFloat(e.target.value))}
-                className="w-full accent-[#30363d] cursor-pointer"
+                className="w-full accent-[#38342e] cursor-pointer"
               />
             </div>
 
             {/* Home Advantage */}
             <div>
               <div className="flex justify-between mb-1">
-                <span className="text-[#8b949e]">Ventaja de Localía</span>
-                <span className="text-[#00ff66] font-bold">+{homeAdvantage}%</span>
+                <span className="text-[#b0a798]">Ventaja de Localía</span>
+                <span className="text-[#94c096] font-bold">+{homeAdvantage}%</span>
               </div>
               <input
                 type="range"
@@ -333,14 +333,14 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
                 step="1"
                 value={homeAdvantage}
                 onChange={(e) => setHomeAdvantage(parseInt(e.target.value, 10))}
-                className="w-full accent-[#00ff66] cursor-pointer"
+                className="w-full accent-[#94c096] cursor-pointer"
               />
             </div>
 
             {/* Away Attack */}
             <div>
               <div className="flex justify-between mb-1">
-                <span className="text-[#8b949e]">Poder Ofensivo Visita</span>
+                <span className="text-[#b0a798]">Poder Ofensivo Visita</span>
                 <span className="text-sky-400 font-bold">{awayAttack.toFixed(2)}x</span>
               </div>
               <input
@@ -357,7 +357,7 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
             {/* Away Defense */}
             <div>
               <div className="flex justify-between mb-1">
-                <span className="text-[#8b949e]">Vulnerabilidad Def. Visita</span>
+                <span className="text-[#b0a798]">Vulnerabilidad Def. Visita</span>
                 <span className="text-white font-bold">{awayDefense.toFixed(2)}x</span>
               </div>
               <input
@@ -367,14 +367,14 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
                 step="0.05"
                 value={awayDefense}
                 onChange={(e) => setAwayDefense(parseFloat(e.target.value))}
-                className="w-full accent-[#30363d] cursor-pointer"
+                className="w-full accent-[#38342e] cursor-pointer"
               />
             </div>
 
             {/* Away Rest Hours */}
             <div>
               <div className="flex justify-between mb-1">
-                <span className="text-[#8b949e]">Descanso Visitante</span>
+                <span className="text-[#b0a798]">Descanso Visitante</span>
                 <span className={awayRest < 72 ? 'text-amber-400 font-bold' : 'text-white'}>
                   {awayRest}h {awayRest < 72 && '(Fatiga)'}
                 </span>
@@ -393,7 +393,7 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
             {/* Away Travel */}
             <div>
               <div className="flex justify-between mb-1">
-                <span className="text-[#8b949e]">Traslado Visitante (km)</span>
+                <span className="text-[#b0a798]">Traslado Visitante (km)</span>
                 <span className="text-white font-bold">{awayTravelKm} km</span>
               </div>
               <input
@@ -409,7 +409,7 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
 
             {/* Referee Rigor */}
             <div>
-              <span className="text-[#8b949e] block mb-1">Rigor del Árbitro</span>
+              <span className="text-[#b0a798] block mb-1">Rigor del Árbitro</span>
               <div className="flex gap-1">
                 {(['Flexible', 'Moderado', 'Severo'] as const).map((r) => (
                   <button
@@ -418,8 +418,8 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
                     onClick={() => setRefereeRigor(r)}
                     className={`flex-1 py-1 text-center rounded border transition-colors cursor-pointer ${
                       refereeRigor === r
-                        ? 'bg-[#00ff66]/15 text-[#00ff66] border-[#00ff66]/40 font-bold'
-                        : 'bg-[#0b0e14] text-[#8b949e] border-[#30363d] hover:text-white'
+                        ? 'bg-[#94c096]/15 text-[#94c096] border-[#94c096]/40 font-bold'
+                        : 'bg-[#141311] text-[#b0a798] border-[#38342e] hover:text-white'
                     }`}
                   >
                     {r}
@@ -430,14 +430,14 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
 
             {/* Derby toggle */}
             <div className="flex items-center justify-between pt-3">
-              <span className="text-[#8b949e]">¿Tensión de Derbi?</span>
+              <span className="text-[#b0a798]">¿Tensión de Derbi?</span>
               <button
                 type="button"
                 onClick={() => setIsDerby(!isDerby)}
                 className={`px-3 py-1 rounded font-bold transition-colors cursor-pointer border ${
                   isDerby
                     ? 'bg-amber-500/15 text-amber-400 border-amber-500/40'
-                    : 'bg-[#0b0e14] text-[#8b949e] border-[#30363d] hover:text-white'
+                    : 'bg-[#141311] text-[#b0a798] border-[#38342e] hover:text-white'
                 }`}
               >
                 {isDerby ? 'SÍ (+25% fricción)' : 'NO (Estándar)'}
@@ -446,52 +446,52 @@ export const SimulatorModal: React.FC<SimulatorModalProps> = ({
           </div>
 
           {/* Quick Result Preview Bar */}
-          <div className="p-4 bg-[#161b22] rounded-xl border border-[#30363d] space-y-3">
+          <div className="p-4 bg-[#1f1d1a] rounded-xl border border-[#38342e] space-y-3">
             <div className="flex items-center justify-between text-xs font-mono">
-              <span className="text-[#00ff66] font-bold">
+              <span className="text-[#94c096] font-bold">
                 1 ({homeName}): {analysis.dixonColes.pHomeWin}% (@{analysis.dixonColes.fairOddsHome.toFixed(2)})
               </span>
-              <span className="text-[#8b949e] font-bold">
+              <span className="text-[#b0a798] font-bold">
                 X: {analysis.dixonColes.pDraw}% (@{analysis.dixonColes.fairOddsDraw.toFixed(2)})
               </span>
-              <span className="text-[#d9b114] font-bold">
+              <span className="text-[#e2b95f] font-bold">
                 2 ({awayName}): {analysis.dixonColes.pAwayWin}% (@{analysis.dixonColes.fairOddsAway.toFixed(2)})
               </span>
             </div>
 
-            <div className="h-3 w-full rounded-full bg-[#0b0e14] overflow-hidden flex border border-[#30363d]">
-              <div style={{ width: `${analysis.dixonColes.pHomeWin}%` }} className="bg-[#00ff66]" />
-              <div style={{ width: `${analysis.dixonColes.pDraw}%` }} className="bg-[#8b949e]" />
-              <div style={{ width: `${analysis.dixonColes.pAwayWin}%` }} className="bg-[#d9b114]" />
+            <div className="h-3 w-full rounded-full bg-[#141311] overflow-hidden flex border border-[#38342e]">
+              <div style={{ width: `${analysis.dixonColes.pHomeWin}%` }} className="bg-[#94c096]" />
+              <div style={{ width: `${analysis.dixonColes.pDraw}%` }} className="bg-[#b0a798]" />
+              <div style={{ width: `${analysis.dixonColes.pAwayWin}%` }} className="bg-[#e2b95f]" />
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono text-[#8b949e] pt-1">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono text-[#b0a798] pt-1">
               <div>xG Local: <strong className="text-white tabular-nums">{analysis.dixonColes.lambdaHome.toFixed(2)}</strong></div>
               <div>xG Visita: <strong className="text-white tabular-nums">{analysis.dixonColes.lambdaAway.toFixed(2)}</strong></div>
               <div>BTTS Sí: <strong className="text-white tabular-nums">{analysis.goalsMarket.bttsYes}%</strong></div>
-              <div>Amarillas: <strong className="text-[#d9b114] tabular-nums">{analysis.refereeCards.expectedYellowCards}</strong></div>
+              <div>Amarillas: <strong className="text-[#e2b95f] tabular-nums">{analysis.refereeCards.expectedYellowCards}</strong></div>
             </div>
           </div>
 
           {/* Score Matrix Component */}
           <div>
-            <h4 className="text-xs font-mono uppercase text-[#8b949e] font-bold mb-2">Matriz de Marcadores Recalculada:</h4>
+            <h4 className="text-xs font-mono uppercase text-[#b0a798] font-bold mb-2">Matriz de Marcadores Recalculada:</h4>
             <DixonColesMatrix dixonColes={analysis.dixonColes} fixture={simulatedFixture} />
           </div>
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 bg-[#0b0e14] border-t border-[#30363d] flex items-center justify-between">
+        <div className="px-5 py-3 bg-[#141311] border-t border-[#38342e] flex items-center justify-between">
           <button
             onClick={resetDefaults}
-            className="flex items-center gap-1.5 text-xs text-[#8b949e] hover:text-white transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 text-xs text-[#b0a798] hover:text-white transition-colors cursor-pointer"
           >
-            <RotateCcw className="w-3.5 h-3.5 text-[#d9b114]" />
+            <RotateCcw className="w-3.5 h-3.5 text-[#e2b95f]" />
             <span>Restablecer valores por defecto</span>
           </button>
           <button
             onClick={onClose}
-            className="px-4 py-1.5 text-xs font-bold text-white bg-[#161b22] hover:bg-[#1c2129] border border-[#30363d] rounded-lg transition-colors cursor-pointer"
+            className="px-4 py-1.5 text-xs font-bold text-white bg-[#1f1d1a] hover:bg-[#292622] border border-[#38342e] rounded-lg transition-colors cursor-pointer"
           >
             Aplicar y Cerrar
           </button>

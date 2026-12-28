@@ -1705,7 +1705,7 @@ export function resolveNBATeam(comp: any, leagueName = 'NBA', overrideRecord?: s
       const tName = t.name.toLowerCase();
       if (
         (dispName && tName === dispName) ||
-        (name && name.length >= 4 && tName.endsWith(name)) ||
+        (name && name.length >= 4 && (tName === name || tName.endsWith(` ${name}`))) ||
         abbr === key ||
         key === name ||
         (key === 'sixers' && (name.includes('76ers') || dispName.includes('76ers') || abbr === 'phi')) ||
@@ -2019,16 +2019,13 @@ export function convertESPNEventToNBAMatch(ev: any, dateStr: string): NBAMatchFi
 
       const teamSide: 'HOME' | 'AWAY' = isHomePlay ? 'HOME' : 'AWAY';
       const activeTeamObj = isHomePlay ? homeTeam : awayTeam;
-      const defaultStar = activeTeamObj.keyPlayers?.[0];
 
       const athleteName =
         lastPlay?.athletesInvolved?.[0]?.displayName ||
         lastPlay?.athletesInvolved?.[0]?.shortName ||
-        defaultStar?.name ||
         activeTeamObj.shortName;
       const athletePos =
         lastPlay?.athletesInvolved?.[0]?.position?.abbreviation ||
-        defaultStar?.position ||
         'PF';
 
       const isScoringPlay = Boolean(lastPlay?.scoringPlay);

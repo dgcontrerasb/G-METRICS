@@ -1,107 +1,31 @@
 import React from 'react';
-import { Calendar, Menu, TrendingUp, History } from 'lucide-react';
-
-export type MobileTab = 'MATCHES' | 'FILTERS' | 'PROBABILITY' | 'ADMIN';
+import type { SoccerView } from './soccer/SoccerBoard';
 
 interface MobileBottomNavProps {
-  activeTab: MobileTab;
-  onTabChange: (tab: MobileTab) => void;
+  view: SoccerView;
+  onView: (view: SoccerView) => void;
   liveMatchesCount: number;
-  onOpenHistory?: () => void;
-  onOpenDrawer?: () => void;
+  onOpenDrawer: () => void;
 }
 
-export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
-  activeTab,
-  onTabChange,
-  liveMatchesCount,
-  onOpenHistory,
-  onOpenDrawer
-}) => {
-  return (
-    <nav
-      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t backdrop-blur-2xl rounded-t-2xl transition-colors duration-200 bg-[#0b0e14]/95 border-[#30363d] shadow-[0_-8px_28px_-6px_rgba(0,0,0,0.72)] pb-[env(safe-area-inset-bottom,6px)]"
-      aria-label="Navegación móvil inferior"
-    >
-      <div className="grid grid-cols-4 items-center h-14 max-w-lg mx-auto px-2 gap-1.5">
-        {/* Botón 1: Ligas y menú (Abre el panel lateral izquierdo) */}
-        <button
-          data-tour="tour-mobile-menu"
-          onClick={() => {
-            if (onOpenDrawer) {
-              onOpenDrawer();
-            } else {
-              onTabChange('FILTERS');
-            }
-          }}
-          type="button"
-          className={`flex flex-col items-center justify-center h-11 rounded-xl min-h-[44px] transition-all active:scale-95 cursor-pointer relative border ${
-            activeTab === 'FILTERS'
-              ? 'bg-[#1c2129] text-white border-[#d9b114]/60 font-bold'
-              : 'bg-transparent border-transparent text-[#8b949e] font-medium hover:text-white'
-          }`}
-        >
-          <Menu className="w-4.5 h-4.5" strokeWidth={2} />
-          <span className="text-[10px] tracking-tight mt-0.5">Ligas y menú</span>
-          {activeTab === 'FILTERS' && (
-            <span className="absolute bottom-1 w-6 h-0.5 rounded-full bg-[#d9b114]" />
-          )}
-        </button>
+const ITEMS: [SoccerView, string, React.ReactNode][] = [
+  ['games', 'Partidos', <><rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /></>],
+  ['hits', 'Cumplidos', <><path d="M12 3l8 2.5v6c0 5-3.5 8-8 9.5-4.5-1.5-8-4.5-8-9.5v-6z" /><path d="M8.5 12l2.5 2.5 4.5-5" /></>],
+  ['favorites', 'Favoritos', <path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z" />]
+];
 
-        {/* Botón 2: Partidos (Cartelera central de partidos) */}
-        <button
-          onClick={() => onTabChange('MATCHES')}
-          type="button"
-          className={`flex flex-col items-center justify-center h-11 rounded-xl min-h-[44px] transition-all active:scale-95 cursor-pointer relative border ${
-            activeTab === 'MATCHES'
-              ? 'bg-[#1c2129] text-white border-[#d9b114]/60 font-bold'
-              : 'bg-transparent border-transparent text-[#8b949e] font-medium hover:text-white'
-          }`}
-        >
-          <div className="relative">
-            <Calendar className="w-4.5 h-4.5" strokeWidth={2} />
-            {liveMatchesCount > 0 && (
-              <span className="absolute -top-1.5 -right-2.5 px-1 py-0.2 rounded-full bg-rose-600 text-white text-[9px] font-mono tabular-nums font-bold leading-none">
-                {liveMatchesCount}
-              </span>
-            )}
-          </div>
-          <span className="text-[10px] tracking-tight mt-0.5">Partidos</span>
-          {activeTab === 'MATCHES' && (
-            <span className="absolute bottom-1 w-6 h-0.5 rounded-full bg-[#d9b114]" />
-          )}
-        </button>
-
-        {/* Botón 3: Top Picks (Pronósticos y probabilidades) */}
-        <button
-          onClick={() => onTabChange('PROBABILITY')}
-          type="button"
-          className={`flex flex-col items-center justify-center h-11 rounded-xl min-h-[44px] transition-all active:scale-95 cursor-pointer relative border ${
-            activeTab === 'PROBABILITY'
-              ? 'bg-[#1c2129] text-white border-[#d9b114]/60 font-bold'
-              : 'bg-transparent border-transparent text-[#8b949e] font-medium hover:text-white'
-          }`}
-        >
-          <TrendingUp
-            className={`w-4.5 h-4.5 ${activeTab === 'PROBABILITY' ? 'text-[#d9b114]' : ''}`}
-            strokeWidth={2}
-          />
-          <span className="text-[10px] tracking-tight mt-0.5">Top Picks</span>
-          {activeTab === 'PROBABILITY' && (
-            <span className="absolute bottom-1 w-6 h-0.5 rounded-full bg-[#d9b114]" />
-          )}
-        </button>
-
-        {/* Botón 4: Mis boletos (Slips / Boletos guardados) */}
-        <button
-          onClick={onOpenHistory}
-          type="button"
-          className="flex flex-col items-center justify-center h-11 rounded-xl min-h-[44px] transition-all active:scale-95 cursor-pointer border border-transparent text-[#8b949e] hover:text-white hover:bg-[#161b22] font-medium"
-        >
-          <History className="w-4.5 h-4.5" strokeWidth={2} />
-          <span className="text-[10px] tracking-tight mt-0.5">Mis boletos</span>
-        </button>
-      </div>
-    </nav>
-  );
-};
+export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ view, onView, liveMatchesCount, onOpenDrawer }) => (
+  <nav className="gx gx-nav" aria-label="Navegación principal">
+    {ITEMS.map(([key, name, icon]) => (
+      <button type="button" key={key} aria-pressed={view === key} onClick={() => onView(key)}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">{icon}</svg>
+        {name}
+        {key === 'games' && liveMatchesCount > 0 && <i title="Partidos en vivo">{liveMatchesCount}</i>}
+      </button>
+    ))}
+    <button type="button" data-tour="tour-mobile-menu" onClick={onOpenDrawer}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+      Ligas y menú
+    </button>
+  </nav>
+);

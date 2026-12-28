@@ -4,8 +4,8 @@
   "description": "Modelos probabilísticos avanzados y analítica deportiva de precisión. Deja el azar a un lado y toma decisiones con ventaja estadística.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b0e14",
-  "theme_color": "#0b0e14",
+  "background_color": "#141311",
+  "theme_color": "#141311",
   "orientation": "portrait-primary",
   "icons": [
     { "src": "/favicon.png", "sizes": "64x64", "type": "image/png", "purpose": "any" },

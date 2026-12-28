@@ -1,6 +1,7 @@
-import { MatchFixture, CacheMetadata, H2HSummary, RealMatchStats, TimelineEventItem, RealMatchRosters } from '../types';
+import { MatchFixture, CacheMetadata, RealMatchStats, TimelineEventItem, RealMatchRosters } from '../types';
 import { resolveTeamStarPlayerName, isContaminatedForeignStar } from './lineupService';
 import { isExcludedYouthOrAmateurLeague } from './leagueCategorizer';
+import type { MatchHistory } from './matchHistory';
 
 export const API_KEY_STORAGE_KEY = 'futbolstats_apikey';
 export const CACHE_PREFIX = 'futbolstats_fixtures_v11_';
@@ -24,48 +25,6 @@ export function setStoredApiKey(key: string): void {
   } catch {
     // ignore local storage errors in private mode
   }
-}
-
-export function computeH2H(
-  homeId: number,
-  awayId: number,
-  homeAttack: number,
-  homeDefense: number,
-  awayAttack: number,
-  awayDefense: number
-): H2HSummary {
-  const seed = (Math.abs(homeId) * 37 + Math.abs(awayId) * 19) % 100;
-  const strengthDiff = (homeAttack / Math.max(0.1, homeDefense)) - (awayAttack / Math.max(0.1, awayDefense));
-
-  let homeWins = 2;
-  let draws = 1;
-  let awayWins = 2;
-
-  if (strengthDiff > 0.3) {
-    homeWins = 3 + (seed % 2);
-    draws = (seed + 1) % 2;
-    awayWins = Math.max(0, 5 - homeWins - draws);
-  } else if (strengthDiff < -0.3) {
-    awayWins = 3 + (seed % 2);
-    draws = (seed + 1) % 2;
-    homeWins = Math.max(0, 5 - awayWins - draws);
-  } else {
-    draws = 1 + (seed % 2);
-    const bias = seed % 3;
-    homeWins = bias === 0 ? 2 : bias === 1 ? 1 : 2;
-    awayWins = Math.max(0, 5 - homeWins - draws);
-  }
-
-  homeWins = Math.max(0, homeWins);
-  awayWins = Math.max(0, awayWins);
-  draws = Math.max(0, 5 - homeWins - awayWins);
-
-  return {
-    totalMatches: 5,
-    homeWins,
-    draws,
-    awayWins
-  };
 }
 
 interface ClubProfile {
@@ -565,18 +524,9 @@ export function mapApiSportsFixture(raw: any, fallbackTargetDate: string): Match
         }
       : undefined;
 
-  const refName = raw.fixture?.referee || 'Árbitro Principal Oficial';
-  const rigor: 'Severo' | 'Moderado' | 'Flexible' =
-    refName.toLowerCase().includes('manzano') ||
-    refName.toLowerCase().includes('lahoz') ||
-    refName.toLowerCase().includes('marciniak') ||
-    refName.toLowerCase().includes('sampaio')
-      ? 'Severo'
-      : refName.toLowerCase().includes('turpin') ||
-        refName.toLowerCase().includes('taylor') ||
-        refName.toLowerCase().includes('zwayer')
-      ? 'Flexible'
-      : 'Moderado';
+  const refName = raw.fixture?.referee || 'Por confirmar';
+  // Ninguna fuente publica el promedio de tarjetas del árbitro: se usa el valor medio para todos.
+  const rigor = 'Moderado' as const;
 
   const homeTeamName = raw.teams?.home?.name || 'Equipo Local';
   const homeTeamId = raw.teams?.home?.id || 1;
@@ -606,6 +556,7 @@ export function mapApiSportsFixture(raw: any, fallbackTargetDate: string): Match
       name: raw.league?.name || 'Liga de Primera División',
       country: raw.league?.country || 'Internacional',
       flag: raw.league?.flag || '⚽',
+      logo: raw.league?.logo || undefined,
       round: raw.league?.round || 'Jornada Regular',
       avgGoalsPerMatch: 2.75,
       avgCardsPerMatch: 4.5
@@ -615,6 +566,8 @@ export function mapApiSportsFixture(raw: any, fallbackTargetDate: string): Match
       name: homeTeamName,
       shortName: resolveRecognizableTeamShortName(homeTeamName, raw.teams?.home?.shortName),
       logo: raw.teams?.home?.logo || '',
+      color: raw.teams?.home?.color || undefined,
+      alternateColor: raw.teams?.home?.alternateColor || undefined,
       rank: homeRating.rank,
       points: homeRating.points,
       form: homeRating.form,
@@ -641,6 +594,8 @@ export function mapApiSportsFixture(raw: any, fallbackTargetDate: string): Match
       name: awayTeamName,
       shortName: resolveRecognizableTeamShortName(awayTeamName, raw.teams?.away?.shortName),
       logo: raw.teams?.away?.logo || '',
+      color: raw.teams?.away?.color || undefined,
+      alternateColor: raw.teams?.away?.alternateColor || undefined,
       rank: awayRating.rank,
       points: awayRating.points,
       form: awayRating.form,
@@ -666,8 +621,8 @@ export function mapApiSportsFixture(raw: any, fallbackTargetDate: string): Match
       name: refName,
       nationality: raw.league?.country || 'Internacional',
       rigor,
-      avgYellowCards: rigor === 'Severo' ? 4.8 : rigor === 'Flexible' ? 3.4 : 4.0,
-      avgRedCards: rigor === 'Severo' ? 0.22 : 0.12,
+      avgYellowCards: 4.0,
+      avgRedCards: 0.12,
       foulsPerCard: 5.2
     },
     venue: {
@@ -679,15 +634,7 @@ export function mapApiSportsFixture(raw: any, fallbackTargetDate: string): Match
       awayDistanceKm: 420,
       awayFlightHours: 1.2
     },
-    derbyOrRivalry: Boolean(homeRating.rank <= 4 && awayRating.rank <= 4),
-    h2h: computeH2H(
-      homeTeamId,
-      awayTeamId,
-      homeRating.attackStrength,
-      homeRating.defenseStrength,
-      awayRating.attackStrength,
-      awayRating.defenseStrength
-    )
+    derbyOrRivalry: Boolean(homeRating.rank <= 4 && awayRating.rank <= 4)
   };
 }
 
@@ -719,7 +666,7 @@ function sortFixturesByPriority(list: MatchFixture[]): MatchFixture[] {
   });
 }
 
-const UPCOMING_CACHE_PREFIX = 'futbolstats_upcoming_v16_';
+const UPCOMING_CACHE_PREFIX = 'futbolstats_upcoming_v17_';
 const UPCOMING_CACHE_TTL_MS = 5 * 60 * 1000;
 const UPCOMING_LIVE_CACHE_TTL_MS = 20 * 1000; // 20 segundos cuando hay partidos en vivo o por iniciar
 
@@ -877,7 +824,7 @@ export function saveLocalUpcomingCache(dateStr: string, fixtures: MatchFixture[]
   }
 }
 
-const SESSION_CACHE_PREFIX = 'sportstats_session_fixtures_v4_';
+const SESSION_CACHE_PREFIX = 'sportstats_session_fixtures_v5_';
 const SESSION_CACHE_TTL_MS = 20 * 1000; // 20 segundos para mantener tiempo real en vivo
 
 function getSessionFixturesCache(dateStr: string): MatchFixture[] | null {
@@ -1403,4 +1350,42 @@ export async function fetchMatchLiveTelemetry(fixture: MatchFixture): Promise<{
     // ignore network error
   }
   return null;
+}
+
+/** Partidos de hoy ya terminados, para contar los pronósticos cumplidos del día. */
+export async function fetchFinishedToday(): Promise<MatchFixture[]> {
+  try {
+    const res = await fetch(`/api/finished-today?tz=${encodeURIComponent(getUserTimeZone())}`, { credentials: 'include' });
+    if (!res.ok) return [];
+    const json = await res.json();
+    if (!json.success || !Array.isArray(json.fixtures)) return [];
+    return json.fixtures
+      .map((f: unknown) => mapApiSportsFixture(f, json.date))
+      .filter(
+        (f: MatchFixture) =>
+          f.status === 'FINISHED' &&
+          f.currentScore &&
+          !isExcludedYouthOrAmateurLeague(f.league?.name, f.league?.country, f.homeTeam?.name, f.awayTeam?.name)
+      );
+  } catch {
+    return [];
+  }
+}
+
+const historyMemory = new Map<string, MatchHistory>();
+
+/** Enfrentamientos y últimos partidos reales. Devuelve null si la consulta falla. */
+export async function fetchMatchHistory(espnEventId: string): Promise<MatchHistory | null> {
+  const known = historyMemory.get(espnEventId);
+  if (known) return known;
+  try {
+    const res = await fetch(`/api/match-history?espnId=${encodeURIComponent(espnEventId)}`, { credentials: 'include' });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!json.success) return null;
+    historyMemory.set(espnEventId, json);
+    return json;
+  } catch {
+    return null;
+  }
 }

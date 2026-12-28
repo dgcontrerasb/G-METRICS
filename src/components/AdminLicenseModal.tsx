@@ -347,32 +347,32 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
         />
         <div
           onClick={(e) => e.stopPropagation()}
-          className="relative z-10 bg-[#161b22] border border-[#30363d] rounded-2xl w-full max-w-sm p-6 shadow-2xl text-center text-white animate-in zoom-in-95 duration-200"
+          className="relative z-10 bg-[#1f1d1a] border border-[#38342e] rounded-2xl w-full max-w-sm p-6 shadow-2xl text-center text-white animate-in zoom-in-95 duration-200"
         >
           <button
             onClick={handleCloseModal}
             type="button"
-            className="absolute top-3.5 right-3.5 w-7 h-7 rounded-full bg-[#0b0e14] hover:bg-[#21262d] text-[#8b949e] hover:text-white border border-[#30363d] flex items-center justify-center transition cursor-pointer"
+            className="absolute top-3.5 right-3.5 w-7 h-7 rounded-full bg-[#141311] hover:bg-[#2c2925] text-[#b0a798] hover:text-white border border-[#38342e] flex items-center justify-center transition cursor-pointer"
             title="Cerrar"
           >
             <X className="w-3.5 h-3.5" />
           </button>
 
-          <div className="w-11 h-11 rounded-xl bg-[#0b0e14] border border-[#30363d] flex items-center justify-center mx-auto mb-3">
-            <Lock className="w-5 h-5 text-[#d9b114]" />
+          <div className="w-11 h-11 rounded-xl bg-[#141311] border border-[#38342e] flex items-center justify-center mx-auto mb-3">
+            <Lock className="w-5 h-5 text-[#e2b95f]" />
           </div>
 
           <h3 className="text-base font-bold text-white tracking-tight mb-1">
             Acceso Restringido
           </h3>
-          <p className="text-xs text-[#8b949e] mb-5 leading-relaxed">
+          <p className="text-xs text-[#b0a798] mb-5 leading-relaxed">
             El Panel de Administración ahora utiliza verificación exclusiva por <span className="text-white font-semibold">Google OAuth</span>. Inicia sesión con tu cuenta de Google de administrador para continuar.
           </p>
 
           <button
             type="button"
             onClick={handleCloseModal}
-            className="w-full py-2.5 px-4 rounded-xl font-bold text-xs bg-[#d9b114] hover:bg-[#c29e10] text-[#0b0e14] transition shadow-xs cursor-pointer"
+            className="w-full py-2.5 px-4 rounded-xl font-bold text-xs bg-[#e2b95f] hover:bg-[#c29e10] text-[#141311] transition shadow-xs cursor-pointer"
           >
             Entendido
           </button>
@@ -389,18 +389,18 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
         onClick={handleCloseModal}
         className="fixed inset-0 bg-black/75 modal-backdrop-dim transition-opacity animate-in fade-in duration-150"
       />
-      <div className="relative z-10 bg-[#161b22] border border-[#30363d] rounded-2xl sm:rounded-3xl w-full max-w-4xl lg:max-w-5xl max-h-[95vh] sm:max-h-[92vh] flex flex-col shadow-2xl overflow-hidden text-white animate-in zoom-in-95 duration-200">
+      <div className="relative z-10 bg-[#1f1d1a] border border-[#38342e] rounded-2xl sm:rounded-3xl w-full max-w-4xl lg:max-w-5xl max-h-[95vh] sm:max-h-[92vh] flex flex-col shadow-2xl overflow-hidden text-white animate-in zoom-in-95 duration-200">
         {/* Top Header */}
-        <div className="p-3 sm:p-4 border-b border-[#30363d] flex items-center justify-between bg-[#0b0e14] shrink-0">
+        <div className="p-3 sm:p-4 border-b border-[#38342e] flex items-center justify-between bg-[#141311] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#161b22] border border-[#30363d] flex items-center justify-center shrink-0">
-              <Shield className="w-4 h-4 sm:w-5 sm:h-5 text-[#d9b114]" />
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#1f1d1a] border border-[#38342e] flex items-center justify-center shrink-0">
+              <Shield className="w-4 h-4 sm:w-5 sm:h-5 text-[#e2b95f]" />
             </div>
             <div className="min-w-0">
               <h2 className="text-xs sm:text-base font-bold text-white flex items-center gap-2 truncate">
                 <span>Panel de Administración · G METRICS</span>
               </h2>
-              <p className="text-[10px] sm:text-xs text-[#8b949e] font-mono truncate">
+              <p className="text-[10px] sm:text-xs text-[#b0a798] font-mono truncate">
                 Sesión Propietario · Modo Privado
               </p>
             </div>
@@ -416,7 +416,7 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
             </button>
             <button
               onClick={handleCloseModal}
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#0b0e14] hover:bg-[#21262d] text-[#8b949e] hover:text-white border border-[#30363d] flex items-center justify-center transition cursor-pointer shrink-0"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#141311] hover:bg-[#2c2925] text-[#b0a798] hover:text-white border border-[#38342e] flex items-center justify-center transition cursor-pointer shrink-0"
               title="Cerrar panel"
             >
               <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -427,16 +427,16 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
         {/* Authenticated Panel Content */}
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
           {/* Pinned Responsive Tabs Bar (Sin cortes, espacio amplio para todas las pestañas) */}
-          <div className="sticky top-0 z-20 border-b border-[#30363d] bg-[#0b0e14] px-3 sm:px-5 pt-1.5 pb-0 flex items-center gap-1 sm:gap-2 text-xs font-semibold overflow-x-auto scrollbar-thin shrink-0 pr-6">
+          <div className="sticky top-0 z-20 border-b border-[#38342e] bg-[#141311] px-3 sm:px-5 pt-1.5 pb-0 flex items-center gap-1 sm:gap-2 text-xs font-semibold overflow-x-auto scrollbar-thin shrink-0 pr-6">
             <button
               onClick={() => setActiveTab('USERS')}
               className={`px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer text-xs ${
                 activeTab === 'USERS'
-                  ? 'border-[#d9b114] text-white bg-[#161b22] font-bold shadow-2xs'
-                  : 'border-transparent text-[#8b949e] hover:text-white'
+                  ? 'border-[#e2b95f] text-white bg-[#1f1d1a] font-bold shadow-2xs'
+                  : 'border-transparent text-[#b0a798] hover:text-white'
               }`}
             >
-              <Users className="w-3.5 h-3.5 text-[#d9b114]" />
+              <Users className="w-3.5 h-3.5 text-[#e2b95f]" />
               <span>Usuarios ({appUsersList.length})</span>
             </button>
             <button
@@ -446,13 +446,13 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
               }}
               className={`px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer text-xs ${
                 activeTab === 'MONITOR'
-                  ? 'border-[#d9b114] text-white bg-[#161b22] font-bold shadow-2xs'
-                  : 'border-transparent text-[#8b949e] hover:text-white'
+                  ? 'border-[#e2b95f] text-white bg-[#1f1d1a] font-bold shadow-2xs'
+                  : 'border-transparent text-[#b0a798] hover:text-white'
               }`}
             >
-              <Database className="w-3.5 h-3.5 text-[#d9b114]" />
+              <Database className="w-3.5 h-3.5 text-[#e2b95f]" />
               <span>Monitor & API</span>
-              <span className="px-1.5 py-0.2 rounded-full bg-[#161b22] border border-[#30363d] text-[10px] font-bold text-[#00ff66] tabular-nums">
+              <span className="px-1.5 py-0.2 rounded-full bg-[#1f1d1a] border border-[#38342e] text-[10px] font-bold text-[#94c096] tabular-nums">
                 🟢 {serverTelemetry?.onlineNowCount ?? 1}
               </span>
             </button>
@@ -460,35 +460,35 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
               onClick={() => setActiveTab('AUDIT')}
               className={`px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer text-xs ${
                 activeTab === 'AUDIT'
-                  ? 'border-[#d9b114] text-white bg-[#161b22] font-bold shadow-2xs'
-                  : 'border-transparent text-[#8b949e] hover:text-white'
+                  ? 'border-[#e2b95f] text-white bg-[#1f1d1a] font-bold shadow-2xs'
+                  : 'border-transparent text-[#b0a798] hover:text-white'
               }`}
             >
-              <BarChart2 className="w-3.5 h-3.5 text-[#d9b114]" />
+              <BarChart2 className="w-3.5 h-3.5 text-[#e2b95f]" />
               <span>Eficiencia (+EV)</span>
             </button>
             <button
               onClick={() => setActiveTab('BACKTESTING')}
               className={`px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer text-xs ${
                 activeTab === 'BACKTESTING'
-                  ? 'border-[#d9b114] text-white bg-[#161b22] font-bold shadow-2xs'
-                  : 'border-transparent text-[#8b949e] hover:text-white'
+                  ? 'border-[#e2b95f] text-white bg-[#1f1d1a] font-bold shadow-2xs'
+                  : 'border-transparent text-[#b0a798] hover:text-white'
               }`}
             >
-              <BarChart2 className="w-3.5 h-3.5 text-[#00ff66]" />
+              <BarChart2 className="w-3.5 h-3.5 text-[#94c096]" />
               <span>Backtesting</span>
             </button>
             <button
               onClick={() => setActiveTab('PARLAYS_BETA')}
               className={`px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer text-xs ${
                 activeTab === 'PARLAYS_BETA'
-                  ? 'border-[#d9b114] text-[#d9b114] bg-[#161b22] font-extrabold shadow-2xs'
-                  : 'border-transparent text-[#8b949e] hover:text-white'
+                  ? 'border-[#e2b95f] text-[#e2b95f] bg-[#1f1d1a] font-extrabold shadow-2xs'
+                  : 'border-transparent text-[#b0a798] hover:text-white'
               }`}
             >
-              <Ticket className="w-3.5 h-3.5 text-[#d9b114]" />
+              <Ticket className="w-3.5 h-3.5 text-[#e2b95f]" />
               <span>Parlays (Beta)</span>
-              <span className="px-1.5 py-0.2 rounded-full bg-[#d9b114] text-[#0b0e14] font-mono text-[9px] font-black uppercase">
+              <span className="px-1.5 py-0.2 rounded-full bg-[#e2b95f] text-[#141311] font-mono text-[9px] font-black uppercase">
                 BETA
               </span>
             </button>
@@ -496,28 +496,28 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
               onClick={() => setActiveTab('FEEDBACK')}
               className={`px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer text-xs ${
                 activeTab === 'FEEDBACK'
-                  ? 'border-[#d9b114] text-white bg-[#161b22] font-bold shadow-2xs'
-                  : 'border-transparent text-[#8b949e] hover:text-white'
+                  ? 'border-[#e2b95f] text-white bg-[#1f1d1a] font-bold shadow-2xs'
+                  : 'border-transparent text-[#b0a798] hover:text-white'
               }`}
             >
-              <Star className="w-3.5 h-3.5 text-[#d9b114] fill-[#d9b114]" />
+              <Star className="w-3.5 h-3.5 text-[#e2b95f] fill-[#e2b95f]" />
               <span>Feedback</span>
             </button>
             <button
               onClick={() => setActiveTab('CONFIG')}
               className={`px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer text-xs mr-2 ${
                 activeTab === 'CONFIG'
-                  ? 'border-[#d9b114] text-white bg-[#161b22] font-bold shadow-2xs'
-                  : 'border-transparent text-[#8b949e] hover:text-white'
+                  ? 'border-[#e2b95f] text-white bg-[#1f1d1a] font-bold shadow-2xs'
+                  : 'border-transparent text-[#b0a798] hover:text-white'
               }`}
             >
-              <Shield className="w-3.5 h-3.5 text-[#d9b114]" />
+              <Shield className="w-3.5 h-3.5 text-[#e2b95f]" />
               <span>Seguridad & PIN</span>
             </button>
           </div>
 
           {/* Tab Content Body (Scrollable independently) */}
-          <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4 bg-[#0b0e14]/50 text-white">
+          <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4 bg-[#141311]/50 text-white">
             {/* TAB 0: SUPABASE USERS */}
             {activeTab === 'USERS' && (
               <AdminUsersTab

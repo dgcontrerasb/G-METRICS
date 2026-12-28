@@ -569,7 +569,7 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
     threePointLine,
     over3PMProb,
     under3PMProb,
-    topShooterName: sanitizePlayerName(topShooter?.name, homeTeam.name, 1, false),
+    topShooterName: sanitizePlayerName(topShooter?.name, homeTeam.name) || homeTeam.shortName,
     topShooter3PM: topShooter?.projected3pm || 2.8
   };
 
@@ -582,9 +582,14 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
     ? `Duelo de ritmos: ${fasterTeam} buscará transición rápida (${Math.max(homeTeam.pace, awayTeam.pace)} posesiones), mientras que ${slowerTeam} intentará frenar el tempo en media cancha.`
     : `Ritmo emparejado: Ambos conjuntos promedian ~${expectedPace} posesiones por 48 minutos, favoreciendo posesiones ordenadas de media cancha.`;
 
-  const starHome = sanitizePlayerName(homeTeam.keyPlayers?.[0]?.name, homeTeam.name, 0, false);
-  const starAway = sanitizePlayerName(awayTeam.keyPlayers?.[0]?.name, awayTeam.name, 0, false);
-  const keyMatchup = `Emparejamiento estelar: ${starHome} (${homeTeam.shortName}) vs ${starAway} (${awayTeam.shortName}).`;
+  const starHome = sanitizePlayerName(homeTeam.keyPlayers?.[0]?.name, homeTeam.name);
+  const starAway = sanitizePlayerName(awayTeam.keyPlayers?.[0]?.name, awayTeam.name);
+  // Fuera de la NBA no hay jugadores reales: el "jugador clave" es el propio equipo
+  const hasRealStars =
+    starHome && starAway && starHome !== homeTeam.shortName && starAway !== awayTeam.shortName;
+  const keyMatchup = hasRealStars
+    ? `Emparejamiento estelar: ${starHome} (${homeTeam.shortName}) vs ${starAway} (${awayTeam.shortName}).`
+    : '';
 
   // 7. Cuotas Reales Pre-Partido & Validación Anti-+EV Ficticio (Guardrail Coherencia)
   const fairOddsHome = Math.max(1.05, Math.min(12.0, Math.round((100 / Math.max(8, pHomeWin)) * 100) / 100));

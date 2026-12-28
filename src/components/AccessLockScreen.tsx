@@ -772,25 +772,25 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
       return (
         <div className="px-5 sm:px-8 lg:px-10 py-4 sm:py-5 flex flex-col justify-between gap-2.5 min-w-0">
           <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.18em]">
-            <span className="text-[#d9b114] font-semibold truncate">{eyebrow}</span>
-            <span className="shrink-0 text-[#8b949e]">
+            <span className="text-[#e2b95f] font-semibold truncate">{eyebrow}</span>
+            <span className="shrink-0 text-[#b0a798]">
               {isLoadingDock ? 'SINCRONIZANDO' : 'EN ESPERA'}
             </span>
           </div>
           <div className="py-2 flex items-center min-w-0">
-            <span className="text-[13px] font-medium text-[#8b949e] truncate">
+            <span className="text-[13px] font-medium text-[#b0a798] truncate">
               {isLoadingDock
                 ? 'Cargando cartelera oficial en vivo...'
                 : 'Sin partidos oficiales activos en esta jornada'}
             </span>
           </div>
           <div className="flex items-center justify-between gap-3 text-xs min-w-0">
-            <span className="text-[#8b949e]/80 truncate">
+            <span className="text-[#b0a798]/80 truncate">
               {isLoadingDock
                 ? 'Consultando cuotas y proyecciones reales'
                 : 'Ingresa para explorar los próximos 5 días'}
             </span>
-            <span className="font-mono text-[11px] text-[#d9b114] shrink-0">Datos reales</span>
+            <span className="font-mono text-[11px] text-[#e2b95f] shrink-0">Datos reales</span>
           </div>
         </div>
       );
@@ -805,17 +805,17 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
     const barLabel = duel.livePossession ? 'Posesión en vivo' : 'Dominio proyectado';
 
     return (
-      <div className="px-5 sm:px-8 lg:px-10 py-4 sm:py-5 flex flex-col justify-between gap-3 min-w-0 bg-gradient-to-b from-[#161b22]/35 to-transparent">
+      <div className="px-5 sm:px-8 lg:px-10 py-4 sm:py-5 flex flex-col justify-between gap-3 min-w-0 bg-gradient-to-b from-[#1f1d1a]/35 to-transparent">
         {/* Fila 1: Etiqueta deportiva + liga + estado */}
         <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.16em]">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[#d9b114] font-bold shrink-0">{eyebrow}</span>
-            <span className="text-[#30363d]" aria-hidden="true">·</span>
-            <span className="text-[#8b949e] truncate">{duel.league}</span>
+            <span className="text-[#e2b95f] font-bold shrink-0">{eyebrow}</span>
+            <span className="text-[#38342e]" aria-hidden="true">·</span>
+            <span className="text-[#b0a798] truncate">{duel.league}</span>
           </div>
           <span
             className={`shrink-0 font-bold inline-flex items-center gap-1.5 ${
-              duel.isLive ? 'text-rose-400' : 'text-[#8b949e]'
+              duel.isLive ? 'text-rose-400' : 'text-[#b0a798]'
             }`}
           >
             {duel.isLive && <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />}
@@ -836,7 +836,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                 className="w-8 h-8 sm:w-9 sm:h-9 object-contain shrink-0 drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
               />
             ) : (
-              <span className="w-8 h-8 rounded-full bg-[#161b22] border border-[#30363d] text-[10px] font-mono text-[#8b949e] flex items-center justify-center shrink-0">
+              <span className="w-8 h-8 rounded-full bg-[#1f1d1a] border border-[#38342e] text-[10px] font-mono text-[#b0a798] flex items-center justify-center shrink-0">
                 {duel.homeTeam.shortName.slice(0, 2)}
               </span>
             )}
@@ -845,7 +845,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                 {duel.homeTeam.name || duel.homeTeam.shortName}
               </span>
               {(duel.homeTeam.formation || duel.homeTeam.metaTag) && (
-                <span className="font-mono text-[10px] text-[#8b949e] tracking-wider block mt-0.5 truncate">
+                <span className="font-mono text-[10px] text-[#b0a798] tracking-wider block mt-0.5 truncate">
                   {duel.homeTeam.formation
                     ? `Form. ${duel.homeTeam.formation}`
                     : duel.homeTeam.metaTag}
@@ -855,13 +855,13 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
           </div>
 
           {/* Marcador Central / VS */}
-          <div className="px-2.5 py-1 rounded-lg bg-[#0b0e14] border border-[#30363d]/80 font-mono text-xs sm:text-sm font-black tracking-tight tabular-nums text-center shrink-0">
+          <div className="px-2.5 py-1 rounded-lg bg-[#141311] border border-[#38342e]/80 font-mono text-xs sm:text-sm font-black tracking-tight tabular-nums text-center shrink-0">
             {showScore ? (
               <span className={duel.isLive ? 'text-rose-400' : 'text-white'}>
                 {duel.homeTeam.score ?? 0} - {duel.awayTeam.score ?? 0}
               </span>
             ) : (
-              <span className="text-[#8b949e] text-[11px] font-semibold">VS</span>
+              <span className="text-[#b0a798] text-[11px] font-semibold">VS</span>
             )}
           </div>
 
@@ -872,7 +872,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                 {duel.awayTeam.name || duel.awayTeam.shortName}
               </span>
               {(duel.awayTeam.formation || duel.awayTeam.metaTag) && (
-                <span className="font-mono text-[10px] text-[#8b949e] tracking-wider block mt-0.5 truncate">
+                <span className="font-mono text-[10px] text-[#b0a798] tracking-wider block mt-0.5 truncate">
                   {duel.awayTeam.formation
                     ? `Form. ${duel.awayTeam.formation}`
                     : duel.awayTeam.metaTag}
@@ -888,7 +888,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                 className="w-8 h-8 sm:w-9 sm:h-9 object-contain shrink-0 drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
               />
             ) : (
-              <span className="w-8 h-8 rounded-full bg-[#161b22] border border-[#30363d] text-[10px] font-mono text-[#8b949e] flex items-center justify-center shrink-0">
+              <span className="w-8 h-8 rounded-full bg-[#1f1d1a] border border-[#38342e] text-[10px] font-mono text-[#b0a798] flex items-center justify-center shrink-0">
                 {duel.awayTeam.shortName.slice(0, 2)}
               </span>
             )}
@@ -900,18 +900,18 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
               <span className="text-white font-semibold">{barValues.home}%</span>
-              <span className="text-[#8b949e] uppercase tracking-[0.14em] text-[9.5px]">
+              <span className="text-[#b0a798] uppercase tracking-[0.14em] text-[9.5px]">
                 {barLabel}
               </span>
-              <span className="text-[#8b949e] font-semibold">{barValues.away}%</span>
+              <span className="text-[#b0a798] font-semibold">{barValues.away}%</span>
             </div>
             <div className="h-1 w-full rounded-full bg-[#1e242e] overflow-hidden flex">
               <div
-                className="h-full bg-[#d9b114] transition-all duration-300"
+                className="h-full bg-[#e2b95f] transition-all duration-300"
                 style={{ width: `${Math.max(8, Math.min(92, barValues.home))}%` }}
               />
               <div
-                className="h-full bg-[#484f58]"
+                className="h-full bg-[#5b544a]"
                 style={{ width: `${Math.max(8, Math.min(92, barValues.away))}%` }}
               />
             </div>
@@ -920,12 +920,12 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
 
         {/* Fila 4: Pick destacado + Cuota + Cápsula de Certeza */}
         <div className="flex items-center justify-between gap-3 pt-0.5 text-xs min-w-0">
-          <span className="text-[#d9b114] font-semibold truncate">
+          <span className="text-[#e2b95f] font-semibold truncate">
             {duel.topPick.label}
           </span>
           <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
-            <span className="text-[11px] text-[#8b949e]">@{duel.topPick.odd.toFixed(2)}</span>
-            <span className="px-2 py-0.5 rounded-full bg-[#00ff66]/12 border border-[#00ff66]/35 text-[#00ff66] font-bold text-[11px]">
+            <span className="text-[11px] text-[#b0a798]">@{duel.topPick.odd.toFixed(2)}</span>
+            <span className="px-2 py-0.5 rounded-full bg-[#94c096]/12 border border-[#94c096]/35 text-[#94c096] font-bold text-[11px]">
               {Math.round(duel.topPick.certainty)}%
             </span>
           </div>
@@ -936,10 +936,10 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
 
   return (
     <div
-      className="min-h-[100dvh] w-full bg-[#0b0e14] flex flex-col justify-between relative overflow-y-auto text-white font-sans select-none"
+      className="min-h-[100dvh] w-full bg-[#141311] flex flex-col justify-between relative overflow-y-auto text-white font-sans select-none"
       style={{
         backgroundImage:
-          'radial-gradient(640px 320px at 50% 42%, rgba(217, 177, 20, 0.085) 0%, rgba(11, 14, 20, 0) 72%)'
+          'radial-gradient(640px 320px at 50% 42%, rgba(226,185,95, 0.085) 0%, rgba(11, 14, 20, 0) 72%)'
       }}
     >
       {/* ================= BARRA SUPERIOR LIMPIA (SIN CAJAS NI CÁPSULAS) ================= */}
@@ -955,14 +955,14 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
             <span className="gmetrics-brand-title text-base sm:text-xl leading-none block whitespace-nowrap text-white">
               G METRICS
             </span>
-            <span className="text-[7px] sm:text-[8px] font-extrabold uppercase tracking-[0.14em] text-[#d9b114] block whitespace-nowrap leading-none mt-1">
+            <span className="text-[7px] sm:text-[8px] font-extrabold uppercase tracking-[0.14em] text-[#e2b95f] block whitespace-nowrap leading-none mt-1">
               LA CIENCIA DETRÁS DE LA VICTORIA
             </span>
           </div>
         </div>
 
         {/* Navegación limpia de texto plano */}
-        <nav className="flex items-center gap-4 sm:gap-6 text-xs font-medium text-[#8b949e]">
+        <nav className="flex items-center gap-4 sm:gap-6 text-xs font-medium text-[#b0a798]">
           <button
             type="button"
             onClick={toggleTheme}
@@ -973,7 +973,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
             {isLight ? (
               <Moon className="w-3.5 h-3.5 text-[#475569]" strokeWidth={2} />
             ) : (
-              <Sun className="w-3.5 h-3.5 text-[#d9b114]" strokeWidth={2} />
+              <Sun className="w-3.5 h-3.5 text-[#e2b95f]" strokeWidth={2} />
             )}
             <span className="hidden sm:inline">{isLight ? 'Oscuro' : 'Claro'}</span>
           </button>
@@ -991,11 +991,11 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
           >
             Glosario
           </button>
-          <span className="hidden sm:inline text-[#21262d]" aria-hidden="true">|</span>
+          <span className="hidden sm:inline text-[#2c2925]" aria-hidden="true">|</span>
           <button
             type="button"
             onClick={() => onOpenGuide?.('LEGAL')}
-            className="font-mono text-[11px] text-[#8b949e] hover:text-white transition-colors cursor-pointer"
+            className="font-mono text-[11px] text-[#b0a798] hover:text-white transition-colors cursor-pointer"
           >
             +18 Legal
           </button>
@@ -1007,16 +1007,16 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
         <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
           {/* COLUMNA IZQUIERDA: Propuesta de Valor + Acceso Google (100% visible arriba en móvil) */}
           <div className="lg:col-span-5 flex flex-col items-center lg:items-start text-center lg:text-left min-h-[76dvh] lg:min-h-0 justify-center">
-            <p className="font-mono text-[10.5px] sm:text-[11px] uppercase tracking-[0.28em] text-[#d9b114]/90 mb-3">
+            <p className="font-mono text-[10.5px] sm:text-[11px] uppercase tracking-[0.28em] text-[#e2b95f]/90 mb-3">
               Software Cuantitativo · Fútbol &amp; NBA
             </p>
 
             <h1 className="text-4xl sm:text-5xl lg:text-[44px] xl:text-[50px] font-semibold tracking-tighter leading-[1.06] text-white">
               La ventaja matemática
-              <span className="block text-[#d9b114] mt-1">antes del pitazo inicial.</span>
+              <span className="block text-[#e2b95f] mt-1">antes del pitazo inicial.</span>
             </h1>
 
-            <p className="mt-3.5 text-sm sm:text-[15px] text-[#8b949e] max-w-md leading-relaxed font-normal">
+            <p className="mt-3.5 text-sm sm:text-[15px] text-[#b0a798] max-w-md leading-relaxed font-normal">
               Proyecciones probabilísticas auditadas en tiempo real. Sin ruido, sin corazonadas y sin sesgo humano.
             </p>
 
@@ -1026,7 +1026,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                 type="button"
                 onClick={handleContinueWithGoogle}
                 disabled={googleLoading}
-                className="group relative inline-flex items-center justify-center gap-3.5 px-7 py-3.5 rounded-lg bg-white hover:bg-[#f4f5f7] active:scale-[0.99] text-[#0b0e14] font-semibold text-sm sm:text-[15px] tracking-tight transition-all duration-200 shadow-[0_10px_30px_-8px_rgba(0,0,0,0.65),0_0_0_1px_rgba(255,255,255,0.12)] hover:shadow-[0_14px_36px_-8px_rgba(217,177,20,0.28),0_0_0_1px_rgba(217,177,20,0.6)] cursor-pointer disabled:opacity-65 w-full sm:w-auto sm:min-w-[290px]"
+                className="group relative inline-flex items-center justify-center gap-3.5 px-7 py-3.5 rounded-lg bg-white hover:bg-[#f4f5f7] active:scale-[0.99] text-[#141311] font-semibold text-sm sm:text-[15px] tracking-tight transition-all duration-200 shadow-[0_10px_30px_-8px_rgba(0,0,0,0.65),0_0_0_1px_rgba(255,255,255,0.12)] hover:shadow-[0_14px_36px_-8px_rgba(226,185,95,0.28),0_0_0_1px_rgba(226,185,95,0.6)] cursor-pointer disabled:opacity-65 w-full sm:w-auto sm:min-w-[290px]"
               >
                 <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -1048,13 +1048,13 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                 </svg>
                 <span>{googleLoading ? 'Conectando con Google...' : 'Continuar con Google'}</span>
                 <ArrowRight
-                  className="w-4 h-4 text-[#6b7280] group-hover:text-[#0b0e14] group-hover:translate-x-0.5 transition-all shrink-0"
+                  className="w-4 h-4 text-[#6b7280] group-hover:text-[#141311] group-hover:translate-x-0.5 transition-all shrink-0"
                   strokeWidth={2}
                 />
               </button>
 
               {/* Aceptación legal: SIEMPRE desmarcada por defecto */}
-              <label className="flex items-center justify-center lg:justify-start gap-2.5 text-xs text-[#8b949e] cursor-pointer select-none">
+              <label className="flex items-center justify-center lg:justify-start gap-2.5 text-xs text-[#b0a798] cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={acceptedLegal}
@@ -1063,7 +1063,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                     setAcceptedLegal(val);
                     if (val && authError) setAuthError(null);
                   }}
-                  className="w-3.5 h-3.5 rounded border border-[#30363d] bg-[#0b0e14] accent-[#d9b114] cursor-pointer"
+                  className="w-3.5 h-3.5 rounded border border-[#38342e] bg-[#141311] accent-[#e2b95f] cursor-pointer"
                 />
                 <span>
                   Acepto{' '}
@@ -1074,7 +1074,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                       e.stopPropagation();
                       onOpenGuide?.('LEGAL');
                     }}
-                    className="text-white underline underline-offset-4 decoration-[#30363d] hover:decoration-[#d9b114] hover:text-[#d9b114] transition-colors cursor-pointer"
+                    className="text-white underline underline-offset-4 decoration-[#38342e] hover:decoration-[#e2b95f] hover:text-[#e2b95f] transition-colors cursor-pointer"
                   >
                     Términos, Cookies y +18
                   </button>
@@ -1095,12 +1095,12 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenGuide?.('AUDIT')}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#d9b114] hover:text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#e2b95f] hover:text-white transition-colors cursor-pointer"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" strokeWidth={2} />
                   <span>Ver resultados y estadísticas de los últimos 7 días →</span>
                 </button>
-                <div className="flex items-center gap-1 text-[10px] font-mono uppercase tracking-[0.18em] text-[#6e7681]">
+                <div className="flex items-center gap-1 text-[10px] font-mono uppercase tracking-[0.18em] text-[#8f8778]">
                   <span>Desliza para conocer la plataforma</span>
                   <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />
                 </div>
@@ -1114,10 +1114,10 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
             <ScrollFadeReveal delayMs={40} className="w-full min-w-0">
               <div className="flex items-center justify-between gap-3 mb-3.5">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="font-mono text-[10.5px] uppercase tracking-[0.22em] text-[#8b949e]">
+                  <span className="font-mono text-[10.5px] uppercase tracking-[0.22em] text-[#b0a798]">
                     Ventajas de la plataforma
                   </span>
-                  <span className="font-mono text-[10.5px] text-[#d9b114] tabular-nums">
+                  <span className="font-mono text-[10.5px] text-[#e2b95f] tabular-nums">
                     {String(activeFeatureIdx + 1).padStart(2, '0')} / {String(LANDING_FEATURES.length).padStart(2, '0')}
                   </span>
                 </div>
@@ -1128,7 +1128,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                     type="button"
                     onClick={() => scrollFeatureDeck(-1)}
                     aria-label="Ventaja anterior"
-                    className="w-8 h-8 rounded-full border border-[#30363d] hover:border-[#d9b114]/70 text-[#8b949e] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-8 h-8 rounded-full border border-[#38342e] hover:border-[#e2b95f]/70 text-[#b0a798] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <ChevronLeft className="w-4 h-4" strokeWidth={2} />
                   </button>
@@ -1136,7 +1136,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                     type="button"
                     onClick={() => scrollFeatureDeck(1)}
                     aria-label="Siguiente ventaja"
-                    className="w-8 h-8 rounded-full border border-[#30363d] hover:border-[#d9b114]/70 text-[#8b949e] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-8 h-8 rounded-full border border-[#38342e] hover:border-[#e2b95f]/70 text-[#b0a798] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <ChevronRight className="w-4 h-4" strokeWidth={2} />
                   </button>
@@ -1160,7 +1160,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                       >
                         <div className="flex items-center gap-3">
                           <div className="w-8 h-8 rounded-xl bg-[var(--brand-gold-subtle)] border border-[var(--brand-gold-border)] flex items-center justify-center shrink-0">
-                            <Icon className="w-4 h-4 text-[#d9b114]" strokeWidth={2} />
+                            <Icon className="w-4 h-4 text-[#e2b95f]" strokeWidth={2} />
                           </div>
                           <h2 className="text-sm sm:text-[15px] font-bold text-[var(--text-primary)] tracking-tight leading-snug">
                             {feat.title}
@@ -1191,8 +1191,8 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                     }}
                     className={`h-1 rounded-full transition-all cursor-pointer ${
                       idx === activeFeatureIdx
-                        ? 'w-7 bg-[#d9b114]'
-                        : 'w-2 bg-[#30363d] hover:bg-[#484f58]'
+                        ? 'w-7 bg-[#e2b95f]'
+                        : 'w-2 bg-[#38342e] hover:bg-[#5b544a]'
                     }`}
                   />
                 ))}
@@ -1204,17 +1204,17 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
               <div className="pt-5 border-t border-[#1e242e] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex items-center gap-2.5 flex-wrap">
-                    <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-[0.2em] text-[#d9b114] font-semibold">
+                    <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-[0.2em] text-[#e2b95f] font-semibold">
                       <ShieldCheck className="w-3.5 h-3.5" strokeWidth={2} />
                       <span>Histórico Semanal · SEM {weekInfo.weekNo}</span>
                     </span>
-                    <span className="text-[10.5px] font-mono text-[#00ff66]">
+                    <span className="text-[10.5px] font-mono text-[#94c096]">
                       · Abierto sin registro
                     </span>
                   </div>
 
                   <div className="flex items-baseline gap-3 flex-wrap">
-                    <span className="font-mono text-3xl sm:text-4xl font-black text-[#00ff66] leading-none tabular-nums">
+                    <span className="font-mono text-3xl sm:text-4xl font-black text-[#94c096] leading-none tabular-nums">
                       {auditSummary.totalPicksAudited > 0 ? `${auditSummary.globalAccuracy}%` : '—'}
                     </span>
                     <span className="text-xs sm:text-sm font-medium text-white">
@@ -1223,7 +1223,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                         : 'Resultados verificados de Fútbol y NBA'}
                     </span>
                   </div>
-                  <p className="text-[11px] sm:text-xs text-[#8b949e]">
+                  <p className="text-[11px] sm:text-xs text-[#b0a798]">
                     Revisa marcadores, estadísticas reales y minuto a minuto de los últimos 7 días.
                   </p>
                 </div>
@@ -1231,7 +1231,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenGuide?.('AUDIT')}
-                  className="inline-flex items-center gap-2 text-xs sm:text-[13px] font-bold text-[#d9b114] hover:text-white transition-colors cursor-pointer shrink-0 group self-start sm:self-end pb-1 border-b border-[#d9b114]/50 hover:border-white"
+                  className="inline-flex items-center gap-2 text-xs sm:text-[13px] font-bold text-[#e2b95f] hover:text-white transition-colors cursor-pointer shrink-0 group self-start sm:self-end pb-1 border-b border-[#e2b95f]/50 hover:border-white"
                 >
                   <span>Ver resultados y stats</span>
                   <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" strokeWidth={2} />
@@ -1258,7 +1258,7 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
 
           {/* Pie legal ultra-discreto en 1 línea */}
           <footer className="w-full border-t border-[#1e242e]/60 px-6 py-2 text-center">
-            <p className="text-[10px] text-[#8b949e] leading-none">
+            <p className="text-[10px] text-[#b0a798] leading-none">
               <span className="font-bold text-white">+18</span> ·{' '}
               <span className="gmetrics-brand-title text-[10px] text-white">G METRICS</span> es software de
               análisis estadístico deportivo. No somos casa de apuestas ni captamos fondos.
@@ -1269,14 +1269,14 @@ export const AccessLockScreen: React.FC<AccessLockScreenProps> = ({
 
       {/* Overlay Unificado G METRICS durante conexión con Google OAuth */}
       {googleLoading && (
-        <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-[#0b0e14] transition-opacity duration-300 select-none">
+        <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-[#141311] transition-opacity duration-300 select-none">
           <img
             src="/icon.png?v=4"
             alt="G METRICS"
-            className="w-[72px] h-[72px] object-contain mb-3.5 drop-shadow-[0_0_18px_rgba(217,177,20,0.45)]"
+            className="w-[72px] h-[72px] object-contain mb-3.5 drop-shadow-[0_0_18px_rgba(226,185,95,0.45)]"
           />
           <div className="gmetrics-dark-pulse">G METRICS</div>
-          <p className="mt-2.5 text-xs text-[#8b949e] font-medium tracking-wide text-center px-6">
+          <p className="mt-2.5 text-xs text-[#b0a798] font-medium tracking-wide text-center px-6">
             Verificando credenciales de acceso seguro...
           </p>
         </div>

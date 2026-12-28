@@ -160,14 +160,14 @@ export const AdminFeedbackTab: React.FC = () => {
   return (
     <div className="space-y-3 font-sans text-white">
       {/* 1. Resumen KPI del Buzón Privado de Calificaciones */}
-      <div className="p-3.5 rounded-2xl bg-[#0b0e14] border border-[#30363d] space-y-2.5">
+      <div className="p-3.5 rounded-2xl bg-[#141311] border border-[#38342e] space-y-2.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-[#d9b114] border border-amber-500/30">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-[#e2b95f] border border-amber-500/30">
                 ⭐ Exclusivo Administrador
               </span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#161b22] text-[#8b949e] border border-[#30363d]">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#1f1d1a] text-[#b0a798] border border-[#38342e]">
                 ⚡ Persistente en BD (&lt;10 KB)
               </span>
             </div>
@@ -180,7 +180,7 @@ export const AdminFeedbackTab: React.FC = () => {
             <button
               type="button"
               onClick={loadFeedback}
-              className="px-2.5 py-1.5 rounded-xl bg-[#161b22] hover:bg-[#21262d] text-[#8b949e] hover:text-white border border-[#30363d] text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+              className="px-2.5 py-1.5 rounded-xl bg-[#1f1d1a] hover:bg-[#2c2925] text-[#b0a798] hover:text-white border border-[#38342e] text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
               <span>Actualizar</span>
@@ -200,7 +200,7 @@ export const AdminFeedbackTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setConfirmClearAll(false)}
-                    className="px-2 py-0.5 rounded bg-[#161b22] text-[#8b949e] hover:text-white border border-[#30363d] text-xs font-bold cursor-pointer"
+                    className="px-2 py-0.5 rounded bg-[#1f1d1a] text-[#b0a798] hover:text-white border border-[#38342e] text-xs font-bold cursor-pointer"
                   >
                     ✕
                   </button>
@@ -209,7 +209,7 @@ export const AdminFeedbackTab: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setConfirmClearAll(true)}
-                  className="px-2.5 py-1.5 rounded-xl bg-[#161b22] hover:bg-rose-500/20 text-[#8b949e] hover:text-rose-400 border border-[#30363d] text-xs font-medium transition cursor-pointer flex items-center gap-1"
+                  className="px-2.5 py-1.5 rounded-xl bg-[#1f1d1a] hover:bg-rose-500/20 text-[#b0a798] hover:text-rose-400 border border-[#38342e] text-xs font-medium transition cursor-pointer flex items-center gap-1"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Limpiar</span>
@@ -221,22 +221,22 @@ export const AdminFeedbackTab: React.FC = () => {
 
         {/* 3 Tarjetas de Resumen */}
         <div className="grid grid-cols-3 gap-2">
-          <div className="p-2.5 rounded-xl bg-[#161b22] border border-[#30363d] text-xs">
-            <span className="text-[#8b949e] block text-[10px] uppercase font-semibold">Promedio Global</span>
-            <span className="text-base font-bold font-mono text-[#d9b114] flex items-center gap-1 mt-0.5">
+          <div className="p-2.5 rounded-xl bg-[#1f1d1a] border border-[#38342e] text-xs">
+            <span className="text-[#b0a798] block text-[10px] uppercase font-semibold">Promedio Global</span>
+            <span className="text-base font-bold font-mono text-[#e2b95f] flex items-center gap-1 mt-0.5">
               <span>{stats.avg}</span>
-              <Star className="w-3.5 h-3.5 text-[#d9b114] fill-[#d9b114]" />
+              <Star className="w-3.5 h-3.5 text-[#e2b95f] fill-[#e2b95f]" />
             </span>
           </div>
-          <div className="p-2.5 rounded-xl bg-[#161b22] border border-[#30363d] text-xs">
-            <span className="text-[#8b949e] block text-[10px] uppercase font-semibold">Total Reseñas</span>
+          <div className="p-2.5 rounded-xl bg-[#1f1d1a] border border-[#38342e] text-xs">
+            <span className="text-[#b0a798] block text-[10px] uppercase font-semibold">Total Reseñas</span>
             <span className="text-base font-bold font-mono text-white mt-0.5 block">
               {stats.total}
             </span>
           </div>
-          <div className="p-2.5 rounded-xl bg-[#161b22] border border-[#30363d] text-xs">
-            <span className="text-[#00ff66] block text-[10px] uppercase font-semibold">5 Estrellas</span>
-            <span className="text-base font-bold font-mono text-[#00ff66] mt-0.5 block">
+          <div className="p-2.5 rounded-xl bg-[#1f1d1a] border border-[#38342e] text-xs">
+            <span className="text-[#94c096] block text-[10px] uppercase font-semibold">5 Estrellas</span>
+            <span className="text-base font-bold font-mono text-[#94c096] mt-0.5 block">
               {stats.fiveStarPct}% ({stats.fiveStars})
             </span>
           </div>
@@ -244,14 +244,14 @@ export const AdminFeedbackTab: React.FC = () => {
       </div>
 
       {/* 2. Filtro por Estrellas */}
-      <div className="flex items-center gap-1 flex-wrap bg-[#0b0e14] p-1 rounded-xl border border-[#30363d] text-xs">
+      <div className="flex items-center gap-1 flex-wrap bg-[#141311] p-1 rounded-xl border border-[#38342e] text-xs">
         <button
           type="button"
           onClick={() => setSelectedStarFilter('ALL')}
           className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer ${
             selectedStarFilter === 'ALL'
-              ? 'bg-[#161b22] text-white border border-[#d9b114]/50 shadow-2xs'
-              : 'text-[#8b949e] hover:text-white'
+              ? 'bg-[#1f1d1a] text-white border border-[#e2b95f]/50 shadow-2xs'
+              : 'text-[#b0a798] hover:text-white'
           }`}
         >
           Todas ({items.length})
@@ -265,8 +265,8 @@ export const AdminFeedbackTab: React.FC = () => {
               onClick={() => setSelectedStarFilter(st)}
               className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
                 selectedStarFilter === st
-                  ? 'bg-[#161b22] text-[#d9b114] border border-[#d9b114]/50 shadow-2xs'
-                  : 'text-[#8b949e] hover:text-white'
+                  ? 'bg-[#1f1d1a] text-[#e2b95f] border border-[#e2b95f]/50 shadow-2xs'
+                  : 'text-[#b0a798] hover:text-white'
               }`}
             >
               {st} ⭐ ({count})
@@ -277,16 +277,16 @@ export const AdminFeedbackTab: React.FC = () => {
 
       {/* 3. Lista de Comentarios y Calificaciones */}
       {isLoading ? (
-        <div className="p-6 rounded-2xl bg-[#0b0e14] border border-[#30363d] text-center text-xs text-[#8b949e]">
+        <div className="p-6 rounded-2xl bg-[#141311] border border-[#38342e] text-center text-xs text-[#b0a798]">
           Cargando comentarios de usuarios...
         </div>
       ) : filteredItems.length === 0 ? (
-        <div className="p-6 rounded-2xl bg-[#0b0e14] border border-[#30363d] text-center space-y-1">
-          <Star className="w-6 h-6 text-[#8b949e] mx-auto" />
+        <div className="p-6 rounded-2xl bg-[#141311] border border-[#38342e] text-center space-y-1">
+          <Star className="w-6 h-6 text-[#b0a798] mx-auto" />
           <p className="text-xs font-bold text-white">
             Aún no hay calificaciones registradas en esta vista.
           </p>
-          <p className="text-[11px] text-[#8b949e]">
+          <p className="text-[11px] text-[#b0a798]">
             Cuando un usuario envíe su calificación desde la notificación o el botón &quot;⭐ Calificar&quot; del pie de página, aparecerá aquí.
           </p>
         </div>
@@ -295,7 +295,7 @@ export const AdminFeedbackTab: React.FC = () => {
           {filteredItems.map((item) => (
             <div
               key={item.id}
-              className="p-3 rounded-2xl bg-[#161b22] border border-[#30363d] shadow-2xs flex items-start justify-between gap-3 text-xs"
+              className="p-3 rounded-2xl bg-[#1f1d1a] border border-[#38342e] shadow-2xs flex items-start justify-between gap-3 text-xs"
             >
               <div className="space-y-1 flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -307,20 +307,20 @@ export const AdminFeedbackTab: React.FC = () => {
                           👤 {identity.name}
                         </span>
                         {identity.username && (
-                          <span className="font-mono text-[#d9b114] bg-[#0b0e14] border border-[#30363d] px-1.5 py-0.5 rounded-md text-[10px]">
+                          <span className="font-mono text-[#e2b95f] bg-[#141311] border border-[#38342e] px-1.5 py-0.5 rounded-md text-[10px]">
                             @{identity.username}
                           </span>
                         )}
                       </>
                     );
                   })()}
-                  <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[#d9b114] font-bold text-[11px]">
+                  <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[#e2b95f] font-bold text-[11px]">
                     {'⭐'.repeat(Math.min(5, Math.max(1, Number(item.r) || 5)))} ({item.r}/5)
                   </span>
-                  <span className="px-2 py-0.5 rounded-md bg-[#0b0e14] border border-[#30363d] text-[#8b949e] font-semibold text-[10px]">
+                  <span className="px-2 py-0.5 rounded-md bg-[#141311] border border-[#38342e] text-[#b0a798] font-semibold text-[10px]">
                     {item.c}
                   </span>
-                  <span className="text-[10px] font-mono text-[#8b949e]">
+                  <span className="text-[10px] font-mono text-[#b0a798]">
                     {new Date(item.t).toLocaleString('es-CO', {
                       dateStyle: 'short',
                       timeStyle: 'short'
@@ -333,7 +333,7 @@ export const AdminFeedbackTab: React.FC = () => {
                     &ldquo;{item.m}&rdquo;
                   </p>
                 ) : (
-                  <p className="text-[11px] italic text-[#8b949e] pt-0.5">
+                  <p className="text-[11px] italic text-[#b0a798] pt-0.5">
                     Calificación enviada sin comentario escrito.
                   </p>
                 )}
@@ -342,7 +342,7 @@ export const AdminFeedbackTab: React.FC = () => {
               <button
                 type="button"
                 onClick={() => handleDeleteItem(item.id)}
-                className="p-1.5 rounded-lg text-[#8b949e] hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer shrink-0"
+                className="p-1.5 rounded-lg text-[#b0a798] hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer shrink-0"
                 title="Eliminar comentario"
               >
                 <Trash2 className="w-3.5 h-3.5" />

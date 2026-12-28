@@ -1,7 +1,7 @@
 import { MatchFixture, MatchAnalysis, NBAMatchFixture, NBAAnalysis, BestMarketPick } from '../types';
 import { getNBAFavoritePrice } from './nbaEngine';
 import { formatFavoriteSpread, isBttsNoLabel, priceSelection } from './math/pickPricing';
-import { isGenericPlaceholderPlayerName, generateHumanPlayerName } from './lineupService';
+import { isGenericPlaceholderPlayerName } from './lineupService';
 
 export interface DidacticAdvice {
   signal: 'GREEN' | 'YELLOW' | 'RED';
@@ -138,10 +138,8 @@ export function formatCompactPickLabel(label?: string): string {
   // Disparos
   if (clean.toLowerCase().includes('remates') || clean.toLowerCase().includes('disparos')) {
     const rawPlayer = clean.split('(')[0].trim();
-    const safePlayer = isGenericPlaceholderPlayerName(rawPlayer)
-      ? generateHumanPlayerName(rawPlayer || 'Club', 9, false)
-      : rawPlayer;
-    const lastName = safePlayer.split(' ').pop() || safePlayer;
+    if (isGenericPlaceholderPlayerName(rawPlayer)) return 'Tiros a puerta';
+    const lastName = rawPlayer.split(' ').pop() || rawPlayer;
     return `${lastName} +0.5 Puerta`.slice(0, 16);
   }
 

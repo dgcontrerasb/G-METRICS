@@ -159,10 +159,10 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           }}
           className="fixed inset-0 bg-black/40 backdrop-blur-md transition-opacity animate-in fade-in duration-200"
         />
-        <div className="relative z-10 w-full max-w-sm rounded-2xl bg-[#161b22] border border-[#30363d] p-5 shadow-2xl text-[#e6edf3] animate-in zoom-in-95 duration-200">
-          <div className="flex items-center justify-between pb-3 border-b border-[#21262d]">
+        <div className="relative z-10 w-full max-w-sm rounded-2xl bg-[#1f1d1a] border border-[#38342e] p-5 shadow-2xl text-[#f3eee3] animate-in zoom-in-95 duration-200">
+          <div className="flex items-center justify-between pb-3 border-b border-[#2c2925]">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Smartphone className="w-4 h-4 text-[#d9b114]" strokeWidth={2} />
+              <Smartphone className="w-4 h-4 text-[#e2b95f]" strokeWidth={2} />
               {showGuideModal === 'IOS' ? 'Instalar Web App en iPhone / iPad' : 'Instalar Web App en Android'}
             </h3>
             <button
@@ -171,7 +171,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 setShowGuideModal(null);
                 if (variant === 'floating') setFloatingStage('fading');
               }}
-              className="p-1 rounded-lg text-[#8b949e] hover:text-white cursor-pointer"
+              className="p-1 rounded-lg text-[#b0a798] hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" strokeWidth={2} />
             </button>
@@ -180,7 +180,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           {showGuideModal === 'IOS' ? (
             <div className="mt-3 text-xs text-slate-300 space-y-2.5 leading-relaxed">
               <p className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#d9b114]/15 border border-[#d9b114]/40 text-[#d9b114] font-mono tabular-nums font-bold flex items-center justify-center shrink-0 text-[11px]">
+                <span className="w-5 h-5 rounded-full bg-[#e2b95f]/15 border border-[#e2b95f]/40 text-[#e2b95f] font-mono tabular-nums font-bold flex items-center justify-center shrink-0 text-[11px]">
                   1
                 </span>
                 <span>
@@ -188,7 +188,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 </span>
               </p>
               <p className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#d9b114]/15 border border-[#d9b114]/40 text-[#d9b114] font-mono tabular-nums font-bold flex items-center justify-center shrink-0 text-[11px]">
+                <span className="w-5 h-5 rounded-full bg-[#e2b95f]/15 border border-[#e2b95f]/40 text-[#e2b95f] font-mono tabular-nums font-bold flex items-center justify-center shrink-0 text-[11px]">
                   2
                 </span>
                 <span>
@@ -199,15 +199,15 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           ) : (
             <div className="mt-3 text-xs text-slate-300 space-y-2.5 leading-relaxed">
               <p className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#d9b114]/15 border border-[#d9b114]/40 text-[#d9b114] font-mono tabular-nums font-bold flex items-center justify-center shrink-0 text-[11px]">
+                <span className="w-5 h-5 rounded-full bg-[#e2b95f]/15 border border-[#e2b95f]/40 text-[#e2b95f] font-mono tabular-nums font-bold flex items-center justify-center shrink-0 text-[11px]">
                   1
                 </span>
                 <span className="flex items-center gap-1 flex-wrap">
-                  Toca el menú de Chrome <MoreVertical className="w-3.5 h-3.5 inline text-[#d9b114]" strokeWidth={2} /> arriba a la derecha.
+                  Toca el menú de Chrome <MoreVertical className="w-3.5 h-3.5 inline text-[#e2b95f]" strokeWidth={2} /> arriba a la derecha.
                 </span>
               </p>
               <p className="flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#d9b114]/15 border border-[#d9b114]/40 text-[#d9b114] font-mono tabular-nums font-bold flex items-center justify-center shrink-0 text-[11px]">
+                <span className="w-5 h-5 rounded-full bg-[#e2b95f]/15 border border-[#e2b95f]/40 text-[#e2b95f] font-mono tabular-nums font-bold flex items-center justify-center shrink-0 text-[11px]">
                   2
                 </span>
                 <span>
@@ -237,9 +237,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 setFloatingStage('gone');
                 onAfterAction?.();
               }}
-              className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0e14] hover:bg-[#1c2129] border border-[#30363d] py-1.5 text-[11px] font-medium text-[#8b949e] hover:text-white cursor-pointer transition-colors"
+              className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-[#141311] hover:bg-[#292622] border border-[#38342e] py-1.5 text-[11px] font-medium text-[#b0a798] hover:text-white cursor-pointer transition-colors"
             >
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#d9b114]" strokeWidth={2} />
+              <CheckCircle2 className="w-3.5 h-3.5 text-[#e2b95f]" strokeWidth={2} />
               <span>Ya la tengo instalada (no volver a mostrar)</span>
             </button>
           </div>
@@ -258,7 +258,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           onClick={handleInstallClick}
           className="w-full cyber-chrome-chip cyber-chrome-chip-gold justify-start px-3 py-2.5 h-auto text-xs font-semibold cursor-pointer"
         >
-          <Download className="w-4 h-4 text-[#d9b114] shrink-0" strokeWidth={2} />
+          <Download className="w-4 h-4 text-[#e2b95f] shrink-0" strokeWidth={2} />
           <span>Instalar Web App</span>
         </button>
         {renderGuideModal()}
@@ -276,7 +276,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           className="cyber-chrome-chip cyber-chrome-chip-gold h-7 px-2.5 text-[10.5px] font-semibold cursor-pointer"
           title="Instalar G METRICS como aplicación en tu dispositivo"
         >
-          <Download className="w-3.5 h-3.5 text-[#d9b114] shrink-0" strokeWidth={2} />
+          <Download className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
           <span>Instalar App</span>
         </button>
         {renderGuideModal()}
@@ -300,16 +300,16 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 : 'opacity-0 translate-y-4 pointer-events-none'
             }`}
           >
-            <div className="relative overflow-hidden rounded-2xl bg-[#161b22]/95 backdrop-blur-xl border border-[#d9b114]/45 shadow-2xl shadow-black/70 p-3 flex items-center justify-between gap-3">
+            <div className="relative overflow-hidden rounded-2xl bg-[#1f1d1a]/95 backdrop-blur-xl border border-[#e2b95f]/45 shadow-2xl shadow-black/70 p-3 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[#0b0e14] border border-[#d9b114]/40 flex items-center justify-center shrink-0">
-                  <Smartphone className="w-4 h-4 text-[#d9b114]" strokeWidth={2} />
+                <div className="w-9 h-9 rounded-xl bg-[#141311] border border-[#e2b95f]/40 flex items-center justify-center shrink-0">
+                  <Smartphone className="w-4 h-4 text-[#e2b95f]" strokeWidth={2} />
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-white truncate">
                     Instalar G METRICS
                   </p>
-                  <p className="text-[11px] text-[#8b949e] truncate">
+                  <p className="text-[11px] text-[#b0a798] truncate">
                     Acceso directo y pantalla completa en 1 clic
                   </p>
                 </div>
@@ -321,13 +321,13 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   onClick={handleInstallClick}
                   className="cyber-chrome-chip cyber-chrome-chip-gold h-7 px-3 text-[11px] font-bold cursor-pointer"
                 >
-                  <Download className="w-3 h-3 text-[#d9b114]" strokeWidth={2} />
+                  <Download className="w-3 h-3 text-[#e2b95f]" strokeWidth={2} />
                   <span>Instalar</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setFloatingStage('fading')}
-                  className="p-1.5 rounded-lg text-[#8b949e] hover:text-white hover:bg-[#1c2129] cursor-pointer transition-colors"
+                  className="p-1.5 rounded-lg text-[#b0a798] hover:text-white hover:bg-[#292622] cursor-pointer transition-colors"
                   title="Cerrar recomendación"
                 >
                   <X className="w-3.5 h-3.5" strokeWidth={2} />

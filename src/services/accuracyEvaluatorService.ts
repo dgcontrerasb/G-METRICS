@@ -480,7 +480,7 @@ export class AccuracyEvaluatorService {
           leagueTier,
           date,
           marketType: 'Disparos a Puerta',
-          predictionLabel: `Más de 4.5 Tiros a Puerta / ${starName} 1+ SOT`,
+          predictionLabel: `Más de 4.5 Tiros a Puerta${starName ? ` / ${starName} 1+ SOT` : ''}`,
           projectedValue: '>= 4.5 (~7.2 esp.)',
           actualResult: `${totalSOT} tiros a puerta (${fixture.liveStats.home.shotsOnTarget}-${fixture.liveStats.away.shotsOnTarget})`,
           status: sotHit ? 'HIT' : 'MISS',

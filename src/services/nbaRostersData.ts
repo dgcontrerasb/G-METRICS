@@ -533,7 +533,8 @@ export function findNBARosterForTeam(teamNameOrAbbrev: string): NBARosterEntry |
 
   // 2. Substring matching
   const matchingKey = Object.keys(NBA_30_TEAMS_ROSTERS).find((k) => {
-    return lower.includes(k);
+    // Palabra completa: «hornets» contiene «nets» y no es el mismo equipo.
+    return new RegExp(`(^|[^a-z0-9])${k}($|[^a-z0-9])`).test(lower);
   });
   if (matchingKey) {
     return NBA_30_TEAMS_ROSTERS[matchingKey];

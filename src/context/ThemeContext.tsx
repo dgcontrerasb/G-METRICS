@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { useThemeMode } from '../services/themeService';
 
 export type ThemeMode = 'dark' | 'light';
 export type ColorPalette = 'emerald' | 'gold' | 'sapphire' | 'crimson';
@@ -94,56 +95,20 @@ interface ThemeContextType {
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [theme, setThemeState] = useState<ThemeMode>(() => {
-    try {
-      const saved = localStorage.getItem('sportstats_theme');
-      if (saved === 'light' || saved === 'dark') return saved;
-    } catch {
-      // fallback
-    }
-    return 'dark';
-  });
+  // El tema claro/oscuro lo maneja solo themeService (una única fuente de verdad).
+  const { theme, toggleTheme, setTheme } = useThemeMode();
 
-  const [palette, setPaletteState] = useState<ColorPalette>(() => {
-    try {
-      const saved = localStorage.getItem('sportstats_palette');
-      if (saved && saved in PALETTES) return saved as ColorPalette;
-    } catch {
-      // fallback
-    }
-    return 'emerald';
-  });
+  // El dorado es el color de la marca en los dos temas; ya no se elige otro.
+  const [palette, setPaletteState] = useState<ColorPalette>('gold');
 
   const activeConfig = PALETTES[palette] || PALETTES.emerald;
 
   useEffect(() => {
     const root = document.documentElement;
     root.classList.add('dark');
-    root.setAttribute('data-theme', theme);
     root.setAttribute('data-palette', palette);
-    root.style.setProperty('--accent-cyber', activeConfig.accentHex);
-    root.style.setProperty('--accent-cyber-glow', activeConfig.glowHex);
-    root.style.setProperty('--accent-cyber-border', activeConfig.borderHex);
-    root.style.setProperty('--accent-cyber-subtle', activeConfig.subtleHex);
 
-    document.body.style.backgroundColor = '#0b0e14';
-    document.body.style.color = '#8b949e';
-
-    try {
-      localStorage.setItem('sportstats_theme', theme);
-      localStorage.setItem('sportstats_palette', palette);
-    } catch {
-      // ignore
-    }
-  }, [theme, palette, activeConfig]);
-
-  const toggleTheme = () => {
-    setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  };
-
-  const setTheme = (mode: ThemeMode) => {
-    setThemeState(mode);
-  };
+  }, [palette]);
 
   const setPalette = (pal: ColorPalette) => {
     setPaletteState(pal);

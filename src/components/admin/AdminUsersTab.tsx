@@ -35,7 +35,7 @@ function formatLastConnectionInfo(lastActiveAt?: number | null, createdAt?: numb
       dateText: 'Sin registro',
       relativeText: '',
       inactiveDays: 0,
-      toneClass: 'text-[#8b949e]',
+      toneClass: 'text-[#b0a798]',
       isFallbackCreated: false
     };
   }
@@ -66,7 +66,7 @@ function formatLastConnectionInfo(lastActiveAt?: number | null, createdAt?: numb
       ? 'text-rose-400'
       : diffDays >= 20
       ? 'text-amber-400'
-      : 'text-[#8b949e]';
+      : 'text-[#b0a798]';
 
   return {
     dateText: hasRealLastActive ? dateText : `Reg. ${dateText}`,
@@ -546,9 +546,9 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
     <div className="space-y-3.5">
       {/* Feedback Toast */}
       {actionFeedback && (
-        <div className="p-2.5 rounded-xl bg-[#0b0e14] border border-[#d9b114]/40 text-[#d9b114] text-xs font-semibold flex items-center justify-between animate-fadeIn shadow-lg">
+        <div className="p-2.5 rounded-xl bg-[#141311] border border-[#e2b95f]/40 text-[#e2b95f] text-xs font-semibold flex items-center justify-between animate-fadeIn shadow-lg">
           <div className="flex items-center gap-2">
-            <Check className="w-4 h-4 text-[#d9b114] shrink-0" />
+            <Check className="w-4 h-4 text-[#e2b95f] shrink-0" />
             <span>{actionFeedback}</span>
           </div>
           <button
@@ -561,15 +561,15 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
       )}
 
       {/* Barra compacta de herramientas colapsables (da protagonismo a la lista de usuarios) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#161b22] px-3 py-2 rounded-xl border border-[#30363d]">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#1f1d1a] px-3 py-2 rounded-xl border border-[#38342e]">
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
             onClick={() => setActiveToolPanel((p) => (p === 'VIP_CODE' ? 'NONE' : 'VIP_CODE'))}
             className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 border transition cursor-pointer ${
               activeToolPanel === 'VIP_CODE'
-                ? 'bg-[#00ff66] text-black border-[#00ff66]'
-                : 'bg-[#0b0e14] text-[#00ff66] border-[#00ff66]/30 hover:bg-[#00ff66]/10'
+                ? 'bg-[#94c096] text-black border-[#94c096]'
+                : 'bg-[#141311] text-[#94c096] border-[#94c096]/30 hover:bg-[#94c096]/10'
             }`}
           >
             <Gift className="w-3.5 h-3.5" />
@@ -580,35 +580,35 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
             onClick={() => setActiveToolPanel((p) => (p === 'QUICK_USER' ? 'NONE' : 'QUICK_USER'))}
             className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 border transition cursor-pointer ${
               activeToolPanel === 'QUICK_USER'
-                ? 'bg-[#d9b114] text-black border-[#d9b114]'
-                : 'bg-[#0b0e14] text-[#d9b114] border-[#d9b114]/30 hover:bg-[#d9b114]/10'
+                ? 'bg-[#e2b95f] text-black border-[#e2b95f]'
+                : 'bg-[#141311] text-[#e2b95f] border-[#e2b95f]/30 hover:bg-[#e2b95f]/10'
             }`}
           >
             <UserCheck className="w-3.5 h-3.5" />
             <span>Crear / Activar Usuario</span>
           </button>
         </div>
-        <span className="text-[10.5px] text-[#8b949e] hidden sm:inline">
+        <span className="text-[10.5px] text-[#b0a798] hidden sm:inline">
           Auto-limpieza: cuentas con &gt;30 días sin conexión se eliminan automáticamente
         </span>
       </div>
 
       {/* Generador de Códigos VIP Dinámicos (Desplegable) */}
       {activeToolPanel === 'VIP_CODE' && (
-      <div className="bg-[#161b22] p-3 rounded-xl border border-[#30363d] space-y-2 shadow-xl animate-fadeIn">
+      <div className="bg-[#1f1d1a] p-3 rounded-xl border border-[#38342e] space-y-2 shadow-xl animate-fadeIn">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2">
-            <span className="w-7 h-7 rounded-lg bg-[#00ff66]/10 border border-[#00ff66]/30 flex items-center justify-center text-[#00ff66] shrink-0">
+            <span className="w-7 h-7 rounded-lg bg-[#94c096]/10 border border-[#94c096]/30 flex items-center justify-center text-[#94c096] shrink-0">
               <Gift className="w-3.5 h-3.5" />
             </span>
             <div>
               <div className="flex items-center gap-1.5">
                 <span className="text-xs font-black text-white">Generar Código VIP Dinámico</span>
-                <span className="text-[10px] font-bold text-[#00ff66] bg-[#00ff66]/10 border border-[#00ff66]/30 px-1.5 py-0.2 rounded-full">
+                <span className="text-[10px] font-bold text-[#94c096] bg-[#94c096]/10 border border-[#94c096]/30 px-1.5 py-0.2 rounded-full">
                   1 solo uso
                 </span>
               </div>
-              <p className="text-[10.5px] text-[#8b949e]">
+              <p className="text-[10.5px] text-[#b0a798]">
                 Genera un código para enviar por WhatsApp tras recibir el pago ($9.900 COP / $3.50 USD).
               </p>
             </div>
@@ -618,7 +618,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
             <select
               value={codeDays}
               onChange={(e) => setCodeDays(Number(e.target.value))}
-              className="bg-[#0b0e14] border border-[#30363d] rounded-lg px-2.5 py-1.5 text-xs text-white font-medium focus:outline-none focus:border-[#00ff66] shadow-inner"
+              className="bg-[#141311] border border-[#38342e] rounded-lg px-2.5 py-1.5 text-xs text-white font-medium focus:outline-none focus:border-[#94c096] shadow-inner"
             >
               <option value={30}>🗓️ 30 Días (Mensual)</option>
               <option value={60}>🗓️ 60 Días</option>
@@ -630,7 +630,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
               type="button"
               onClick={handleGenerateCode}
               disabled={isGeneratingCode}
-              className="px-3 py-1.5 rounded-lg bg-[#00ff66] hover:bg-[#00ff66]/90 text-black font-black text-xs transition cursor-pointer flex items-center gap-1 shadow-md active:scale-95 disabled:opacity-50"
+              className="px-3 py-1.5 rounded-lg bg-[#94c096] hover:bg-[#94c096]/90 text-black font-black text-xs transition cursor-pointer flex items-center gap-1 shadow-md active:scale-95 disabled:opacity-50"
             >
               <Sparkles className="w-3.5 h-3.5 text-black" />
               <span>{isGeneratingCode ? 'Generando...' : 'Generar'}</span>
@@ -639,17 +639,17 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
         </div>
 
         {generatedCode && (
-          <div className="p-2.5 rounded-xl bg-[#0b0e14] border border-[#00ff66]/40 flex items-center justify-between gap-2 animate-fadeIn">
+          <div className="p-2.5 rounded-xl bg-[#141311] border border-[#94c096]/40 flex items-center justify-between gap-2 animate-fadeIn">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[11px] font-bold text-[#00ff66] shrink-0">Código Generado:</span>
-              <span className="font-mono text-xs font-extrabold text-[#00ff66] bg-[#161b22] px-2 py-0.5 rounded border border-[#00ff66]/40 tracking-wider select-all truncate">
+              <span className="text-[11px] font-bold text-[#94c096] shrink-0">Código Generado:</span>
+              <span className="font-mono text-xs font-extrabold text-[#94c096] bg-[#1f1d1a] px-2 py-0.5 rounded border border-[#94c096]/40 tracking-wider select-all truncate">
                 {generatedCode}
               </span>
             </div>
             <button
               type="button"
               onClick={handleCopyGeneratedCode}
-              className="px-2.5 py-1 rounded-lg bg-[#00ff66] hover:bg-[#00ff66]/90 text-black font-bold text-xs flex items-center gap-1 shadow-md transition shrink-0 cursor-pointer"
+              className="px-2.5 py-1 rounded-lg bg-[#94c096] hover:bg-[#94c096]/90 text-black font-bold text-xs flex items-center gap-1 shadow-md transition shrink-0 cursor-pointer"
             >
               {codeCopied ? <Check className="w-3.5 h-3.5 text-black" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{codeCopied ? 'Copiado' : 'Copiar'}</span>
@@ -663,14 +663,14 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
       {activeToolPanel === 'QUICK_USER' && (
       <form
         onSubmit={handleCreateOrUpdateQuickUser}
-        className="bg-[#161b22] p-3 rounded-xl border border-[#30363d] space-y-2 shadow-xl animate-fadeIn"
+        className="bg-[#1f1d1a] p-3 rounded-xl border border-[#38342e] space-y-2 shadow-xl animate-fadeIn"
       >
         <div className="flex items-center justify-between">
           <span className="text-xs font-black text-white flex items-center gap-1.5">
-            <UserCheck className="w-3.5 h-3.5 text-[#d9b114]" />
+            <UserCheck className="w-3.5 h-3.5 text-[#e2b95f]" />
             <span>Crear o Activar Usuario Rápido</span>
           </span>
-          <span className="text-[10px] text-[#8b949e]">
+          <span className="text-[10px] text-[#b0a798]">
             Si no indicas PIN, conserva el actual o asigna 1234
           </span>
         </div>
@@ -681,26 +681,26 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
             onChange={(e) => setNewQuickUsername(e.target.value.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20))}
             placeholder="Usuario (ej. carlos99)"
             required
-            className="bg-[#0b0e14] border border-[#30363d] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-[#8b949e] focus:outline-none focus:border-[#d9b114]"
+            className="bg-[#141311] border border-[#38342e] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-[#b0a798] focus:outline-none focus:border-[#e2b95f]"
           />
           <input
             type="text"
             value={newQuickPin}
             onChange={(e) => setNewQuickPin(e.target.value)}
             placeholder="PIN (opcional)"
-            className="bg-[#0b0e14] border border-[#30363d] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-[#8b949e] focus:outline-none focus:border-[#d9b114]"
+            className="bg-[#141311] border border-[#38342e] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-[#b0a798] focus:outline-none focus:border-[#e2b95f]"
           />
           <input
             type="text"
             value={newQuickName}
             onChange={(e) => setNewQuickName(e.target.value)}
             placeholder="Nombre (opcional)"
-            className="bg-[#0b0e14] border border-[#30363d] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-[#8b949e] focus:outline-none focus:border-[#d9b114]"
+            className="bg-[#141311] border border-[#38342e] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-[#b0a798] focus:outline-none focus:border-[#e2b95f]"
           />
           <select
             value={newQuickDays}
             onChange={(e) => setNewQuickDays(Number(e.target.value))}
-            className="bg-[#0b0e14] border border-[#30363d] rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-[#d9b114] cursor-pointer"
+            className="bg-[#141311] border border-[#38342e] rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-[#e2b95f] cursor-pointer"
           >
             <option value={1}>⚡ Muestra 24h</option>
             <option value={3}>⚡ 3 Días</option>
@@ -714,7 +714,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
           </select>
           <button
             type="submit"
-            className="px-3 py-1.5 rounded-lg bg-[#d9b114] hover:bg-[#d9b114]/90 text-black font-black text-xs transition cursor-pointer shadow-md flex items-center justify-center gap-1 active:scale-95"
+            className="px-3 py-1.5 rounded-lg bg-[#e2b95f] hover:bg-[#e2b95f]/90 text-black font-black text-xs transition cursor-pointer shadow-md flex items-center justify-center gap-1 active:scale-95"
           >
             <UserCheck className="w-3.5 h-3.5" />
             <span>+ Activar</span>
@@ -724,7 +724,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
       )}
 
       {/* Filter & Search Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#161b22] p-2.5 rounded-xl border border-[#30363d] shadow-lg">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#1f1d1a] p-2.5 rounded-xl border border-[#38342e] shadow-lg">
         <div className="flex items-center gap-1 overflow-x-auto scrollbar-none text-[11px] font-semibold">
           {[
             { id: 'ALL', label: `Todos (${appUsersList.length})` },
@@ -740,8 +740,8 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
               onClick={() => setUserFilter(f.id as any)}
               className={`px-2.5 py-1 rounded-lg whitespace-nowrap transition cursor-pointer font-bold ${
                 userFilter === f.id
-                  ? 'bg-[#d9b114] text-black shadow-md'
-                  : 'text-[#8b949e] hover:text-white hover:bg-[#0b0e14]'
+                  ? 'bg-[#e2b95f] text-black shadow-md'
+                  : 'text-[#b0a798] hover:text-white hover:bg-[#141311]'
               }`}
             >
               {f.label}
@@ -751,22 +751,22 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
 
         <div className="flex items-center gap-1.5">
           <div className="relative flex-1 sm:w-52">
-            <Search className="w-3.5 h-3.5 text-[#8b949e] absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#b0a798] absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={userSearch}
               onChange={(e) => setUserSearch(e.target.value)}
               placeholder="Buscar @usuario o nombre..."
-              className="w-full bg-[#0b0e14] border border-[#30363d] rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-white placeholder-[#8b949e] focus:outline-none focus:border-[#d9b114]"
+              className="w-full bg-[#141311] border border-[#38342e] rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-white placeholder-[#b0a798] focus:outline-none focus:border-[#e2b95f]"
             />
           </div>
           {/* Toggle Vista Tarjetas / Tabla */}
-          <div className="flex items-center rounded-lg border border-[#30363d] bg-[#0b0e14] p-0.5 shrink-0">
+          <div className="flex items-center rounded-lg border border-[#38342e] bg-[#141311] p-0.5 shrink-0">
             <button
               type="button"
               onClick={() => setAdminUserViewMode('CARDS')}
               className={`p-1 px-1.5 rounded-md text-xs flex items-center gap-1 transition ${
-                adminUserViewMode === 'CARDS' ? 'bg-[#d9b114] text-black font-black' : 'text-[#8b949e] hover:text-white'
+                adminUserViewMode === 'CARDS' ? 'bg-[#e2b95f] text-black font-black' : 'text-[#b0a798] hover:text-white'
               }`}
               title="Vista de Tarjetas"
             >
@@ -777,7 +777,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
               type="button"
               onClick={() => setAdminUserViewMode('COMPACT')}
               className={`p-1 px-1.5 rounded-md text-xs flex items-center gap-1 transition ${
-                adminUserViewMode === 'COMPACT' ? 'bg-[#d9b114] text-black font-black' : 'text-[#8b949e] hover:text-white'
+                adminUserViewMode === 'COMPACT' ? 'bg-[#e2b95f] text-black font-black' : 'text-[#b0a798] hover:text-white'
               }`}
               title="Vista de Tabla Compacta"
             >
@@ -790,16 +790,16 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
             type="button"
             onClick={handleDownloadUsersExcel}
             disabled={appUsersList.length === 0}
-            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#00ff66] bg-[#00ff66]/10 hover:bg-[#00ff66]/20 border border-[#00ff66]/30 flex items-center gap-1 shrink-0 transition cursor-pointer disabled:opacity-50"
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#94c096] bg-[#94c096]/10 hover:bg-[#94c096]/20 border border-[#94c096]/30 flex items-center gap-1 shrink-0 transition cursor-pointer disabled:opacity-50"
             title="Descargar usuarios en Excel (.csv)"
           >
-            <Download className="w-3.5 h-3.5 text-[#00ff66]" />
+            <Download className="w-3.5 h-3.5 text-[#94c096]" />
             <span>Excel</span>
           </button>
           <button
             type="button"
             onClick={() => onRefreshUsers(resolveCurrentPin())}
-            className="p-1.5 rounded-lg text-xs text-[#8b949e] hover:text-white bg-[#0b0e14] border border-[#30363d] shrink-0 transition cursor-pointer"
+            className="p-1.5 rounded-lg text-xs text-[#b0a798] hover:text-white bg-[#141311] border border-[#38342e] shrink-0 transition cursor-pointer"
             title="Actualizar lista"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoadingUsers ? 'animate-spin' : ''}`} />
@@ -809,28 +809,28 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
 
       {/* Users Cards List */}
       {isLoadingUsers && appUsersList.length === 0 ? (
-        <div className="text-center py-10 text-[#8b949e] text-xs flex items-center justify-center gap-2">
-          <RefreshCw className="w-4 h-4 animate-spin text-[#d9b114]" />
+        <div className="text-center py-10 text-[#b0a798] text-xs flex items-center justify-center gap-2">
+          <RefreshCw className="w-4 h-4 animate-spin text-[#e2b95f]" />
           <span>Cargando usuarios...</span>
         </div>
       ) : appUsersList.length === 0 ? (
-        <div className="text-center py-8 text-[#8b949e] text-xs bg-[#161b22] rounded-2xl border border-[#30363d] p-6 space-y-1.5">
-          <Users className="w-7 h-7 text-[#8b949e] mx-auto" />
+        <div className="text-center py-8 text-[#b0a798] text-xs bg-[#1f1d1a] rounded-2xl border border-[#38342e] p-6 space-y-1.5">
+          <Users className="w-7 h-7 text-[#b0a798] mx-auto" />
           <p className="font-black text-white">No hay usuarios registrados aún</p>
-          <p className="text-[11px] text-[#8b949e]">
+          <p className="text-[11px] text-[#b0a798]">
             Crea una cuenta arriba o espera solicitudes desde la pantalla de ingreso.
           </p>
         </div>
       ) : (
         <div className="space-y-2.5">
           {paginatedUsers.length === 0 ? (
-            <div className="text-center py-6 text-[#8b949e] text-xs bg-[#161b22] rounded-xl border border-[#30363d]">
+            <div className="text-center py-6 text-[#b0a798] text-xs bg-[#1f1d1a] rounded-xl border border-[#38342e]">
               No se encontraron usuarios coincidentes con el filtro o búsqueda.
             </div>
           ) : adminUserViewMode === 'COMPACT' ? (
-            <div className="overflow-x-auto rounded-xl border border-[#30363d] bg-[#161b22] shadow-xl">
+            <div className="overflow-x-auto rounded-xl border border-[#38342e] bg-[#1f1d1a] shadow-xl">
               <table className="w-full text-left text-xs">
-                <thead className="bg-[#0b0e14] border-b border-[#30363d] text-[#8b949e] font-semibold text-[10px] uppercase tracking-wider">
+                <thead className="bg-[#141311] border-b border-[#38342e] text-[#b0a798] font-semibold text-[10px] uppercase tracking-wider">
                   <tr>
                     <th className="py-2 px-2.5">Usuario</th>
                     <th className="py-2 px-2.5">Estado</th>
@@ -839,7 +839,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                     <th className="py-2 px-2.5 text-right">Acciones</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#30363d]/70">
+                <tbody className="divide-y divide-[#38342e]/70">
                   {paginatedUsers.map((u) => {
                     const isSuspended = u.status === 'suspended';
                     const isExpired = u.isExpired || (u.expiresAt ? u.expiresAt < Date.now() : false);
@@ -855,10 +855,10 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                         ));
                     const conn = formatLastConnectionInfo(u.lastActiveAt, u.createdAt);
                     return (
-                      <tr key={u.id} className="hover:bg-[#0b0e14]/70 transition">
+                      <tr key={u.id} className="hover:bg-[#141311]/70 transition">
                         <td className="py-1.5 px-2.5 max-w-[240px]">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="font-mono font-bold text-[11px] text-[#d9b114] bg-[#d9b114]/10 px-1.5 py-0.5 rounded border border-[#d9b114]/30 shrink-0">
+                            <span className="font-mono font-bold text-[11px] text-[#e2b95f] bg-[#e2b95f]/10 px-1.5 py-0.5 rounded border border-[#e2b95f]/30 shrink-0">
                               @{u.username}
                             </span>
                             {u.displayName && (
@@ -867,7 +867,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                               </span>
                             )}
                             {u.role === 'admin' && (
-                              <span className="text-[9.5px] bg-[#d9b114]/20 text-[#d9b114] border border-[#d9b114]/40 px-1 rounded font-black shrink-0">
+                              <span className="text-[9.5px] bg-[#e2b95f]/20 text-[#e2b95f] border border-[#e2b95f]/40 px-1 rounded font-black shrink-0">
                                 Admin
                               </span>
                             )}
@@ -879,7 +879,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                               ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
                               : isExpired
                               ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                              : 'bg-[#00ff66]/10 text-[#00ff66] border-[#00ff66]/30'
+                              : 'bg-[#94c096]/10 text-[#94c096] border-[#94c096]/30'
                           }`}>
                             {isSuspended ? 'SUSP.' : isExpired ? 'VENC.' : `${daysLeft != null ? daysLeft + 'd' : 'ACTIVO'}`}
                           </span>
@@ -891,13 +891,13 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                               <span className="truncate max-w-[85px]">{u.boundDeviceName || u.boundDeviceId?.slice(0, 8)}</span>
                             </span>
                           ) : (
-                            <span className="text-[#8b949e] text-[10px]">Libre</span>
+                            <span className="text-[#b0a798] text-[10px]">Libre</span>
                           )}
                         </td>
                         <td className="py-1.5 px-2.5 whitespace-nowrap">
                           {isUserOnline ? (
-                            <span className="text-[#00ff66] font-black text-[10.5px] flex items-center gap-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#00ff66] animate-pulse"></span> En línea
+                            <span className="text-[#94c096] font-black text-[10.5px] flex items-center gap-1">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#94c096] animate-pulse"></span> En línea
                             </span>
                           ) : (
                             <span className={`font-mono text-[10.5px] tabular-nums ${conn.toneClass}`} title={conn.isFallbackCreated ? 'Fecha de registro (sin conexión posterior registrada aún)' : 'Última conexión registrada'}>
@@ -911,7 +911,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                             <button
                               type="button"
                               onClick={() => handleRenewUser(u.id, u.username, 30, 'ADD')}
-                              className="px-1.5 py-0.5 rounded bg-[#00ff66]/10 hover:bg-[#00ff66]/20 text-[#00ff66] border border-[#00ff66]/30 text-[10px] font-black transition cursor-pointer"
+                              className="px-1.5 py-0.5 rounded bg-[#94c096]/10 hover:bg-[#94c096]/20 text-[#94c096] border border-[#94c096]/30 text-[10px] font-black transition cursor-pointer"
                               title="+30 Días"
                             >
                               +30d
@@ -919,7 +919,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                             <button
                               type="button"
                               onClick={() => handleToggleUserStatus(u.id, u.status, u.username)}
-                              className="px-1.5 py-0.5 rounded bg-[#0b0e14] hover:bg-[#30363d] text-white border border-[#30363d] text-[10px] font-semibold transition cursor-pointer"
+                              className="px-1.5 py-0.5 rounded bg-[#141311] hover:bg-[#38342e] text-white border border-[#38342e] text-[10px] font-semibold transition cursor-pointer"
                               title={isSuspended ? 'Reactivar' : 'Pausar'}
                             >
                               {isSuspended ? 'Activar' : 'Pausar'}
@@ -946,7 +946,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteUserKey(null)}
-                                  className="text-[#8b949e] text-[10px] cursor-pointer"
+                                  className="text-[#b0a798] text-[10px] cursor-pointer"
                                 >
                                   No
                                 </button>
@@ -994,14 +994,14 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                       : isExpired
                       ? 'bg-amber-950/20 border-amber-500/40'
                       : isUserOnline
-                      ? 'bg-[#00ff66]/5 border-[#00ff66]/40'
-                      : 'bg-[#161b22] border-[#30363d]'
+                      ? 'bg-[#94c096]/5 border-[#94c096]/40'
+                      : 'bg-[#1f1d1a] border-[#38342e]'
                   }`}
                 >
                   {/* Header Row: Username, Role, Status */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#30363d] pb-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#38342e] pb-2">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono font-bold text-xs sm:text-sm text-[#d9b114] bg-[#d9b114]/10 border border-[#d9b114]/30 px-2 py-0.5 rounded-md">
+                      <span className="font-mono font-bold text-xs sm:text-sm text-[#e2b95f] bg-[#e2b95f]/10 border border-[#e2b95f]/30 px-2 py-0.5 rounded-md">
                         @{u.username}
                       </span>
                       {u.displayName && (
@@ -1009,11 +1009,11 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                           {u.displayName}
                         </span>
                       )}
-                      <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-[#0b0e14] border border-[#30363d] text-[#8b949e]">
+                      <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-[#141311] border border-[#38342e] text-[#b0a798]">
                         {u.role === 'admin' ? '🛡️ Admin' : '👤 Cliente'}
                       </span>
                       {isUserOnline && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#00ff66]/10 text-[#00ff66] border border-[#00ff66]/30 flex items-center gap-1">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#94c096]/10 text-[#94c096] border border-[#94c096]/30 flex items-center gap-1">
                           <span>🟢 EN LÍNEA</span>
                         </span>
                       )}
@@ -1028,7 +1028,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                             ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
                             : u.status === 'pending'
                             ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                            : 'bg-[#00ff66]/10 text-[#00ff66] border-[#00ff66]/30'
+                            : 'bg-[#94c096]/10 text-[#94c096] border-[#94c096]/30'
                         }`}
                       >
                         {isSuspended
@@ -1045,18 +1045,18 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                   {/* Details Grid: Plan & Device Binding */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {/* Plan & Expiry */}
-                    <div className="bg-[#0b0e14] p-2.5 rounded-xl border border-[#30363d] flex flex-col justify-between">
+                    <div className="bg-[#141311] p-2.5 rounded-xl border border-[#38342e] flex flex-col justify-between">
                       <div className="flex items-center justify-between">
-                        <span className="text-[10px] uppercase font-semibold text-[#8b949e]">
+                        <span className="text-[10px] uppercase font-semibold text-[#b0a798]">
                           Plan
                         </span>
                         <span className="font-bold text-white">
                           {u.status === 'pending' ? 'Pendiente' : u.planLabel}
                         </span>
                       </div>
-                      <div className="flex flex-col mt-1.5 pt-1.5 border-t border-[#30363d] gap-1">
+                      <div className="flex flex-col mt-1.5 pt-1.5 border-t border-[#38342e] gap-1">
                         <div className="flex items-center justify-between">
-                          <span className="text-[10px] uppercase font-semibold text-[#8b949e]">
+                          <span className="text-[10px] uppercase font-semibold text-[#b0a798]">
                             Vigencia
                           </span>
                           <div className="flex items-center gap-1.5">
@@ -1068,7 +1068,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                                   ? 'text-rose-400'
                                   : daysLeft !== null && daysLeft !== undefined && daysLeft <= 3
                                   ? 'text-amber-400'
-                                  : 'text-[#00ff66]'
+                                  : 'text-[#94c096]'
                               }`}
                             >
                               {u.status === 'pending'
@@ -1084,7 +1084,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                                   setEditingDaysUserId(u.id);
                                   setCustomDaysInputValue(String(daysLeft ?? 15));
                                 }}
-                                className="px-1.5 py-0.5 rounded bg-[#161b22] hover:bg-[#30363d] text-white border border-[#30363d] text-[10px] font-semibold cursor-pointer transition"
+                                className="px-1.5 py-0.5 rounded bg-[#1f1d1a] hover:bg-[#38342e] text-white border border-[#38342e] text-[10px] font-semibold cursor-pointer transition"
                               >
                                 ✏️ Editar
                               </button>
@@ -1093,15 +1093,15 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                         </div>
 
                         {editingDaysUserId === u.id && (
-                          <div className="mt-1 p-1.5 bg-[#161b22] border border-[#30363d] rounded-xl flex items-center justify-between gap-1 flex-wrap animate-fadeIn">
-                            <span className="text-[10px] text-[#8b949e] font-semibold">Días:</span>
+                          <div className="mt-1 p-1.5 bg-[#1f1d1a] border border-[#38342e] rounded-xl flex items-center justify-between gap-1 flex-wrap animate-fadeIn">
+                            <span className="text-[10px] text-[#b0a798] font-semibold">Días:</span>
                             <input
                               type="number"
                               min="0"
                               max="3650"
                               value={customDaysInputValue}
                               onChange={(e) => setCustomDaysInputValue(e.target.value)}
-                              className="w-16 bg-[#0b0e14] border border-[#30363d] rounded-md px-2 py-0.5 text-white font-mono text-xs font-bold focus:outline-none focus:border-[#00ff66]"
+                              className="w-16 bg-[#141311] border border-[#38342e] rounded-md px-2 py-0.5 text-white font-mono text-xs font-bold focus:outline-none focus:border-[#94c096]"
                             />
                             <div className="flex items-center gap-1">
                               <button
@@ -1113,7 +1113,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                                     setEditingDaysUserId(null);
                                   }
                                 }}
-                                className="px-2 py-0.5 rounded-md bg-[#00ff66] hover:bg-[#00ff66]/90 text-black text-[10px] font-black cursor-pointer shadow-sm"
+                                className="px-2 py-0.5 rounded-md bg-[#94c096] hover:bg-[#94c096]/90 text-black text-[10px] font-black cursor-pointer shadow-sm"
                               >
                                 Fijar
                               </button>
@@ -1126,14 +1126,14 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                                     setEditingDaysUserId(null);
                                   }
                                 }}
-                                className="px-2 py-0.5 rounded-md bg-[#0b0e14] hover:bg-[#30363d] text-white border border-[#30363d] text-[10px] font-semibold cursor-pointer"
+                                className="px-2 py-0.5 rounded-md bg-[#141311] hover:bg-[#38342e] text-white border border-[#38342e] text-[10px] font-semibold cursor-pointer"
                               >
                                 + Sumar
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingDaysUserId(null)}
-                                className="px-1.5 py-0.5 rounded bg-[#30363d] text-white/70 hover:text-white text-[10px] font-bold cursor-pointer"
+                                className="px-1.5 py-0.5 rounded bg-[#38342e] text-white/70 hover:text-white text-[10px] font-bold cursor-pointer"
                               >
                                 ✕
                               </button>
@@ -1144,9 +1144,9 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                     </div>
 
                     {/* Bound Device Info */}
-                    <div className="bg-[#0b0e14] p-2.5 rounded-xl border border-[#30363d] flex flex-col justify-between">
+                    <div className="bg-[#141311] p-2.5 rounded-xl border border-[#38342e] flex flex-col justify-between">
                       <div className="flex items-center justify-between">
-                        <span className="text-[10px] uppercase font-semibold text-[#8b949e] flex items-center gap-1">
+                        <span className="text-[10px] uppercase font-semibold text-[#b0a798] flex items-center gap-1">
                           <Smartphone className="w-3 h-3 text-cyan-400" />
                           <span>Dispositivo (1/1)</span>
                         </span>
@@ -1154,14 +1154,14 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                           className={`text-[10px] font-bold px-1.5 py-0.2 rounded border ${
                             isBound
                               ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30'
-                              : 'bg-[#00ff66]/10 text-[#00ff66] border-[#00ff66]/30'
+                              : 'bg-[#94c096]/10 text-[#94c096] border-[#94c096]/30'
                           }`}
                         >
                           {isBound ? 'Vinculado' : 'Libre'}
                         </span>
                       </div>
 
-                      <div className="mt-1.5 pt-1.5 border-t border-[#30363d] flex items-center justify-between gap-2">
+                      <div className="mt-1.5 pt-1.5 border-t border-[#38342e] flex items-center justify-between gap-2">
                         {isBound ? (
                           <>
                             <p className="text-[11px] font-mono text-white/90 truncate font-medium" title={u.boundDeviceId || ''}>
@@ -1178,7 +1178,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                             </button>
                           </>
                         ) : (
-                          <span className="text-[10px] text-[#8b949e]">
+                          <span className="text-[10px] text-[#b0a798]">
                             Se vinculará al primer ingreso
                           </span>
                         )}
@@ -1188,13 +1188,13 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                       {(() => {
                         const conn = formatLastConnectionInfo(u.lastActiveAt, u.createdAt);
                         return (
-                          <div className="mt-1.5 pt-1.5 border-t border-[#30363d] flex items-center justify-between gap-2">
-                            <span className="text-[10px] uppercase font-semibold text-[#8b949e] flex items-center gap-1">
-                              <Clock className="w-3 h-3 text-[#8b949e]" />
+                          <div className="mt-1.5 pt-1.5 border-t border-[#38342e] flex items-center justify-between gap-2">
+                            <span className="text-[10px] uppercase font-semibold text-[#b0a798] flex items-center gap-1">
+                              <Clock className="w-3 h-3 text-[#b0a798]" />
                               <span>Últ. conexión</span>
                             </span>
                             {isUserOnline ? (
-                              <span className="font-mono text-[10.5px] font-bold text-[#00ff66]">
+                              <span className="font-mono text-[10.5px] font-bold text-[#94c096]">
                                 Ahora (En línea)
                               </span>
                             ) : (
@@ -1210,28 +1210,28 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                   </div>
 
                   {/* Action Buttons Toolbar */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#30363d]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#38342e]">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <div className="flex items-center gap-1 bg-[#0b0e14] border border-[#30363d] rounded-lg p-0.5">
+                      <div className="flex items-center gap-1 bg-[#141311] border border-[#38342e] rounded-lg p-0.5">
                         <select
                           value={userRenewDays[u.id] ?? 30}
                           onChange={(e) => setUserRenewDays((prev) => ({ ...prev, [u.id]: Number(e.target.value) }))}
                           className="bg-transparent text-white text-[11px] font-semibold px-1.5 py-1 focus:outline-none cursor-pointer"
                         >
-                          <option value={1} className="bg-[#161b22] text-white">⚡ 1 Día</option>
-                          <option value={3} className="bg-[#161b22] text-white">⚡ 3 Días</option>
-                          <option value={7} className="bg-[#161b22] text-white">📅 7 Días</option>
-                          <option value={15} className="bg-[#161b22] text-white">📅 15 Días</option>
-                          <option value={30} className="bg-[#161b22] text-white">🗓️ 30 Días</option>
-                          <option value={60} className="bg-[#161b22] text-white">🗓️ 60 Días</option>
-                          <option value={90} className="bg-[#161b22] text-white">🗓️ 90 Días</option>
-                          <option value={365} className="bg-[#161b22] text-white">🏆 365 Días</option>
-                          <option value={0} className="bg-[#161b22] text-white">♾️ Vitalicio</option>
+                          <option value={1} className="bg-[#1f1d1a] text-white">⚡ 1 Día</option>
+                          <option value={3} className="bg-[#1f1d1a] text-white">⚡ 3 Días</option>
+                          <option value={7} className="bg-[#1f1d1a] text-white">📅 7 Días</option>
+                          <option value={15} className="bg-[#1f1d1a] text-white">📅 15 Días</option>
+                          <option value={30} className="bg-[#1f1d1a] text-white">🗓️ 30 Días</option>
+                          <option value={60} className="bg-[#1f1d1a] text-white">🗓️ 60 Días</option>
+                          <option value={90} className="bg-[#1f1d1a] text-white">🗓️ 90 Días</option>
+                          <option value={365} className="bg-[#1f1d1a] text-white">🏆 365 Días</option>
+                          <option value={0} className="bg-[#1f1d1a] text-white">♾️ Vitalicio</option>
                         </select>
                         <button
                           type="button"
                           onClick={() => handleRenewUser(u.id, u.username, userRenewDays[u.id] ?? 30, 'SET')}
-                          className="px-2.5 py-1 rounded-md bg-[#00ff66] hover:bg-[#00ff66]/90 text-black text-[11px] font-black transition cursor-pointer flex items-center gap-1 shadow-sm"
+                          className="px-2.5 py-1 rounded-md bg-[#94c096] hover:bg-[#94c096]/90 text-black text-[11px] font-black transition cursor-pointer flex items-center gap-1 shadow-sm"
                         >
                           <UserCheck className="w-3 h-3" />
                           <span>{u.status === 'pending' ? 'Aprobar' : 'Fijar'}</span>
@@ -1240,7 +1240,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                           <button
                             type="button"
                             onClick={() => handleRenewUser(u.id, u.username, userRenewDays[u.id] ?? 30, 'ADD')}
-                            className="px-2 py-1 rounded-md bg-[#161b22] hover:bg-[#30363d] text-white text-[11px] font-semibold transition cursor-pointer"
+                            className="px-2 py-1 rounded-md bg-[#1f1d1a] hover:bg-[#38342e] text-white text-[11px] font-semibold transition cursor-pointer"
                           >
                             + Sumar
                           </button>
@@ -1264,7 +1264,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                       <button
                         type="button"
                         onClick={() => handleRenewUser(u.id, u.username, 30, 'SET')}
-                        className="px-2 py-1 rounded-lg bg-[#0b0e14] hover:bg-[#30363d] text-white border border-[#30363d] text-[11px] font-semibold transition cursor-pointer"
+                        className="px-2 py-1 rounded-lg bg-[#141311] hover:bg-[#38342e] text-white border border-[#38342e] text-[11px] font-semibold transition cursor-pointer"
                       >
                         30d
                       </button>
@@ -1275,7 +1275,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                           onClick={() => handleToggleUserStatus(u.id, u.status, u.username)}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer border ${
                             isSuspended
-                              ? 'bg-[#00ff66]/10 text-[#00ff66] hover:bg-[#00ff66]/20 border-[#00ff66]/30'
+                              ? 'bg-[#94c096]/10 text-[#94c096] hover:bg-[#94c096]/20 border-[#94c096]/30'
                               : 'bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border-rose-500/30'
                           }`}
                         >
@@ -1298,7 +1298,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteUserKey(null)}
-                            className="px-2 py-0.5 rounded bg-[#0b0e14] text-[#8b949e] hover:text-white border border-[#30363d] text-[10px] font-semibold transition cursor-pointer"
+                            className="px-2 py-0.5 rounded bg-[#141311] text-[#b0a798] hover:text-white border border-[#38342e] text-[10px] font-semibold transition cursor-pointer"
                           >
                             No
                           </button>
@@ -1307,7 +1307,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteUserKey(u.username || u.id)}
-                          className="px-2 py-1 rounded-lg bg-[#0b0e14] hover:bg-rose-500/10 text-rose-400 border border-[#30363d] hover:border-rose-500/30 text-[11px] font-medium flex items-center gap-1 transition cursor-pointer"
+                          className="px-2 py-1 rounded-lg bg-[#141311] hover:bg-rose-500/10 text-rose-400 border border-[#38342e] hover:border-rose-500/30 text-[11px] font-medium flex items-center gap-1 transition cursor-pointer"
                           title={`Eliminar @${u.username}`}
                         >
                           <Trash2 className="w-3 h-3" />
@@ -1323,9 +1323,9 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                         )}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-2.5 py-1 rounded-lg bg-[#00ff66]/10 hover:bg-[#00ff66]/20 text-[#00ff66] border border-[#00ff66]/30 text-[11px] font-semibold flex items-center gap-1 transition"
+                        className="px-2.5 py-1 rounded-lg bg-[#94c096]/10 hover:bg-[#94c096]/20 text-[#94c096] border border-[#94c096]/30 text-[11px] font-semibold flex items-center gap-1 transition"
                       >
-                        <MessageCircle className="w-3 h-3 text-[#00ff66]" />
+                        <MessageCircle className="w-3 h-3 text-[#94c096]" />
                         <span>WhatsApp</span>
                       </a>
                     )}
@@ -1338,8 +1338,8 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
 
           {/* Barra de Paginación */}
           {filteredUsersList.length > 0 && (
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 px-1 border-t border-[#30363d] text-xs">
-              <div className="flex items-center gap-2 text-[#8b949e] flex-wrap">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 px-1 border-t border-[#38342e] text-xs">
+              <div className="flex items-center gap-2 text-[#b0a798] flex-wrap">
                 <span>Mostrando</span>
                 <span className="font-bold text-white">
                   {(safeCurrentPage - 1) * pageSize + 1} - {Math.min(safeCurrentPage * pageSize, filteredUsersList.length)}
@@ -1348,19 +1348,19 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                 <span className="font-bold text-white">{filteredUsersList.length}</span>
                 <span>usuarios</span>
 
-                <span className="mx-1 text-[#30363d]">|</span>
-                <span className="text-[#8b949e]">Por pág:</span>
+                <span className="mx-1 text-[#38342e]">|</span>
+                <span className="text-[#b0a798]">Por pág:</span>
                 <select
                   value={pageSize}
                   onChange={(e) => {
                     setPageSize(Number(e.target.value));
                     setCurrentPage(1);
                   }}
-                  className="bg-[#0b0e14] border border-[#30363d] rounded-md px-1.5 py-0.5 text-xs text-white font-medium focus:outline-none focus:border-[#d9b114]"
+                  className="bg-[#141311] border border-[#38342e] rounded-md px-1.5 py-0.5 text-xs text-white font-medium focus:outline-none focus:border-[#e2b95f]"
                 >
-                  <option value={10} className="bg-[#161b22] text-white">10</option>
-                  <option value={25} className="bg-[#161b22] text-white">25</option>
-                  <option value={50} className="bg-[#161b22] text-white">50</option>
+                  <option value={10} className="bg-[#1f1d1a] text-white">10</option>
+                  <option value={25} className="bg-[#1f1d1a] text-white">25</option>
+                  <option value={50} className="bg-[#1f1d1a] text-white">50</option>
                 </select>
               </div>
 
@@ -1369,13 +1369,13 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                   type="button"
                   disabled={safeCurrentPage <= 1}
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  className="p-1.5 rounded-lg border border-[#30363d] bg-[#0b0e14] text-white hover:bg-[#161b22] disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+                  className="p-1.5 rounded-lg border border-[#38342e] bg-[#141311] text-white hover:bg-[#1f1d1a] disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
                   title="Página Anterior"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
 
-                <span className="px-2.5 py-1 text-xs font-semibold text-[#8b949e]">
+                <span className="px-2.5 py-1 text-xs font-semibold text-[#b0a798]">
                   Pág. <span className="text-white font-bold">{safeCurrentPage}</span> de {totalPages}
                 </span>
 
@@ -1383,7 +1383,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                   type="button"
                   disabled={safeCurrentPage >= totalPages}
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  className="p-1.5 rounded-lg border border-[#30363d] bg-[#0b0e14] text-white hover:bg-[#161b22] disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+                  className="p-1.5 rounded-lg border border-[#38342e] bg-[#141311] text-white hover:bg-[#1f1d1a] disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
                   title="Página Siguiente"
                 >
                   <ChevronRight className="w-4 h-4" />

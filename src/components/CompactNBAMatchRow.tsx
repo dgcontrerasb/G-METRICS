@@ -1,11 +1,10 @@
-import { getNBAFavoritePrice } from '../services/nbaEngine';
 import React from 'react';
 import { NBAMatchFixture, NBAAnalysis } from '../types';
-import { Check, BarChart2, Star, Flame, Ticket } from 'lucide-react';
+import { Check, BarChart2, Star, Flame } from 'lucide-react';
+import { FieldMatchCard } from './FieldMatchCard';
 import { NBAPredictionCard } from './NBAPredictionCard';
 import { formatCompactTeamName } from '../services/leagueCategorizer';
 import { evaluateNBAMarketsLiveStatus } from '../services/nbaEngine';
-import { useParlay } from '../context/ParlayContext';
 
 interface CompactNBAMatchRowProps {
   fixture: NBAMatchFixture;
@@ -40,7 +39,6 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
   isRecentlyUpdated = false,
   isFullWidthDesktop = false
 }) => {
-  const { isPickInParlay, togglePick } = useParlay();
   const { homeTeam, awayTeam, status } = fixture;
   const isLive = status === 'IN_PLAY';
   const isFinished = status === 'FINISHED';
@@ -52,31 +50,65 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
   const mainPickHit = evaluatedMarkets[0]?.isHit ?? false;
   const favTeam = analysis.pHomeWin >= analysis.pAwayWin ? homeTeam : awayTeam;
   const favProb = Math.max(analysis.pHomeWin, analysis.pAwayWin);
-  const favPrice = getNBAFavoritePrice(analysis);
-  const bestOdd = favPrice.odd;
-  const inParlay = isPickInParlay(fixture.id, 'NBA_ML');
-
+  const openMatch = () => {
+    if (typeof window !== 'undefined' && window.innerWidth >= 1280 && onSelectSpotlight) {
+      onSelectSpotlight(fixture, analysis);
+    } else if (onOpenDetail) {
+      onOpenDetail(fixture, analysis);
+    } else {
+      onToggleExpand();
+    }
+  };
   return (
     <div data-tour="tour-match-card" className={`transition-colors duration-150 ${
       isRecentlyUpdated
-        ? 'border-l-2 border-[#00ff66] bg-[var(--accent-cyber-subtle)]'
+        ? 'border-l-2 border-[#94c096] bg-[var(--accent-cyber-subtle)]'
         : isSpotlightActive
-        ? 'border-l-2 border-[#d9b114] bg-[var(--brand-gold-subtle)]'
+        ? 'border-l-2 border-[#e2b95f] bg-[var(--brand-gold-subtle)]'
         : isSelected
-        ? 'border-l-2 border-[#d9b114] bg-[var(--brand-gold-subtle)]'
+        ? 'border-l-2 border-[#e2b95f] bg-[var(--brand-gold-subtle)]'
         : 'border-l-2 border-transparent hover:bg-[var(--bg-card-hover)]'
     }`}>
+      <FieldMatchCard
+        sport="BASKETBALL"
+        home={{ name: formatCompactTeamName(homeTeam.name), logo: homeTeam.logo, winProb: analysis.pHomeWin }}
+        away={{ name: formatCompactTeamName(awayTeam.name), logo: awayTeam.logo, winProb: analysis.pAwayWin }}
+        score={isLive || isFinished ? fixture.currentScore ?? { home: 0, away: 0 } : null}
+        isLive={isLive}
+        clock={
+isLive ? (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 font-mono tabular-nums tracking-tight font-semibold text-[10px] animate-pulse border border-rose-500/30 shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                  <span>VIVO • {fixture.livePeriod === 'HT' ? 'MT' : fixture.livePeriod || 'Q1'}</span>
+                </span>
+              ) : isFinished ? (
+                <span className="px-1.5 py-0.5 rounded bg-[#141311] text-[#b0a798] font-mono tabular-nums text-[10px] font-medium border border-[#38342e] shrink-0">
+                  FIN
+                </span>
+              ) : (
+                <span className="px-1.5 py-0.5 rounded bg-[#141311] text-[#b0a798] font-mono tabular-nums text-[10px] font-medium border border-[#38342e] shrink-0">
+                  {fixture.time}
+                </span>
+              )
+        }
+        venue={fixture.arena?.name}
+        liveInfo={
+          hasStarted ? `${mainPickHit ? '✅' : '❌'} ${isFinished ? 'Se cumplieron' : 'Van'} ${hitsCount} de ${evaluatedMarkets.length} pronósticos` : undefined
+        }
+        pick={
+          isFinished
+            ? undefined
+            : { label: `Gana ${favTeam.name}`, probability: Math.round(favProb) }
+        }
+        isSelected={isSelected}
+        onToggleSelect={onToggleSelect ? () => onToggleSelect(fixture.id) : undefined}
+        isFavorite={isFavorite}
+        onToggleFavorite={onToggleFavorite ? () => onToggleFavorite(fixture.id) : undefined}
+        onOpen={openMatch}
+      />
       <div
-        onClick={() => {
-          if (typeof window !== 'undefined' && window.innerWidth >= 1280 && onSelectSpotlight) {
-            onSelectSpotlight(fixture, analysis);
-          } else if (onOpenDetail) {
-            onOpenDetail(fixture, analysis);
-          } else {
-            onToggleExpand();
-          }
-        }}
-        className={`px-3 sm:px-4 py-2 cursor-pointer select-none ${
+        onClick={openMatch}
+        className={`max-sm:hidden px-3 sm:px-4 py-2 cursor-pointer select-none ${
           isFullWidthDesktop
             ? 'flex flex-col gap-1.5 md:grid md:grid-cols-[1.08fr_1fr] md:items-center md:gap-4'
             : 'flex flex-col gap-1.5'
@@ -112,7 +144,7 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
                   {fixture.currentScore ? `${fixture.currentScore.home} - ${fixture.currentScore.away}` : '0 - 0'}
                 </span>
               ) : (
-                <span className="text-[#8b949e] text-[10px] font-medium">VS</span>
+                <span className="text-[#b0a798] text-[10px] font-medium">VS</span>
               )}
             </div>
 
@@ -138,11 +170,11 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
           </div>
 
           {/* LÍNEA 2: HORA COMPACTA + PICK MÓVIL / LIGA PC + CUOTAS + FAVORITO + CHECKBOX */}
-          <div className="flex items-center justify-between gap-1.5 sm:gap-2 pt-1 border-t border-[#21262d] text-[11px]">
+          <div className="flex items-center justify-between gap-1.5 sm:gap-2 pt-1 border-t border-[#2c2925] text-[11px]">
             {/* Izquierda: Hora / Estado + Liga o Pick en Móvil */}
             <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
               {isRecentlyUpdated && (
-                <span className="px-2 py-0.5 rounded-md bg-[#00ff66] text-slate-950 font-mono font-bold text-[9.5px] uppercase tracking-tight animate-bounce shrink-0 shadow-xs">
+                <span className="px-2 py-0.5 rounded-md bg-[#94c096] text-slate-950 font-mono font-bold text-[9.5px] uppercase tracking-tight animate-bounce shrink-0 shadow-xs">
                   🏀 ¡PUNTOS! {fixture.currentScore ? `${fixture.currentScore.home}-${fixture.currentScore.away}` : ''}
                 </span>
               )}
@@ -152,11 +184,11 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
                   <span>VIVO • {fixture.livePeriod === 'HT' ? 'MT' : fixture.livePeriod || 'Q1'}</span>
                 </span>
               ) : isFinished ? (
-                <span className="px-1.5 py-0.5 rounded bg-[#0b0e14] text-[#8b949e] font-mono tabular-nums text-[10px] font-medium border border-[#30363d] shrink-0">
+                <span className="px-1.5 py-0.5 rounded bg-[#141311] text-[#b0a798] font-mono tabular-nums text-[10px] font-medium border border-[#38342e] shrink-0">
                   FIN
                 </span>
               ) : (
-                <span className="px-1.5 py-0.5 rounded bg-[#0b0e14] text-[#8b949e] font-mono tabular-nums text-[10px] font-medium border border-[#30363d] shrink-0">
+                <span className="px-1.5 py-0.5 rounded bg-[#141311] text-[#b0a798] font-mono tabular-nums text-[10px] font-medium border border-[#38342e] shrink-0">
                   {fixture.time}
                 </span>
               )}
@@ -165,7 +197,7 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
                 <span
                   className={`px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold border shrink-0 ${
                     mainPickHit
-                      ? 'bg-[#00ff66]/15 text-[#00ff66] border-[#00ff66]/40'
+                      ? 'bg-[#94c096]/15 text-[#94c096] border-[#94c096]/40'
                       : 'bg-rose-500/15 text-rose-400 border-rose-500/40'
                   }`}
                   title="Estado de las apuestas pre-partido y props de jugadores"
@@ -174,17 +206,17 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
                 </span>
               ) : (
                 <span
-                  className="inline-flex sm:hidden items-center gap-1 px-1.5 py-0.5 rounded bg-[#0b0e14] text-slate-300 border border-[#30363d] font-mono text-[9.5px] font-semibold truncate min-w-0"
+                  className="inline-flex sm:hidden items-center gap-1 px-1.5 py-0.5 rounded bg-[#141311] text-slate-300 border border-[#38342e] font-mono text-[9.5px] font-semibold truncate min-w-0"
                   title={`Gana ${favTeam.name} (${favProb}%)`}
                 >
                   🏀 {favTeam.shortName || formatCompactTeamName(favTeam.name)} <strong className="font-mono tabular-nums text-white">{favProb}%</strong>
                 </span>
               )}
 
-              <span className={hasStarted ? 'hidden @min-[490px]:inline text-[#30363d] shrink-0' : 'hidden sm:inline text-[#30363d] shrink-0'}>·</span>
+              <span className={hasStarted ? 'hidden @min-[490px]:inline text-[#38342e] shrink-0' : 'hidden sm:inline text-[#38342e] shrink-0'}>·</span>
 
               <span
-                className={hasStarted ? 'hidden @min-[490px]:inline text-[11px] font-normal text-[#8b949e] truncate' : 'hidden sm:inline text-[11px] font-normal text-[#8b949e] truncate'}
+                className={hasStarted ? 'hidden @min-[490px]:inline text-[11px] font-normal text-[#b0a798] truncate' : 'hidden sm:inline text-[11px] font-normal text-[#b0a798] truncate'}
                 title={`${fixture.league?.name || 'NBA'} · ${fixture.arena?.name || ''}`}
               >
                 {fixture.league?.name || 'NBA'}
@@ -206,7 +238,7 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
                 }}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md hover:bg-[var(--bg-card-hover)] text-slate-300 hover:text-white text-[10.5px] font-semibold transition-colors shrink-0 cursor-pointer"
               >
-                <BarChart2 className="w-3 h-3 text-[#d9b114]" strokeWidth={2} />
+                <BarChart2 className="w-3 h-3 text-[#e2b95f]" strokeWidth={2} />
                 <span className="hidden @min-[435px]:inline">Ver Cuotas y Datos</span>
                 <span className="hidden @min-[305px]:@max-[435px]:inline">Ver Cuotas</span>
                 <span className="hidden @max-[305px]:inline">Cuotas</span>
@@ -221,13 +253,13 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
                   }}
                   className={`w-6 h-6 rounded-md transition-colors cursor-pointer border flex items-center justify-center shrink-0 ${
                     isFavorite
-                      ? 'bg-[#d9b114]/15 text-[#d9b114] border-[#d9b114]/50 shadow-2xs'
-                      : 'bg-[#0b0e14] text-[#8b949e] hover:text-[#d9b114] hover:border-[#d9b114]/40 border-[#30363d]'
+                      ? 'bg-[#e2b95f]/15 text-[#e2b95f] border-[#e2b95f]/50 shadow-2xs'
+                      : 'bg-[#141311] text-[#b0a798] hover:text-[#e2b95f] hover:border-[#e2b95f]/40 border-[#38342e]'
                   }`}
                   title={isFavorite ? 'Quitar de Favoritos (Alertas activas)' : 'Añadir a Favoritos para recibir alertas en vivo'}
                   aria-label={isFavorite ? 'Quitar de Favoritos' : 'Añadir a Favoritos'}
                 >
-                  <Star className={`w-3.5 h-3.5 ${isFavorite ? 'fill-[#d9b114] text-[#d9b114]' : ''}`} strokeWidth={2} />
+                  <Star className={`w-3.5 h-3.5 ${isFavorite ? 'fill-[#e2b95f] text-[#e2b95f]' : ''}`} strokeWidth={2} />
                 </button>
               )}
 
@@ -240,8 +272,8 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
                   }}
                   className={`w-5 h-5 rounded-md transition-colors cursor-pointer border flex items-center justify-center shrink-0 ${
                     isSelected
-                      ? 'bg-[#d9b114] text-slate-950 border-[#d9b114]'
-                      : 'bg-[#0b0e14] text-transparent hover:border-[#8b949e] border-[#30363d]'
+                      ? 'bg-[#e2b95f] text-slate-950 border-[#e2b95f]'
+                      : 'bg-[#141311] text-transparent hover:border-[#b0a798] border-[#38342e]'
                   }`}
                   title={isSelected ? 'Quitar de selección' : 'Seleccionar partido'}
                   aria-label={isSelected ? 'Quitar de selección' : 'Seleccionar partido'}
@@ -255,82 +287,51 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
 
         {/* TELEMETRÍA RÁPIDA NBA +EV (Opción 1: solo visible en PC cuando cierra fila en md:col-span-2) */}
         {isFullWidthDesktop && (
-          <div className="hidden md:flex flex-col justify-between gap-1.5 pl-4 border-l border-[#21262d] min-w-0">
+          <div className="hidden md:flex flex-col justify-between gap-1.5 pl-4 border-l border-[#2c2925] min-w-0">
             <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
               <span className="inline-flex items-center gap-1 font-bold text-slate-300 uppercase tracking-wider">
-                <Flame className="w-3 h-3 text-[#d9b114]" strokeWidth={2} />
+                <Flame className="w-3 h-3 text-[#e2b95f]" strokeWidth={2} />
                 <span>Telemetría Rápida NBA</span>
                 {isValueBet && (
-                  <span className="px-1.5 py-0.2 rounded bg-[#00ff66]/15 text-[#00ff66] border border-[#00ff66]/30 text-[9px] font-bold">
+                  <span className="px-1.5 py-0.2 rounded bg-[#94c096]/15 text-[#94c096] border border-[#94c096]/30 text-[9px] font-bold">
                     +EV
                   </span>
                 )}
               </span>
-              <span className="text-[#8b949e] tabular-nums">
+              <span className="text-[#b0a798] tabular-nums">
                 Pace: <strong className="text-white font-mono tabular-nums">{analysis.expectedPace}</strong> · Total:{' '}
                 <strong className="text-white font-mono tabular-nums">{analysis.projectedTotalPoints} pts</strong>
               </span>
             </div>
 
             <div className="grid grid-cols-3 gap-1.5 text-center font-mono tabular-nums text-[10px]">
-              <div className="px-1.5 py-0.5 rounded-md bg-[#0b0e14] border border-[#30363d] text-[#8b949e] truncate">
+              <div className="px-1.5 py-0.5 rounded-md bg-[#141311] border border-[#38342e] text-[#b0a798] truncate">
                 {homeTeam.shortName || 'LOC'}: <strong className="text-white font-mono tabular-nums">{analysis.pHomeWin}%</strong>
               </div>
-              <div className="px-1.5 py-0.5 rounded-md bg-[#0b0e14] border border-[#30363d] text-[#8b949e] truncate">
+              <div className="px-1.5 py-0.5 rounded-md bg-[#141311] border border-[#38342e] text-[#b0a798] truncate">
                 O/{analysis.fairTotalLine}: <strong className="text-white font-mono tabular-nums">{analysis.overTotalProb}%</strong>
               </div>
-              <div className="px-1.5 py-0.5 rounded-md bg-[#0b0e14] border border-[#30363d] text-[#8b949e] truncate">
+              <div className="px-1.5 py-0.5 rounded-md bg-[#141311] border border-[#38342e] text-[#b0a798] truncate">
                 {awayTeam.shortName || 'VIS'}: <strong className="text-white font-mono tabular-nums">{analysis.pAwayWin}%</strong>
               </div>
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-0.5">
               <span
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#0b0e14] text-slate-300 border border-[#30363d] text-[10.5px] font-semibold truncate min-w-0"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#141311] text-slate-300 border border-[#38342e] text-[10.5px] font-semibold truncate min-w-0"
                 title={`Gana ${favTeam.name}`}
               >
                 🏀 Gana {favTeam.shortName || formatCompactTeamName(favTeam.name)} ·{' '}
                 <strong className="font-mono tabular-nums text-white">{favProb}%</strong>
               </span>
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  togglePick({
-                    id: `${fixture.id}_NBA_ML`,
-                    fixtureId: fixture.id,
-                    sport: 'NBA',
-                    matchTitle: `${homeTeam.name} vs ${awayTeam.name}`,
-                    homeTeamName: homeTeam.name,
-                    awayTeamName: awayTeam.name,
-                    matchDate: fixture.date,
-                    matchTime: fixture.time,
-                    marketKey: 'NBA_ML',
-                    selectionLabel: `Gana ${favTeam.name}`,
-                    referenceOdd: bestOdd,
-                    userOdd: bestOdd,
-                    probability: favProb,
-                    isEV: favPrice.isValueBet
-                  });
-                }}
-                className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold transition-colors cursor-pointer inline-flex items-center gap-1 border shrink-0 ${
-                  inParlay
-                    ? 'bg-[#d9b114] text-slate-950 border-[#d9b114]'
-                    : 'bg-[#0b0e14] hover:bg-[#1c2129] text-white border-[#30363d]'
-                }`}
-                title="Añadir Moneyline destacado al boleto combinada"
-              >
-                <Ticket className="w-3 h-3 text-[#d9b114]" strokeWidth={2} />
-                <span>{inParlay ? '✓ Boleto' : '+ Boleto'}</span>
-              </button>
             </div>
           </div>
         )}
       </div>
 
       {!onOpenDetail && isExpanded && (
-        <div className="border-t border-[#21262d] p-2 sm:p-3 bg-[#0b0e14]/80">
+        <div className="border-t border-[#2c2925] p-2 sm:p-3 bg-[#141311]/80">
           <NBAPredictionCard
             fixture={fixture}
             analysis={analysis}

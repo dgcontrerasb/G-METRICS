@@ -247,7 +247,7 @@ export const ParlayProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     if (jointProbability >= 50) {
       return {
-        label: 'Probabilidad Alta (Bajo Riesgo)',
+        label: 'Riesgo bajo',
         badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
         dotColor: '#10b981',
         description: 'Excelente solidez estadística basada en el motor G METRICS.'

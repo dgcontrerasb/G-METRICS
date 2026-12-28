@@ -77,7 +77,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
       <div className="pb-3.5 border-b border-[var(--border-subtle)] space-y-2.5">
         <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
           <div className="flex items-baseline gap-3 flex-wrap">
-            <span className="text-3xl sm:text-4xl font-black font-mono tabular-nums tracking-tight text-[#00ff66]">
+            <span className="text-3xl sm:text-4xl font-black font-mono tabular-nums tracking-tight text-[#94c096]">
               {auditData.globalAccuracy}%
             </span>
             <span className="text-xs font-semibold text-[var(--text-muted)]">
@@ -94,7 +94,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
             </span>
             <span>
               ROI{' '}
-              <strong className="text-[#00ff66] font-bold">+{auditData.accumulatedROI}%</strong>
+              <strong className="text-[#94c096] font-bold">+{auditData.accumulatedROI}%</strong>
             </span>
             <span>
               Racha{' '}
@@ -104,7 +104,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
             </span>
             <span>
               Cuota{' '}
-              <strong className="text-[#d9b114] font-bold">
+              <strong className="text-[#e2b95f] font-bold">
                 @{auditData.avgWinningOdd.toFixed(2)}
               </strong>
             </span>
@@ -113,13 +113,13 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
           <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-[#00ff66] shrink-0" />
+            <ShieldCheck className="w-3.5 h-3.5 text-[#94c096] shrink-0" />
             <span>1 Partido = 1 Veredicto sellado pre-partido · Cero ediciones retroactivas</span>
           </span>
           <button
             type="button"
             onClick={() => setShowMarketBreakdown((prev) => !prev)}
-            className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[#d9b114] hover:underline cursor-pointer"
+            className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[#e2b95f] hover:underline cursor-pointer"
           >
             <span>{showMarketBreakdown ? 'Ocultar por mercado' : 'Ver por mercado'}</span>
             <ChevronDown
@@ -142,11 +142,11 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
                 <div className="flex items-center gap-2.5 shrink-0">
                   <div className="w-16 h-1 rounded-full bg-[var(--border-hairline)] overflow-hidden">
                     <div
-                      className="bg-[#00e676] h-full rounded-full"
+                      className="bg-[#8ab88d] h-full rounded-full"
                       style={{ width: `${m.accuracy}%` }}
                     />
                   </div>
-                  <span className="font-mono tabular-nums font-bold text-[#00ff66] w-10 text-right">
+                  <span className="font-mono tabular-nums font-bold text-[#94c096] w-10 text-right">
                     {m.accuracy}%
                   </span>
                   <span className="font-mono tabular-nums text-[10px] text-[var(--text-dim)] w-10 text-right">
@@ -174,7 +174,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap border shrink-0 ${
                     isSelected
                       ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.25)]'
-                      : 'bg-[#161b22] border-[#30363d] text-[#8b949e] hover:text-white hover:border-[#8b949e]'
+                      : 'bg-[#1f1d1a] border-[#38342e] text-[#b0a798] hover:text-white hover:border-[#b0a798]'
                   }`}
                 >
                   <Calendar className="w-3 h-3" />
@@ -183,7 +183,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
                     className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-black ${
                       isSelected
                         ? 'bg-emerald-400 text-black'
-                        : 'bg-[#0b0e14] text-[#00ff66] border border-[#30363d]'
+                        : 'bg-[#141311] text-[#94c096] border border-[#38342e]'
                     }`}
                   >
                     {w.accuracyRate}%
@@ -194,12 +194,12 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
           </div>
 
           {/* Filtro por Deporte */}
-          <div className="flex items-center gap-1 p-0.5 rounded-xl bg-[#161b22] border border-[#30363d] shrink-0 self-start sm:self-auto">
+          <div className="flex items-center gap-1 p-0.5 rounded-xl bg-[#1f1d1a] border border-[#38342e] shrink-0 self-start sm:self-auto">
             <button
               type="button"
               onClick={() => setSportFilter('ALL')}
               className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition-colors cursor-pointer ${
-                sportFilter === 'ALL' ? 'bg-[#0b0e14] text-white shadow-xs' : 'text-[#8b949e] hover:text-white'
+                sportFilter === 'ALL' ? 'bg-[#141311] text-white shadow-xs' : 'text-[#b0a798] hover:text-white'
               }`}
             >
               Todos ({currentWeek.picks.length})
@@ -208,7 +208,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
               type="button"
               onClick={() => setSportFilter('SOCCER')}
               className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                sportFilter === 'SOCCER' ? 'bg-[#0b0e14] text-white shadow-xs' : 'text-[#8b949e] hover:text-white'
+                sportFilter === 'SOCCER' ? 'bg-[#141311] text-white shadow-xs' : 'text-[#b0a798] hover:text-white'
               }`}
             >
               <span>⚽ Fútbol</span>
@@ -217,7 +217,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
               type="button"
               onClick={() => setSportFilter('NBA')}
               className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                sportFilter === 'NBA' ? 'bg-[#0b0e14] text-white shadow-xs' : 'text-[#8b949e] hover:text-white'
+                sportFilter === 'NBA' ? 'bg-[#141311] text-white shadow-xs' : 'text-[#b0a798] hover:text-white'
               }`}
             >
               <span>🏀 NBA</span>
@@ -227,20 +227,20 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
 
         {/* Buscador de Eventos */}
         <div className="relative">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#8b949e]" />
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#b0a798]" />
           <input
             type="text"
             placeholder="Buscar por equipo, torneo, mercado o selección..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-[#161b22] border border-[#30363d] rounded-xl py-1.5 pl-8 pr-3 text-xs text-white placeholder-[#8b949e] focus:outline-none focus:border-emerald-400 font-medium"
+            className="w-full bg-[#1f1d1a] border border-[#38342e] rounded-xl py-1.5 pl-8 pr-3 text-xs text-white placeholder-[#b0a798] focus:outline-none focus:border-emerald-400 font-medium"
           />
         </div>
       </div>
 
       {/* ================= 4. BITÁCORA DE PICKS AUDITADOS ================= */}
       <div className="space-y-2">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-[11px] text-[#8b949e] px-1">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-[11px] text-[#b0a798] px-1">
           <div className="flex items-center gap-2 flex-wrap">
             <span>
               Mostrando <b>{filteredPicks.length}</b> de <b>{currentWeek.picks.length}</b> picks de la {currentWeek.label}
@@ -253,21 +253,21 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
               <span>Actualizado en vivo</span>
             </span>
           </div>
-          <span className="font-mono text-[#00ff66] font-bold">
+          <span className="font-mono text-[#94c096] font-bold">
             {currentWeek.wonPicks} Acertados · {currentWeek.totalPicks - currentWeek.wonPicks} Fallados
           </span>
         </div>
 
         {/* Micro-indicación interactiva */}
-        <div className="flex items-center justify-between gap-2 px-1 pt-0.5 text-[11px] text-[#8b949e]">
+        <div className="flex items-center justify-between gap-2 px-1 pt-0.5 text-[11px] text-[#b0a798]">
           <span className="inline-flex items-center gap-1.5">
-            <BarChart2 className="w-3.5 h-3.5 text-[#d9b114] shrink-0" />
+            <BarChart2 className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" />
             <span>Toca cualquier partido para ver estadísticas completas, minuto a minuto y picks.</span>
           </span>
         </div>
 
         {/* Listado limpio sin cajas (formato ledger interactivo) */}
-        <div className="border-y border-[#30363d]/70 divide-y divide-[#30363d]/45">
+        <div className="border-y border-[#38342e]/70 divide-y divide-[#38342e]/45">
           {filteredPicks.slice(0, visibleCount).map((pick) => {
             const isWon = pick.status === 'WON';
             const isLoadingRow = loadingPickId === pick.id;
@@ -279,7 +279,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
                 type="button"
                 onClick={() => onSelectAuditPick?.(pick)}
                 disabled={isLoadingRow}
-                className="group w-full text-left py-2.5 sm:py-3 px-2 sm:px-3 flex items-center gap-2.5 sm:gap-3.5 hover:bg-[#161b22]/85 transition-colors cursor-pointer content-visibility-auto disabled:opacity-70"
+                className="group w-full text-left py-2.5 sm:py-3 px-2 sm:px-3 flex items-center gap-2.5 sm:gap-3.5 hover:bg-[#1f1d1a]/85 transition-colors cursor-pointer content-visibility-auto disabled:opacity-70"
               >
                 {/* Check verde o X roja */}
                 <span
@@ -287,7 +287,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
                   title={isWon ? 'Pick acertado' : 'Pick no cumplido'}
                   className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center shrink-0 border ${
                     isWon
-                      ? 'bg-[#00ff66]/10 border-[#00ff66]/45 text-[#00ff66]'
+                      ? 'bg-[#94c096]/10 border-[#94c096]/45 text-[#94c096]'
                       : 'bg-rose-500/10 border-rose-500/45 text-rose-400'
                   }`}
                 >
@@ -301,10 +301,10 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
                 {/* Contenido central: Liga/Fecha + Duelo + Pick */}
                 <div className="min-w-0 flex-1">
                   {/* Línea superior: deporte · liga · fecha */}
-                  <div className="flex items-center gap-1.5 text-[10px] text-[#8b949e] mb-0.5 truncate">
+                  <div className="flex items-center gap-1.5 text-[10px] text-[#b0a798] mb-0.5 truncate">
                     <span className="shrink-0">{pick.sport === 'NBA' ? '🏀' : '⚽'}</span>
                     <span className="font-semibold text-slate-300 truncate">{pick.league}</span>
-                    <span className="text-[#30363d]">·</span>
+                    <span className="text-[#38342e]">·</span>
                     <span className="font-mono shrink-0">{pick.date}</span>
                   </div>
 
@@ -322,7 +322,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
                           className="w-4 h-4 sm:w-5 sm:h-5 object-contain shrink-0"
                         />
                       ) : null}
-                      <span className="font-bold text-xs sm:text-[13.5px] text-white group-hover:text-[#d9b114] transition-colors truncate">
+                      <span className="font-bold text-xs sm:text-[13.5px] text-white group-hover:text-[#e2b95f] transition-colors truncate">
                         {pick.match}
                       </span>
                       {pick.awayLogo ? (
@@ -349,21 +349,21 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
 
                   {/* Línea inferior: Pick #1 + cuota + certeza */}
                   <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 mt-0.5 text-[10.5px] sm:text-[11px]">
-                    <span className="text-[#8b949e] truncate max-w-[230px] sm:max-w-none">
+                    <span className="text-[#b0a798] truncate max-w-[230px] sm:max-w-none">
                       <span className="text-slate-400 font-semibold">Pick #1:</span>{' '}
                       <span className="text-slate-200 font-medium">{pick.pick}</span>
                     </span>
-                    <span className="font-mono font-bold text-[#d9b114]">@{pick.odd.toFixed(2)}</span>
-                    <span className="font-mono text-[10px] text-[#00ff66]/90">
+                    <span className="font-mono font-bold text-[#e2b95f]">@{pick.odd.toFixed(2)}</span>
+                    <span className="font-mono text-[10px] text-[#94c096]/90">
                       {pick.certainty}%
                     </span>
                   </div>
                 </div>
 
                 {/* Indicador interactivo de estadísticas */}
-                <div className="shrink-0 flex items-center gap-1 text-[10.5px] font-semibold text-[#8b949e] group-hover:text-[#d9b114] transition-colors pl-1">
+                <div className="shrink-0 flex items-center gap-1 text-[10.5px] font-semibold text-[#b0a798] group-hover:text-[#e2b95f] transition-colors pl-1">
                   {isLoadingRow ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-[#d9b114]" />
+                    <Loader2 className="w-4 h-4 animate-spin text-[#e2b95f]" />
                   ) : (
                     <>
                       <span className="hidden sm:inline font-mono text-[10px] uppercase tracking-wider">
@@ -383,7 +383,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
             <button
               type="button"
               onClick={() => setVisibleCount((prev) => prev + 24)}
-              className="px-4 py-2 rounded-xl bg-[#161b22] hover:bg-[#1c2129] border border-[#30363d] hover:border-[#d9b114]/60 text-xs font-semibold text-white transition-colors cursor-pointer font-mono"
+              className="px-4 py-2 rounded-xl bg-[#1f1d1a] hover:bg-[#292622] border border-[#38342e] hover:border-[#e2b95f]/60 text-xs font-semibold text-white transition-colors cursor-pointer font-mono"
             >
               Cargar 24 partidos más ({filteredPicks.length - visibleCount} restantes)
             </button>
@@ -392,7 +392,7 @@ export const HistoricalAuditView: React.FC<HistoricalAuditViewProps> = ({
       </div>
 
       {/* ================= 5. GARANTÍA METODOLÓGICA & COMPROMISO ================= */}
-      <div className="p-3.5 rounded-2xl bg-[#0b0e14] border border-[#30363d] flex items-start gap-3 text-[11px] text-[#8b949e] leading-relaxed">
+      <div className="p-3.5 rounded-2xl bg-[#141311] border border-[#38342e] flex items-start gap-3 text-[11px] text-[#b0a798] leading-relaxed">
         <Lock className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
         <div>
           <span className="font-extrabold text-white block mb-0.5">

@@ -1,4 +1,3 @@
-import { getNBAFavoritePrice } from '../services/nbaEngine';
 import { formatFavoriteSpread } from '../services/math/pickPricing';
 import React, { useState, useMemo } from 'react';
 import {
@@ -12,13 +11,11 @@ import {
   Award,
   ChevronDown,
   ChevronUp,
-  Ticket,
   BarChart2
 } from 'lucide-react';
 import { NBAMatchFixture, NBAAnalysis } from '../types';
 import { getNBADidacticAdvice } from '../services/didacticService';
 import { evaluateNBAMarketsLiveStatus } from '../services/nbaEngine';
-import { useParlay } from '../context/ParlayContext';
 import { PlayerStatsModal, PlayerModalPayload } from './PlayerStatsModal';
 
 interface NBAPredictionCardProps {
@@ -55,16 +52,11 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
     return getNBADidacticAdvice(fixture, analysis);
   }, [fixture, analysis]);
 
-  const favTeam = analysis.pHomeWin >= analysis.pAwayWin ? homeTeam : awayTeam;
-  const favProb = Math.max(analysis.pHomeWin, analysis.pAwayWin);
   const hasStarted = (isLive || isFinished) && Boolean(fixture.currentScore);
 
   const evaluatedMarkets = useMemo(() => {
     return evaluateNBAMarketsLiveStatus(fixture, analysis);
   }, [fixture, analysis]);
-
-  const { isPickInParlay, togglePick } = useParlay();
-  const inParlay = isPickInParlay(fixture.id);
 
   const handleToggleExpand = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -121,24 +113,24 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
     <div
       className={`transition-all rounded-xl ${
         isRecentlyUpdated
-          ? 'ring-2 ring-[#00ff66] shadow-md animate-pulse'
+          ? 'ring-2 ring-[#94c096] shadow-md animate-pulse'
           : isSelected
-          ? 'ring-2 ring-[#d9b114] shadow-sm'
+          ? 'ring-2 ring-[#e2b95f] shadow-sm'
           : isValueBet
-          ? 'ring-1.5 ring-[#00ff66]/60 shadow-sm'
+          ? 'ring-1.5 ring-[#94c096]/60 shadow-sm'
           : ''
       }`}
     >
-      <div className="bg-[#161b22] backdrop-blur-md border border-[#30363d] rounded-xl overflow-hidden shadow-md hover:border-[#8b949e]/50 transition-all">
+      <div className="bg-[#1f1d1a] backdrop-blur-md border border-[#38342e] rounded-xl overflow-hidden shadow-md hover:border-[#b0a798]/50 transition-all">
         {/* 1. Header: Estado (En Vivo vs Pre-Partido), Hora Colombia y Competición */}
-        <div className="px-4 sm:px-5 py-2.5 bg-[#161b22] border-b border-[#21262d] flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="px-4 sm:px-5 py-2.5 bg-[#1f1d1a] border-b border-[#2c2925] flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-base shrink-0">🏀</span>
-            <span className="px-2 py-0.5 rounded-md bg-[#d9b114]/15 text-[#d9b114] border border-[#d9b114]/40 font-mono tracking-tight font-bold text-[10px] uppercase">
+            <span className="px-2 py-0.5 rounded-md bg-[#e2b95f]/15 text-[#e2b95f] border border-[#e2b95f]/40 font-mono tracking-tight font-bold text-[10px] uppercase">
               {fixture.league?.name || 'NBA'}
             </span>
-            <span className="text-[#30363d]">·</span>
-            <span className="text-[#8b949e] text-[11px] truncate font-sans font-medium">
+            <span className="text-[#38342e]">·</span>
+            <span className="text-[#b0a798] text-[11px] truncate font-sans font-medium">
               {fixture.league?.name === 'NBA' ? `${homeTeam.conference} vs ${awayTeam.conference}` : (fixture.league?.country || 'Baloncesto')}
             </span>
             <span className="text-slate-300 hidden sm:inline">·</span>
@@ -185,39 +177,6 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
               )}
             </div>
 
-            {/* Quick Parlay Ticket button */}
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                const favPrice = getNBAFavoritePrice(analysis);
-                togglePick({
-                  id: `${fixture.id}_NBA_ML`,
-                  fixtureId: fixture.id,
-                  sport: 'NBA',
-                  matchTitle: `${homeTeam.name} vs ${awayTeam.name}`,
-                  homeTeamName: homeTeam.name,
-                  awayTeamName: awayTeam.name,
-                  matchDate: fixture.date,
-                  matchTime: fixture.time,
-                  marketKey: 'NBA_ML',
-                  selectionLabel: `Gana ${favTeam.name}`,
-                  referenceOdd: favPrice.odd,
-                  userOdd: favPrice.odd,
-                  probability: favProb,
-                  isEV: favPrice.isValueBet
-                });
-              }}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                inParlay
-                  ? 'bg-slate-900 text-white shadow-2xs'
-                  : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/90'
-              }`}
-              title={inParlay ? 'Quitar del boleto de combinadas' : 'Añadir al boleto de combinadas'}
-              aria-label={inParlay ? 'Quitar del boleto' : 'Añadir al boleto'}
-            >
-              <Ticket className="w-3 h-3" />
-              <span>{inParlay ? 'En Boleto' : '+ Boleto'}</span>
-            </button>
 
             {onToggleSelect && (
               <button
@@ -912,9 +871,6 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
                   <Target className="w-3.5 h-3.5 text-amber-400" />
                   <span>Proyecciones Individuales de Figuras Clave (Puntos y Triples)</span>
                 </span>
-                <span className="text-[10px] font-mono tracking-tight text-emerald-400">
-                  Clic para añadir al Boleto
-                </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
@@ -980,40 +936,14 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 text-center text-xs font-mono tracking-tight pt-1 border-t border-slate-800/40">
-                      {/* Puntos Proyectados (Añadir a Parlay) */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const ptsKey = `PROP_PTS_${player.name.replace(/\s+/g, '_')}`;
-                          const odd = Number((100 / Math.max(10, player.overPointsProb)).toFixed(2));
-                          togglePick({
-                            id: `${fixture.id}_${ptsKey}`,
-                            fixtureId: fixture.id,
-                            sport: 'NBA',
-                            matchTitle: `${homeTeam.name} vs ${awayTeam.name}`,
-                            homeTeamName: homeTeam.name,
-                            awayTeamName: awayTeam.name,
-                            matchDate: fixture.date,
-                            matchTime: fixture.time,
-                            marketKey: ptsKey,
-                            selectionLabel: `${player.name}: +${player.pointsLine} Puntos`,
-                            referenceOdd: odd,
-                            userOdd: odd,
-                            probability: player.overPointsProb,
-                            isEV: false
-                          });
-                        }}
+                      {/* Puntos Proyectados */}
+                      <div
                         className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
-                          isPickInParlay(fixture.id, `PROP_PTS_${player.name.replace(/\s+/g, '_')}`)
-                            ? 'bg-amber-400 text-black border-amber-400 font-bold shadow-sm'
-                            : 'bg-slate-900/50 hover:bg-slate-800/80 border-slate-800/40 hover:border-amber-500/40 text-white'
+                          'bg-slate-900/50 hover:bg-slate-800/80 border-slate-800/40 hover:border-amber-500/40 text-white'
                         }`}
-                        title="Haz clic para añadir/quitar esta prop de Puntos al Boleto de Combinadas"
                       >
                         <div className="flex items-center justify-between">
                           <span className="text-[9px] uppercase font-mono tracking-tight text-slate-400">Puntos</span>
-                          <Ticket className="w-3 h-3 text-amber-400" />
                         </div>
                         <span className="text-xs font-bold block mt-0.5">
                           +{player.pointsLine} Pts
@@ -1021,38 +951,13 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
                         <span className="text-[9px] font-semibold block text-emerald-400">
                           {player.overPointsProb}% · @{(100 / Math.max(10, player.overPointsProb)).toFixed(2)}
                         </span>
-                      </button>
+                      </div>
 
-                      {/* Triples con Poisson (Añadir a Parlay) */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const pmKey = `PROP_3PM_${player.name.replace(/\s+/g, '_')}`;
-                          const odd = Number((100 / Math.max(10, player.over3pmProb)).toFixed(2));
-                          togglePick({
-                            id: `${fixture.id}_${pmKey}`,
-                            fixtureId: fixture.id,
-                            sport: 'NBA',
-                            matchTitle: `${homeTeam.name} vs ${awayTeam.name}`,
-                            homeTeamName: homeTeam.name,
-                            awayTeamName: awayTeam.name,
-                            matchDate: fixture.date,
-                            matchTime: fixture.time,
-                            marketKey: pmKey,
-                            selectionLabel: `${player.name}: +${player.threePointersLine} Triples`,
-                            referenceOdd: odd,
-                            userOdd: odd,
-                            probability: player.over3pmProb,
-                            isEV: false
-                          });
-                        }}
+                      {/* Triples con Poisson */}
+                      <div
                         className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
-                          isPickInParlay(fixture.id, `PROP_3PM_${player.name.replace(/\s+/g, '_')}`)
-                            ? 'bg-amber-400 text-black border-amber-400 font-bold shadow-sm'
-                            : 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30 ring-1 ring-amber-500/20 text-white'
+                          'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30 ring-1 ring-amber-500/20 text-white'
                         }`}
-                        title="Haz clic para añadir/quitar esta prop de Triples al Boleto de Combinadas"
                       >
                         <div className="flex items-center justify-between">
                           <span className="text-[9px] uppercase font-mono tracking-tight text-amber-300">Triples</span>
@@ -1064,7 +969,7 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
                         <span className="text-[9px] font-semibold block text-emerald-400">
                           {player.over3pmProb}% · @{(100 / Math.max(10, player.over3pmProb)).toFixed(2)}
                         </span>
-                      </button>
+                      </div>
                     </div>
                   </div>
                 ))}
