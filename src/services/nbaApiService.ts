@@ -2152,6 +2152,7 @@ export function convertESPNEventToNBAMatch(ev: any, dateStr: string): NBAMatchFi
       awayEspnId: String(awayComp.team?.id || ''),
       date: dateStr,
       time: timeStr,
+      startTimestamp: Number.isFinite(matchDate.getTime()) ? matchDate.getTime() : undefined,
       status,
       league: {
         id: leagueMeta.name.toLowerCase().replace(/[^a-z0-9]/g, ''),

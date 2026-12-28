@@ -3460,17 +3460,24 @@ export async function fetchPendingModelPredictions(daysBack = 7): Promise<Pendin
   // Ignorar predicciones creadas hace menos de 2h para no consumir cuota con partidos que aún no terminan
   const minAgeIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
   try {
-    const { data, error } = await client
-      .from('model_predictions')
-      .select('id, match_id, market, created_at')
-      .is('actual_result', null)
-      .gte('created_at', cutoffIso)
-      .lte('created_at', minAgeIso)
-      .not('market', 'in', '(half_2h_goal,shots_on_target)')
-      .order('created_at', { ascending: false })
-      .limit(1500);
-    if (error || !data) return [];
-    return data as PendingModelPredictionRow[];
+    // Por páginas: con un tope fijo, los picks más antiguos se quedaban sin liquidar y se borraban
+    const PAGE = 1000;
+    const rows: PendingModelPredictionRow[] = [];
+    while (rows.length < 10000) {
+      const { data, error } = await client
+        .from('model_predictions')
+        .select('id, match_id, market, created_at')
+        .is('actual_result', null)
+        .gte('created_at', cutoffIso)
+        .lte('created_at', minAgeIso)
+        .not('market', 'in', '(half_2h_goal,shots_on_target)')
+        .order('id', { ascending: false })
+        .range(rows.length, rows.length + PAGE - 1);
+      if (error || !data) break;
+      rows.push(...(data as PendingModelPredictionRow[]));
+      if (data.length < PAGE) break;
+    }
+    return rows;
   } catch {
     return [];
   }

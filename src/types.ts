@@ -490,6 +490,7 @@ export interface NBAMatchFixture {
   id: string;
   date: string; // YYYY-MM-DD
   time: string; // HH:mm COT (Hora Colombia)
+  startTimestamp?: number;
   status: 'SCHEDULED' | 'IN_PLAY' | 'FINISHED';
   league?: {
     id?: string;

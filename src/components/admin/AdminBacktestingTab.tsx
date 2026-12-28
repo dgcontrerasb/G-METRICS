@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { RefreshCw, Activity, CheckCircle2, History } from 'lucide-react';
+import { RefreshCw, Activity, CheckCircle2, ChevronDown, History } from 'lucide-react';
+import { plainHonesty, plainMarkets, plainMoney, plainVerdict, type Tone } from '../../services/backtestingPlainSummary';
 import { BacktestReport, MIN_MATCHES_FOR_VERDICT, MeanEstimate, ModelPredictionRecord } from '../../services/backtesting';
 
 interface AdminBacktestingTabProps {
@@ -89,12 +90,103 @@ const EstimateTile: React.FC<{ title: string; estimate: MeanEstimate | null; ext
   </div>
 );
 
+const TONES: Record<Tone, { dot: string; text: string; border: string }> = {
+  good: { dot: 'bg-[#00ff66]', text: 'text-[#00ff66]', border: 'border-[#00ff66]/40' },
+  bad: { dot: 'bg-rose-500', text: 'text-rose-300', border: 'border-rose-500/40' },
+  neutral: { dot: 'bg-[#d9b114]', text: 'text-[#d9b114]', border: 'border-[#d9b114]/40' },
+  waiting: { dot: 'bg-[#8b949e]', text: 'text-[#8b949e]', border: 'border-[#30363d]' }
+};
+
+const pesos = (n: number) => `$${Math.abs(n).toLocaleString('es-CO')}`;
+
+/** Vista principal: responde en palabras normales si los pronósticos sirven. */
+const PlainReport: React.FC<{ report: BacktestReport; onlyOldModel: boolean }> = ({ report, onlyOldModel }) => {
+  const verdict = plainVerdict(report);
+  const money = plainMoney(report);
+  const honesty = plainHonesty(report.gap);
+  const card = 'bg-[#161b22] border rounded-2xl p-4';
+
+  return (
+    <>
+      <section className={`${card} ${TONES[verdict.tone].border}`}>
+        <div className="flex items-start gap-3">
+          <span className={`mt-1.5 w-4 h-4 rounded-full shrink-0 ${TONES[verdict.tone].dot}`} aria-hidden="true" />
+          <div className="space-y-2">
+            <h4 className="text-lg font-bold text-white leading-snug">{verdict.title}</h4>
+            <p className="text-sm text-[#c9d1d9]">{verdict.meaning}</p>
+            <p className="text-sm text-white">
+              <strong>Qué hacer:</strong> {verdict.action}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {onlyOldModel && (
+        <p className="text-sm text-[#c9d1d9] px-1">
+          Estas notas son de la app <strong className="text-white">antes de las correcciones del 27 de diciembre</strong>. La
+          versión corregida todavía no tiene partidos terminados para calificarla.
+        </p>
+      )}
+
+      {money && (
+        <section className={`${card} border-[#30363d] space-y-1.5`}>
+          <h4 className="text-sm font-bold text-white">Si hubieras apostado {pesos(money.stakePerPick)} a cada pronóstico</h4>
+          <p className={`text-2xl font-black tabular-nums ${TONES[money.tone].text}`}>
+            {money.result === 0 ? 'Habrías quedado igual' : `${money.result > 0 ? 'Ganarías' : 'Perderías'} ${pesos(money.result)}`}
+          </p>
+          <p className="text-sm text-[#c9d1d9]">
+            Habrías apostado {pesos(money.staked)} en total, en {money.picks.toLocaleString('es-CO')} pronósticos.
+            {!money.conclusive && ' Con estos datos, el resultado todavía puede ser cuestión de suerte.'}
+          </p>
+          <p className="text-xs text-[#8b949e]">Es un ejemplo: nadie apostó este dinero.</p>
+        </section>
+      )}
+
+      <section className={`${card} border-[#30363d] space-y-1.5`}>
+        <h4 className="text-sm font-bold text-white">¿La app cumple lo que dice?</h4>
+        <p className="text-sm text-[#c9d1d9]">
+          De cada 100 pronósticos, dijo que acertaría{' '}
+          <strong className="text-white">{Math.round(report.overall.avgPredictedProb ?? 0)}</strong> y acertó{' '}
+          <strong className="text-white">{Math.round(report.overall.hitRate ?? 0)}</strong>.
+        </p>
+        <p className={`text-sm font-bold ${TONES[honesty.tone].text}`}>{honesty.status}</p>
+      </section>
+
+      <section className={`${card} border-[#30363d]`}>
+        <h4 className="text-sm font-bold text-white">Por tipo de pronóstico</h4>
+        <p className="text-xs text-[#8b949e] mt-0.5">
+          Cuántos dijo que acertaría de cada 100 y cuántos acertó. Cumplir no significa ganar dinero: eso depende de la cuota.
+        </p>
+        <ul className="mt-2 divide-y divide-[#30363d]/60">
+          {plainMarkets(report).map((m) => (
+            <li key={m.market} className="py-2.5 flex items-center gap-3">
+              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${TONES[m.tone].dot}`} aria-hidden="true" />
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-semibold text-white">{marketLabel(m.market)}</div>
+                <div className={`text-xs ${TONES[m.tone].text}`}>{m.status}</div>
+              </div>
+              <div className="text-right text-sm text-[#c9d1d9] tabular-nums shrink-0">
+                Dijo {m.promised}, acertó <strong className="text-white">{m.actual}</strong>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <p className="text-xs text-[#8b949e] px-1">
+        No tienes que hacer nada: se actualiza solo cada día. Con mirarlo una vez por semana es suficiente.
+      </p>
+    </>
+  );
+};
+
 export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildAdminHeaders }) => {
   const [limit, setLimit] = useState<number>(100);
   const [statusFilter, setStatusFilter] = useState<'settled' | 'pending' | 'all'>('settled');
   const [data, setData] = useState<BacktestingApiResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [version, setVersion] = useState<string>('all');
+  const [showDetail, setShowDetail] = useState<boolean>(false);
   const [isSettling, setIsSettling] = useState<boolean>(false);
   const [isFetchingCloses, setIsFetchingCloses] = useState<boolean>(false);
   const isMounted = useRef(true);
@@ -206,12 +298,10 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
         <div>
           <h3 className="text-sm font-bold text-white flex items-center gap-2">
             <Activity className="w-4 h-4 text-[#d9b114]" />
-            <span>Backtesting contra cuotas de cierre reales</span>
+            <span>¿Están funcionando los pronósticos?</span>
           </h3>
           <p className="text-[11px] text-[#8b949e] mt-0.5">
-            Cierre de ESPN (DraftKings), sin el margen de la casa.
-            {data &&
-              ` ${(data.settledTotal ?? 0).toLocaleString('es-CO')} picks calificados y ${(data.pendingTotal ?? 0).toLocaleString('es-CO')} pendientes.`}
+            Compara lo que dijo la app antes de cada partido con lo que pasó y con las cuotas de la casa.
           </p>
         </div>
 
@@ -226,34 +316,10 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
               <option value="all">Todas las versiones</option>
               {data.versions.map((v) => (
                 <option key={v} value={v}>
-                  {v === 'anterior' ? 'Modelo anterior' : `Modelo ${v}`}
+                  {v === 'anterior' ? 'App anterior' : `App desde ${v}`}
                 </option>
               ))}
             </select>
-          )}
-
-          <button
-            type="button"
-            onClick={() => void handleSettleNow()}
-            disabled={isBusy}
-            className="px-3 py-1.5 rounded-xl bg-[#00ff66]/10 hover:bg-[#00ff66]/20 border border-[#00ff66]/30 text-xs font-semibold text-[#00ff66] flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-          >
-            <CheckCircle2 className={`w-3.5 h-3.5 ${isSettling ? 'animate-pulse' : ''}`} />
-            <span>{isSettling ? 'Liquidando...' : 'Liquidar ahora'}</span>
-          </button>
-
-          {data && !data.migrationPending && data.picksWithoutClosing > 0 && (
-            <button
-              type="button"
-              onClick={() => void handleFetchCloses()}
-              disabled={isBusy}
-              className="px-3 py-1.5 rounded-xl bg-[#d9b114]/10 hover:bg-[#d9b114]/20 border border-[#d9b114]/30 text-xs font-semibold text-[#d9b114] flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-            >
-              <History className={`w-3.5 h-3.5 ${isFetchingCloses ? 'animate-pulse' : ''}`} />
-              <span>
-                {isFetchingCloses ? 'Trayendo cierres...' : `Traer cierres (${data.picksWithoutClosing.toLocaleString('es-CO')})`}
-              </span>
-            </button>
           )}
 
           <button
@@ -288,7 +354,63 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
         </div>
       )}
 
+      {isLoading && !data && <p className="py-10 text-center text-sm text-[#8b949e]">Cargando resultados...</p>}
+
+      {report && report.settled === 0 && (
+        <p className="bg-[#161b22] border border-[#30363d] rounded-2xl p-4 text-sm text-[#c9d1d9]">
+          Aún no hay pronósticos con el partido terminado. Vuelve en unos días.
+        </p>
+      )}
+
       {report && report.settled > 0 && (
+        <PlainReport report={report} onlyOldModel={data!.versions.length === 1 && data!.versions[0] === 'anterior'} />
+      )}
+
+      {data && (
+        <button
+          type="button"
+          onClick={() => setShowDetail((v) => !v)}
+          aria-expanded={showDetail}
+          className="w-full px-4 py-3 rounded-2xl bg-[#0b0e14] hover:bg-[#21262d] border border-[#30363d] text-sm font-semibold text-[#c9d1d9] flex items-center justify-between transition cursor-pointer"
+        >
+          <span>{showDetail ? 'Ocultar detalle técnico' : 'Ver detalle técnico'}</span>
+          <ChevronDown className={`w-4 h-4 transition-transform ${showDetail ? 'rotate-180' : ''}`} />
+        </button>
+      )}
+
+      {showDetail && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleSettleNow()}
+            disabled={isBusy}
+            className="px-3 py-1.5 rounded-xl bg-[#00ff66]/10 hover:bg-[#00ff66]/20 border border-[#00ff66]/30 text-xs font-semibold text-[#00ff66] flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+          >
+            <CheckCircle2 className={`w-3.5 h-3.5 ${isSettling ? 'animate-pulse' : ''}`} />
+            <span>{isSettling ? 'Liquidando...' : 'Liquidar ahora'}</span>
+          </button>
+
+          {data && !data.migrationPending && data.picksWithoutClosing > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleFetchCloses()}
+              disabled={isBusy}
+              className="px-3 py-1.5 rounded-xl bg-[#d9b114]/10 hover:bg-[#d9b114]/20 border border-[#d9b114]/30 text-xs font-semibold text-[#d9b114] flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            >
+              <History className={`w-3.5 h-3.5 ${isFetchingCloses ? 'animate-pulse' : ''}`} />
+              <span>
+                {isFetchingCloses ? 'Trayendo cierres...' : `Traer cierres (${data.picksWithoutClosing.toLocaleString('es-CO')})`}
+              </span>
+            </button>
+          )}
+          <span className="text-[11px] text-[#8b949e]">
+            {(data?.settledTotal ?? 0).toLocaleString('es-CO')} picks calificados,{' '}
+            {(data?.pendingTotal ?? 0).toLocaleString('es-CO')} pendientes
+          </span>
+        </div>
+      )}
+
+      {showDetail && report && report.settled > 0 && (
         <>
           <div className={`bg-[#161b22] border rounded-2xl p-4 ${VERDICTS[report.verdict].tone}`}>
             <div className="text-base font-bold">{VERDICTS[report.verdict].title}</div>
@@ -415,7 +537,7 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
         </>
       )}
 
-      {/* Recent Predictions Table */}
+      {showDetail && (
       <div className="bg-[#161b22] border border-[#30363d] rounded-2xl overflow-hidden">
         <div className="px-4 py-2.5 border-b border-[#30363d] flex items-center justify-between">
           <span className="text-xs font-bold text-white">Últimos picks registrados</span>
@@ -499,6 +621,7 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };

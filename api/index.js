@@ -3481,9 +3481,15 @@ async function fetchPendingModelPredictions(daysBack = 7) {
   const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1e3).toISOString();
   const minAgeIso = new Date(Date.now() - 2 * 60 * 60 * 1e3).toISOString();
   try {
-    const { data, error } = await client.from("model_predictions").select("id, match_id, market, created_at").is("actual_result", null).gte("created_at", cutoffIso).lte("created_at", minAgeIso).not("market", "in", "(half_2h_goal,shots_on_target)").order("created_at", { ascending: false }).limit(1500);
-    if (error || !data) return [];
-    return data;
+    const PAGE = 1e3;
+    const rows = [];
+    while (rows.length < 1e4) {
+      const { data, error } = await client.from("model_predictions").select("id, match_id, market, created_at").is("actual_result", null).gte("created_at", cutoffIso).lte("created_at", minAgeIso).not("market", "in", "(half_2h_goal,shots_on_target)").order("id", { ascending: false }).range(rows.length, rows.length + PAGE - 1);
+      if (error || !data) break;
+      rows.push(...data);
+      if (data.length < PAGE) break;
+    }
+    return rows;
   } catch {
     return [];
   }
@@ -3639,6 +3645,12 @@ function compareWithClose(rows) {
   };
 }
 var profitPercent = (r, odd) => (Number(r.actual_result) === 1 ? odd - 1 : -1) * 100;
+var calibrationGap = (rows) => clusteredMean(
+  rows.map((r) => ({
+    cluster: r.match_id,
+    value: (Number(r.actual_result) - normalizeProbability01(Number(r.predicted_probability))) * 100
+  }))
+);
 function buildBacktestReport(predictions) {
   const settledRows = (predictions || []).filter(
     (r) => r && isSettled(r) && Number.isFinite(Number(r.predicted_probability))
@@ -3695,6 +3707,7 @@ function buildBacktestReport(predictions) {
     return {
       market,
       summary,
+      gap: calibrationGap(list),
       skillVsBaseRate: baseBrier > 0 ? Number((1 - summary.brierScore / baseBrier).toFixed(3)) : null,
       vsClose: compareWithClose(list)
     };
@@ -3704,6 +3717,7 @@ function buildBacktestReport(predictions) {
     matches: new Set(rows.map((r) => r.match_id)).size,
     excluded,
     overall: calculateBrierScore(rows),
+    gap: calibrationGap(rows),
     vsClose,
     verdict,
     clv: clvMean && {
@@ -3825,9 +3839,12 @@ function parseRecommendedLineKey(prefix, label) {
   const dir = clean.includes("menos") || clean.includes("under") ? "under" : "over";
   return `${prefix}_${dir}_${match[1]}`;
 }
+function isBeforeKickoff(fixture, nowMs = Date.now()) {
+  return fixture.status === "SCHEDULED" && Number(fixture.startTimestamp) > nowMs;
+}
 function recordModelPredictionFromAnalysis(fixture, analysis) {
   if (typeof window === "undefined") return;
-  if (!fixture || fixture.status !== "SCHEDULED") return;
+  if (!fixture || !isBeforeKickoff(fixture)) return;
   const matchId = String(fixture.espnEventId || fixture.id || "").trim();
   if (!matchId) return;
   const mo = analysis.marketOdds;
@@ -3912,7 +3929,7 @@ function recordModelPredictionFromAnalysis(fixture, analysis) {
 }
 function recordNBAModelPredictionFromAnalysis(fixture, analysis) {
   if (typeof window === "undefined") return;
-  if (!fixture || fixture.status !== "SCHEDULED") return;
+  if (!fixture || !isBeforeKickoff(fixture)) return;
   const matchId = String(fixture.espnEventId || fixture.id || "").trim();
   if (!matchId) return;
   const mo = analysis.marketOdds;
@@ -11239,6 +11256,7 @@ function convertESPNEventToNBAMatch(ev, dateStr) {
       awayEspnId: String(awayComp.team?.id || ""),
       date: dateStr,
       time: timeStr,
+      startTimestamp: Number.isFinite(matchDate.getTime()) ? matchDate.getTime() : void 0,
       status,
       league: {
         id: leagueMeta.name.toLowerCase().replace(/[^a-z0-9]/g, ""),

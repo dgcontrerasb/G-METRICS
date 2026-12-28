@@ -119,6 +119,8 @@ export interface MeanEstimate {
 export interface MarketBacktest {
   market: string;
   summary: BrierScoreSummary;
+  /** Aciertos reales menos prometidos, en puntos porcentuales (negativo = promete de más). */
+  gap: MeanEstimate | null;
   /** Mejora del Brier frente a predecir siempre la frecuencia media del mercado (0 = no aporta). */
   skillVsBaseRate: number | null;
   vsClose: CloseComparison | null;
@@ -141,6 +143,7 @@ export interface BacktestReport {
   matches: number;
   excluded: { duplicatedBtts: number; afterKickoff: number };
   overall: BrierScoreSummary;
+  gap: MeanEstimate | null;
   vsClose: CloseComparison | null;
   verdict: 'INSUFFICIENT' | 'MODEL_BETTER' | 'MARKET_BETTER' | 'NO_DIFFERENCE';
   /** CLV (%) de los picks sellados con cuota real frente al cierre real. */
@@ -220,6 +223,14 @@ function compareWithClose(rows: ModelPredictionRecord[]): CloseComparison | null
 const profitPercent = (r: ModelPredictionRecord, odd: number) =>
   (Number(r.actual_result) === 1 ? odd - 1 : -1) * 100;
 
+const calibrationGap = (rows: ModelPredictionRecord[]) =>
+  clusteredMean(
+    rows.map((r) => ({
+      cluster: r.match_id,
+      value: (Number(r.actual_result) - normalizeProbability01(Number(r.predicted_probability))) * 100
+    }))
+  );
+
 /** Informe completo del backtesting. Solo usa como cierre el que viene de ESPN. */
 export function buildBacktestReport(predictions: ModelPredictionRecord[]): BacktestReport {
   const settledRows = (predictions || []).filter(
@@ -291,6 +302,7 @@ export function buildBacktestReport(predictions: ModelPredictionRecord[]): Backt
       return {
         market,
         summary,
+        gap: calibrationGap(list),
         skillVsBaseRate: baseBrier > 0 ? Number((1 - summary.brierScore! / baseBrier).toFixed(3)) : null,
         vsClose: compareWithClose(list)
       };
@@ -302,6 +314,7 @@ export function buildBacktestReport(predictions: ModelPredictionRecord[]): Backt
     matches: new Set(rows.map((r) => r.match_id)).size,
     excluded,
     overall: calculateBrierScore(rows),
+    gap: calibrationGap(rows),
     vsClose,
     verdict,
     clv: clvMean && {
@@ -456,6 +469,14 @@ function parseRecommendedLineKey(prefix: 'corners' | 'cards', label: string): st
 }
 
 /**
+ * La auditoría recalcula partidos TERMINADOS como si fueran `SCHEDULED`, así que el
+ * estado no basta: sin una hora de inicio futura, el cálculo no es un pronóstico.
+ */
+export function isBeforeKickoff(fixture: { status: string; startTimestamp?: number }, nowMs = Date.now()): boolean {
+  return fixture.status === 'SCHEDULED' && Number(fixture.startTimestamp) > nowMs;
+}
+
+/**
  * Hook de una línea invocado al finalizar `calculateMatchAnalysis`.
  * Solo registra partidos pre-partido (SCHEDULED) sin alterar ningún cálculo.
  */
@@ -464,7 +485,7 @@ export function recordModelPredictionFromAnalysis(
   analysis: MatchAnalysis
 ): void {
   if (typeof window === 'undefined') return;
-  if (!fixture || fixture.status !== 'SCHEDULED') return;
+  if (!fixture || !isBeforeKickoff(fixture)) return;
 
   const matchId = String(fixture.espnEventId || fixture.id || '').trim();
   if (!matchId) return;
@@ -587,7 +608,7 @@ export function recordNBAModelPredictionFromAnalysis(
   analysis: NBAAnalysis
 ): void {
   if (typeof window === 'undefined') return;
-  if (!fixture || fixture.status !== 'SCHEDULED') return;
+  if (!fixture || !isBeforeKickoff(fixture)) return;
 
   const matchId = String(fixture.espnEventId || fixture.id || '').trim();
   if (!matchId) return;
