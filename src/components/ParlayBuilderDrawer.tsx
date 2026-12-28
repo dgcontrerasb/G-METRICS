@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParlay } from '../context/ParlayContext';
 import { SavedSlipsService } from '../services/savedSlipsService';
-import { evaluateParlayStressAndFairOdds } from '../services/mathEngine';
+import { computeParlayJointProbability, evaluateParlayStressAndFairOdds } from '../services/mathEngine';
 import {
   Ticket,
   X,
@@ -71,7 +71,11 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
         probability: p.probability,
         odd: p.userOdd || p.referenceOdd,
         label: p.selectionLabel
-      }))
+      })),
+      (subset) => {
+        const ids = new Set(subset.map((item) => item.id));
+        return computeParlayJointProbability(picks.filter((p) => ids.has(p.id)));
+      }
     );
   }, [isAdminBeta, picks]);
 
@@ -477,10 +481,12 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                             <span className="text-slate-500 font-sans">
                               Fair Odd Mín:{' '}
                               <strong className="font-mono text-amber-800">
-                                @{Math.max(1.15, 100 / Math.max(1, pick.probability)).toFixed(2)}x+
+                                @{(100 / Math.max(1, pick.probability)).toFixed(2)}x+
                               </strong>
                             </span>
-                            {pick.userOdd >= 100 / Math.max(1, pick.probability) ? (
+                            {!isOddModified && !pick.isEV ? (
+                              <span className="text-slate-500 font-mono">Edita con la cuota de tu casa</span>
+                            ) : pick.userOdd > 100 / Math.max(1, pick.probability) ? (
                               <span className="text-emerald-700 font-mono font-bold">
                                 ✓ Valor (+EV)
                               </span>
@@ -523,7 +529,7 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                               : adminStressEval.stressTest.trafficLight === 'YELLOW'
                               ? '🟡'
                               : '🔴'}{' '}
-                            ~{Math.max(1, Math.round(adminStressEval.stressTest.simulatedWinsPer100 / 10))}/10 aciertos
+                            ~{adminStressEval.stressTest.expectedWinsPer100}/100 aciertos
                           </span>
                         </div>
                       </div>
@@ -531,9 +537,7 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                       {/* Consejo G METRICS Compacto */}
                       <div className="p-2.5 rounded-xl bg-[#0b0e14] border border-[#30363d] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <p className="text-[10.5px] font-medium text-[#8b949e] leading-snug">
-                          {picks.length >= 3
-                            ? '💡 "Consejo G METRICS: Tu ticket tiene un riesgo elevado. Si quitas las 2 selecciones más difíciles, tu probabilidad de ganar aumenta un 40%."'
-                            : adminStressEval.stressTest.gMetricsAdvice}
+                          {adminStressEval.stressTest.gMetricsAdvice}
                         </p>
                         {picks.length >= 3 && (
                           <button
@@ -541,7 +545,7 @@ export const ParlayBuilderDrawer: React.FC<ParlayBuilderDrawerProps> = ({ onOpen
                             onClick={handleTrimHardestTwoPicks}
                             className="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#d9b114] hover:bg-[#c5a013] text-slate-950 font-sans font-extrabold text-[10px] transition-colors cursor-pointer"
                           >
-                            Quitar 2 más difíciles (+40%)
+                            Quitar las 2 más difíciles
                           </button>
                         )}
                       </div>

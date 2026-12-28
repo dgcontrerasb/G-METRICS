@@ -56,15 +56,17 @@ import {
   fetchPendingModelPredictions,
   updateModelPredictionResult,
   updateModelPredictionResultsBatch,
-  updateModelPredictionClosingOddsBatch,
+  fetchSettledPredictionsForReport,
+  fetchPredictionsWithoutClosing,
+  saveMatchClosing,
   purgeOldModelPredictions,
   purgeStalePendingModelPredictions
 } from './src/services/supabaseServer';
 import {
-  calculateBrierScore,
-  calculateCLV,
+  buildBacktestReport,
   evaluateModelPredictionOutcome
 } from './src/services/backtesting';
+import { captureClosingOdds } from './src/services/closingOdds';
 import { validateLedgerPickShape, settleLedgerPick, computeLedgerMarketStats, LEDGER_MAX_SOCCER_PICKS_PER_MATCH } from './src/services/pickLedger';
 import {
   NormalizedFinishedMatch,
@@ -2473,15 +2475,43 @@ app.post('/api/backtesting/predictions', dataRateLimitMiddleware, async (req, re
         market,
         predicted_probability: Number(prob.toFixed(4)),
         odds_at_pick: Number(odd.toFixed(2)),
-        odds_at_close: null,
-        actual_result: null,
-        has_real_odds: Boolean(item.has_real_odds)
+        has_real_odds: item.has_real_odds === true,
+        model_version: /^[\w.-]{1,32}$/.test(String(item.model_version || '')) ? String(item.model_version) : null
       };
     })
     .filter((r: any): r is NonNullable<typeof r> => r !== null);
 
   const saved = await upsertModelPredictions(valid);
   return res.json({ success: true, saved });
+});
+
+/** Busca en ESPN el cierre real de los picks ya liquidados, hasta agotar el tiempo dado. */
+async function captureSettledClosingOdds(deadlineMs: number) {
+  const queue = await fetchPredictionsWithoutClosing();
+  const result = await captureClosingOdds({
+    rows: queue.rows,
+    normalizeId: normalizeMatchId,
+    fetchJson: (url) => fetchWithStrictTimeout(url, { timeoutMs: 3000 }),
+    save: saveMatchClosing,
+    deadlineMs
+  });
+  return { ...result, picksWithoutClosing: queue.total };
+}
+
+app.post('/api/admin/backtesting/closing-odds', async (req, res) => {
+  if (checkAuthLockout(req, res)) return;
+  if (!isValidAdminPin(extractAdminCredential(req), getAdminConfig())) {
+    await recordAuthFailure(req);
+    return res.status(403).json({ success: false, error: 'No autorizado' });
+  }
+  clearAuthFailures(req);
+  try {
+    const result = await captureSettledClosingOdds(Date.now() + 6000);
+    const { total: remaining } = await fetchPredictionsWithoutClosing(1);
+    return res.json({ success: true, ...result, remaining });
+  } catch {
+    return res.status(500).json({ success: false, error: 'Error al consultar cuotas de cierre' });
+  }
 });
 
 app.get('/api/admin/backtesting/summary', async (req, res) => {
@@ -2498,12 +2528,19 @@ app.get('/api/admin/backtesting/summary', async (req, res) => {
     const limit = Math.min(500, Math.max(10, parseInt(String(req.query.limit || '100'), 10) || 100));
     const rawStatus = String(req.query.status || 'settled').toLowerCase();
     const status = rawStatus === 'pending' || rawStatus === 'all' ? rawStatus : 'settled';
-    const [predictions, counts] = await Promise.all([
+    const [predictions, counts, settled, closingQueue] = await Promise.all([
       fetchRecentModelPredictions(limit, status),
-      fetchModelPredictionCounts()
+      fetchModelPredictionCounts(),
+      fetchSettledPredictionsForReport(),
+      fetchPredictionsWithoutClosing(1)
     ]);
-    const brier = calculateBrierScore(predictions);
-    const clv = calculateCLV(predictions);
+    // Los picks sin versión son anteriores a la corrección de los motores
+    const versionOf = (row: any) => String(row.model_version || 'anterior');
+    const versions = Array.from(new Set(settled.rows.map(versionOf))).sort().reverse();
+    const version = versions.includes(String(req.query.version)) ? String(req.query.version) : 'all';
+    const report = buildBacktestReport(
+      version === 'all' ? settled.rows : settled.rows.filter((row) => versionOf(row) === version)
+    );
     return res.json({
       success: true,
       total: counts.total,
@@ -2511,8 +2548,11 @@ app.get('/api/admin/backtesting/summary', async (req, res) => {
       pendingTotal: counts.pending,
       status,
       limit,
-      brier,
-      clv,
+      migrationPending: settled.migrationPending,
+      picksWithoutClosing: closingQueue.total,
+      versions,
+      version,
+      report,
       predictions
     });
   } catch {
@@ -2565,31 +2605,28 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
         skipped: 0,
         purgedOld,
         purgedStalePending,
+        closing: await captureSettledClosingOdds(Date.now() + 5000),
         autoSeal
       });
     }
 
-    // Construir fechas objetivo alineadas exactamente a las fechas de los picks pendientes (máx 7 días)
-    const dateSet = new Set<string>();
-    for (const row of pending) {
-      if (row.created_at) {
-        const baseMs = Date.parse(row.created_at);
-        if (Number.isFinite(baseMs)) {
-          dateSet.add(new Date(baseMs).toISOString().slice(0, 10));
-          dateSet.add(new Date(baseMs + 86_400_000).toISOString().slice(0, 10));
+    // Un pick se sella hasta 4 días antes de jugarse: se revisa toda esa ventana, no solo el día siguiente
+    const datesFor = (rows: typeof pending, maxDates: number): string[] => {
+      const dates = new Set<string>();
+      for (const row of rows) {
+        const createdMs = Date.parse(row.created_at);
+        if (!Number.isFinite(createdMs)) continue;
+        for (let day = -1; day <= 5; day++) {
+          const ms = createdMs + day * 86_400_000;
+          if (ms <= Date.now()) dates.add(new Date(ms).toISOString().slice(0, 10));
         }
       }
-    }
-    if (dateSet.size === 0) {
-      const nowMs = Date.now();
-      for (let offset = 0; offset <= 3; offset++) {
-        dateSet.add(new Date(nowMs - offset * 86_400_000).toISOString().slice(0, 10));
-      }
-    }
-    const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 7);
+      return Array.from(dates).sort((x, y) => y.localeCompare(x)).slice(0, maxDates);
+    };
+    const isNbaRow = (r: (typeof pending)[number]) => String(r.market || '').toLowerCase().startsWith('nba_');
+    const targetDates = datesFor(pending.filter((r) => !isNbaRow(r)), 15);
+    const nbaDates = datesFor(pending.filter(isNbaRow), 8);
 
-    // Consulta en paralelo de fútbol (y baloncesto solo si hay picks nba_* pendientes)
-    const hasPendingNba = pending.some((r) => String(r.market || '').toLowerCase().startsWith('nba_'));
     const byNormId = new Map<
       string,
       {
@@ -2601,11 +2638,7 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
         corners?: number | null;
         yellowCards?: number | null;
         redCards?: number | null;
-        closeHomeOdd?: number;
-        closeAwayOdd?: number;
-        closeDrawOdd?: number;
-        closeOverOdd?: number;
-        closeUnderOdd?: number;
+        wentToExtraTime?: boolean;
       }
     >();
     const fetchTasks: Promise<void>[] = targetDates.map(async (dStr) => {
@@ -2619,8 +2652,8 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
         const sbData = await sbRes.json();
         const evs = Array.isArray(sbData?.events) ? sbData.events : [];
         for (const ev of evs) {
-          const st = String(ev?.status?.type?.state || '').toLowerCase();
-          if (st !== 'post' && ev?.status?.type?.completed !== true) continue;
+          // Cancelados y aplazados llegan como 'post' con 0-0: solo cuentan los completados
+          if (ev?.status?.type?.completed !== true) continue;
           const comp = ev?.competitions?.[0];
           if (!comp) continue;
           const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
@@ -2636,28 +2669,16 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
           const hasCards = Boolean(hs && as && (hs.yellowCards !== undefined || as.yellowCards !== undefined));
           const normId = normalizeMatchId(String(ev.id || ''));
           if (!normId) continue;
-          const rawOdds = comp?.odds?.[0];
-          const closeHomeOdd = americanToDecimal(
-            rawOdds?.moneyline?.home?.close?.odds ?? rawOdds?.homeTeamOdds?.moneyLine
-          );
-          const closeAwayOdd = americanToDecimal(
-            rawOdds?.moneyline?.away?.close?.odds ?? rawOdds?.awayTeamOdds?.moneyLine
-          );
-          const closeDrawOdd = americanToDecimal(
-            rawOdds?.moneyline?.draw?.close?.odds ?? rawOdds?.drawOdds?.moneyLine
-          );
           byNormId.set(normId, {
             rawEventId: String(ev.id || ''),
             homeName: hName,
             awayName: aName,
-            homeScore: parseInt(String(homeComp?.score || '0'), 10) || 0,
-            awayScore: parseInt(String(awayComp?.score || '0'), 10) || 0,
+            homeScore: parseInt(String(homeComp?.score), 10),
+            awayScore: parseInt(String(awayComp?.score), 10),
             corners: hasCorners ? (hs.corners || 0) + (as.corners || 0) : null,
             yellowCards: hasCards ? (hs.yellowCards || 0) + (as.yellowCards || 0) : null,
             redCards: hasCards ? (hs.redCards || 0) + (as.redCards || 0) : null,
-            closeHomeOdd,
-            closeAwayOdd,
-            closeDrawOdd
+            wentToExtraTime: /AET|PEN|EXTRA/.test(String(ev?.status?.type?.name || ''))
           });
         }
       } catch {
@@ -2665,9 +2686,9 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
       }
     });
 
-    if (hasPendingNba) {
+    if (nbaDates.length > 0) {
       const bballLeagues = ['nba', 'mens-college-basketball', 'womens-college-basketball', 'wnba', 'fiba'];
-      for (const dStr of targetDates.slice(0, 5)) {
+      for (const dStr of nbaDates) {
         const espnDate = dStr.replace(/-/g, '');
         for (const lg of bballLeagues) {
           fetchTasks.push(
@@ -2681,8 +2702,8 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
                 const sbData = await sbRes.json();
                 const evs = Array.isArray(sbData?.events) ? sbData.events : [];
                 for (const ev of evs) {
-                  const st = String(ev?.status?.type?.state || '').toLowerCase();
-                  if (st !== 'post' && ev?.status?.type?.completed !== true) continue;
+                  // Cancelados y aplazados llegan como 'post' con 0-0: solo cuentan los completados
+                  if (ev?.status?.type?.completed !== true) continue;
                   const comp = ev?.competitions?.[0];
                   if (!comp) continue;
                   const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
@@ -2691,18 +2712,9 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
                   if (!homeComp || !awayComp) continue;
                   const normId = normalizeMatchId(String(ev.id || ''));
                   if (!normId || byNormId.has(normId)) continue;
-                  const rawOdds = comp?.odds?.[0];
                   byNormId.set(normId, {
-                    homeScore: parseInt(String(homeComp?.score || '0'), 10) || 0,
-                    awayScore: parseInt(String(awayComp?.score || '0'), 10) || 0,
-                    closeHomeOdd: americanToDecimal(
-                      rawOdds?.moneyline?.home?.close?.odds ?? rawOdds?.homeTeamOdds?.moneyLine
-                    ),
-                    closeAwayOdd: americanToDecimal(
-                      rawOdds?.moneyline?.away?.close?.odds ?? rawOdds?.awayTeamOdds?.moneyLine
-                    ),
-                    closeOverOdd: americanToDecimal(rawOdds?.total?.over?.close?.odds),
-                    closeUnderOdd: americanToDecimal(rawOdds?.total?.under?.close?.odds)
+                    homeScore: parseInt(String(homeComp?.score), 10),
+                    awayScore: parseInt(String(awayComp?.score), 10)
                   });
                 }
               } catch {
@@ -2761,7 +2773,6 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
     let skipped = 0;
     const wonIds: number[] = [];
     const lostIds: number[] = [];
-    const closingOddsBackfill: Array<{ id: number; oddsAtClose: number }> = [];
 
     for (const row of pending) {
       const fin = byNormId.get(normalizeMatchId(row.match_id));
@@ -2770,19 +2781,6 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
         continue;
       }
       matchedFinished += 1;
-      // Backfill gratuito de odds_at_close desde ESPN si el pick aún no tenía cuota de cierre
-      if (row.odds_at_close === null || row.odds_at_close === undefined) {
-        const mLow = String(row.market || '').toLowerCase();
-        let closeOdd: number | undefined;
-        if (mLow === '1x2_home' || mLow === 'nba_ml_home') closeOdd = fin.closeHomeOdd;
-        else if (mLow === '1x2_away' || mLow === 'nba_ml_away') closeOdd = fin.closeAwayOdd;
-        else if (mLow === '1x2_draw') closeOdd = fin.closeDrawOdd;
-        else if (mLow.startsWith('nba_over_')) closeOdd = fin.closeOverOdd;
-        else if (mLow.startsWith('nba_under_')) closeOdd = fin.closeUnderOdd;
-        if (typeof closeOdd === 'number' && Number.isFinite(closeOdd) && closeOdd > 1.0) {
-          closingOddsBackfill.push({ id: row.id, oddsAtClose: closeOdd });
-        }
-      }
       const outcome = evaluateModelPredictionOutcome(row.market, fin);
       if (outcome === null) {
         skipped += 1;
@@ -2792,10 +2790,8 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
       else lostIds.push(row.id);
     }
 
-    const [settled, clvBackfilled] = await Promise.all([
-      updateModelPredictionResultsBatch(wonIds, lostIds),
-      updateModelPredictionClosingOddsBatch(closingOddsBackfill)
-    ]);
+    const settled = await updateModelPredictionResultsBatch(wonIds, lostIds);
+    const closing = await captureSettledClosingOdds(Date.now() + 5000);
 
     // Auto-sellado diario garantizado de Parlays y Singles (costo $0, sin crear 3er cron en Vercel Hobby)
     const autoSeal = await autoSealDailyParlaysAndSingles().catch(() => ({
@@ -2806,11 +2802,11 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
 
     return res.json({
       success: true,
-      datesChecked: targetDates,
+      datesChecked: Array.from(new Set([...targetDates, ...nbaDates])),
       pendingChecked: pending.length,
       matchedFinished,
       settled,
-      clvBackfilled,
+      closing,
       skipped,
       purgedOld,
       purgedStalePending,
@@ -6383,7 +6379,7 @@ app.post('/api/admin/singles/seal', dataRateLimitMiddleware, async (req, res) =>
         fairMinOdd: Number(Math.max(1.01, Number(item.fairMinOdd || 100 / prob)).toFixed(2)),
         estimatedBookieOdd: Number(odd.toFixed(2)),
         valueEdgePct: Number(Number(item.valueEdgePct || 0).toFixed(1)),
-        recommendedKellyStakePct: Number(Number(item.recommendedKellyStakePct || 2.5).toFixed(1)),
+        recommendedKellyStakePct: Number(Number(item.recommendedKellyStakePct || 0).toFixed(1)),
         reasoning: '',
         tacticalFactor: '',
         status: 'PENDING',

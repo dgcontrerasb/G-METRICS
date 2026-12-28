@@ -1,3 +1,4 @@
+import { formatFavoriteSpread } from './math/pickPricing';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { MatchFixture, MatchAnalysis, NBAMatchFixture, NBAAnalysis } from '../types';
@@ -247,7 +248,7 @@ export function exportNBAToExcel(items: NBAExportItem[], fileNamePrefix = 'Prono
       `${analysis.projectedTotalPoints}`,
       `${analysis.fairTotalLine}`,
       `${analysis.expectedPace}`,
-      `"${analysis.fairSpread > 0 ? `+${analysis.fairSpread}` : analysis.fairSpread}"`,
+      `"${formatFavoriteSpread(analysis.fairSpread, fixture.homeTeam.shortName, fixture.awayTeam.shortName)}"`,
       `"${q1 ? `${q1.projectedHome}-${q1.projectedAway} (O/U ${q1.overLine})` : '—'}"`,
       `"${q2 ? `${q2.projectedHome}-${q2.projectedAway} (O/U ${q2.overLine})` : '—'}"`,
       `"${q3 ? `${q3.projectedHome}-${q3.projectedAway} (O/U ${q3.overLine})` : '—'}"`,
@@ -325,7 +326,7 @@ export function exportNBAToPDF(items: NBAExportItem[], title = 'Reporte de Pron�
       `${analysis.pAwayWin}%`,
       `${analysis.projectedTotalPoints} pts\n(O/U ${analysis.fairTotalLine})`,
       `${analysis.expectedPace}`,
-      analysis.fairSpread > 0 ? `+${analysis.fairSpread}` : `${analysis.fairSpread}`,
+      formatFavoriteSpread(analysis.fairSpread, fixture.homeTeam.shortName, fixture.awayTeam.shortName),
       q1Text,
       starText
     ];

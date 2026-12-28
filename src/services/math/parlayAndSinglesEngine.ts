@@ -1,7 +1,7 @@
 /**
  * Capa 6: Motor Cuantitativo de Parlays Consensuados y Apuestas Sencillas (+EV y Bankers)
  * Aplica ensemble voting de 3 sub-modelos, LCB Bayesiano para inmunidad a varianza,
- * prueba de estrés determinística y Kelly conservador fraccional (25%).
+ * probabilidad conjunta y Kelly fraccional (25%) solo frente a cuotas reales.
  */
 
 import {
@@ -12,6 +12,7 @@ import {
 } from '../../types';
 import { generateGMetricsNBABankerPicks } from '../nbaEngine';
 import { evaluateBayesianCredibility } from './bayesianUncertaintyModel';
+import { priceSelection } from './pickPricing';
 
 export interface GMetricsSubModelConsensus {
   dixonColesApproved: boolean;
@@ -35,13 +36,14 @@ export interface GMetricsParlayLeg {
   categoryLabel: string;
   probability: number;
   fairMinOdd: number; // Cuota Mínima Recomendada (100 / prob)
-  estimatedBookieOdd: number; // Cuota estimada en casa de apuestas
+  estimatedBookieOdd: number; // Cuota real si existe; si no, la justa del modelo
   whySelected: string;
   consensus: GMetricsSubModelConsensus;
 }
 
 export interface GMetricsStressTestResult {
-  simulatedWinsPer100: number;
+  /** Aciertos esperados de cada 100 boletos iguales (probabilidad conjunta redondeada). */
+  expectedWinsPer100: number;
   trafficLight: 'GREEN' | 'YELLOW' | 'RED';
   trafficLabel: string;
   beginnerExplanation: string;
@@ -86,11 +88,24 @@ export function computeEstimatedMatchEndTimestamp(fixture: MatchFixture): number
   return Date.now() + 2 * 60 * 60 * 1000;
 }
 
+export interface StressTestItem {
+  id: string;
+  probability: number;
+  odd: number;
+  label?: string;
+}
+
+function independentJointProbability(items: StressTestItem[]): number {
+  return items.reduce((acc, item) => acc * (Math.max(1, Math.min(99, item.probability)) / 100), 1) * 100;
+}
+
 /**
  * Evalúa la Prueba de Estrés y Cuota Mínima Recomendada (Fair Odds) para cualquier lista de selecciones.
+ * `computeJointProbability` permite incluir la correlación entre picks del mismo partido.
  */
 export function evaluateParlayStressAndFairOdds(
-  items: { id: string; probability: number; odd: number; label?: string }[]
+  items: StressTestItem[],
+  computeJointProbability: (subset: StressTestItem[]) => number = independentJointProbability
 ): {
   jointProbability: number;
   combinedFairMinOdd: number;
@@ -107,10 +122,10 @@ export function evaluateParlayStressAndFairOdds(
       isPositiveEV: false,
       evEdgePercent: 0,
       stressTest: {
-        simulatedWinsPer100: 0,
+        expectedWinsPer100: 0,
         trafficLight: 'YELLOW',
         trafficLabel: 'Sin Selecciones',
-        beginnerExplanation: 'Agrega selecciones al boleto para ejecutar la simulación de estabilidad.',
+        beginnerExplanation: 'Agrega selecciones al boleto para calcular su probabilidad conjunta.',
         gMetricsAdvice: '💡 Consejo G METRICS: Selecciona entre 2 y 3 mercados de alta probabilidad para armar un boleto sólido.',
         hasHighRiskDropCandidate: false,
         hardestPickIds: []
@@ -118,14 +133,8 @@ export function evaluateParlayStressAndFairOdds(
     };
   }
 
-  const rawJointProb = items.reduce(
-    (acc, item) => acc * (Math.max(5, Math.min(98, item.probability)) / 100),
-    1.0
-  );
-  const jointProbability = Number((rawJointProb * 100).toFixed(1));
-
-  const rawFairOdd = jointProbability > 0 ? 100 / jointProbability : 1.0;
-  const combinedFairMinOdd = Number(Math.max(1.05, rawFairOdd).toFixed(2));
+  const jointProbability = Number(computeJointProbability(items).toFixed(1));
+  const combinedFairMinOdd = Number((100 / Math.max(0.1, jointProbability)).toFixed(2));
 
   const combinedUserOdd = Number(
     items.reduce((acc, item) => acc * Math.max(1.01, item.odd || 1.01), 1.0).toFixed(2)
@@ -134,8 +143,7 @@ export function evaluateParlayStressAndFairOdds(
   const evEdgePercent = Number((((combinedUserOdd / combinedFairMinOdd) - 1) * 100).toFixed(1));
   const isPositiveEV = combinedUserOdd >= combinedFairMinOdd;
 
-  const varianceDrag = items.length > 3 ? Math.pow(0.97, items.length - 3) : 1.0;
-  const simulatedWinsPer100 = Math.max(1, Math.min(96, Math.round(jointProbability * varianceDrag)));
+  const expectedWinsPer100 = Math.round(jointProbability);
 
   const sortedByDifficulty = [...items].sort((a, b) => a.probability - b.probability);
   const hardestTwo = sortedByDifficulty.slice(0, 2);
@@ -147,36 +155,31 @@ export function evaluateParlayStressAndFairOdds(
 
   if (items.length >= 3) {
     const remaining = items.filter((it) => !hardestPickIds.includes(it.id));
-    const trimmedProbRaw = remaining.reduce(
-      (acc, item) => acc * (Math.max(5, Math.min(98, item.probability)) / 100),
-      1.0
-    );
-    boostedProbabilityIfTrimmed = Number((trimmedProbRaw * 100).toFixed(1));
+    boostedProbabilityIfTrimmed = Number(computeJointProbability(remaining).toFixed(1));
     if (jointProbability > 0) {
-      relativeProbabilityGainPct = Math.max(
-        40,
-        Math.round(((boostedProbabilityIfTrimmed - jointProbability) / jointProbability) * 100)
-      );
+      relativeProbabilityGainPct = Math.round((boostedProbabilityIfTrimmed / jointProbability - 1) * 100);
     }
   }
 
   let trafficLight: 'GREEN' | 'YELLOW' | 'RED' = 'GREEN';
   let trafficLabel = 'Confianza Alta · Boleto Estable';
-  let beginnerExplanation = `En 100 simulaciones, este ticket se acertó en ${simulatedWinsPer100} de ellas. De cada 10 apuestas iguales, la matemática prevé ganar aproximadamente ${Math.max(1, Math.round(simulatedWinsPer100 / 10))}.`;
+  let beginnerExplanation = `De cada 100 boletos como este, el modelo espera acertar unos ${expectedWinsPer100}.`;
+  const trimAdvice =
+    boostedProbabilityIfTrimmed !== undefined
+      ? `💡 "Consejo G METRICS: Sin las 2 selecciones más difíciles, tu probabilidad de acertar pasa de ${jointProbability}% a ${boostedProbabilityIfTrimmed}%."`
+      : undefined;
   let gMetricsAdvice = `💡 "Consejo G METRICS: Boleto equilibrado y de baja varianza. Verifica que tu casa de apuestas te pague mínimo @${combinedFairMinOdd.toFixed(2)}x para asegurar valor real."`;
 
   if (jointProbability < 32 || items.length >= 4) {
     trafficLight = 'RED';
     trafficLabel = 'Riesgo Elevado · Alta Varianza';
-    beginnerExplanation = `En 100 simulaciones, este ticket solo se acertó en ${simulatedWinsPer100} ocasiones. Acumular demasiadas selecciones multiplica el riesgo de fallar por un solo partido.`;
-    gMetricsAdvice = `💡 "Consejo G METRICS: Tu ticket tiene un riesgo elevado. Si quitas las 2 selecciones más difíciles, tu probabilidad de ganar aumenta un 40%."`;
+    beginnerExplanation = `De cada 100 boletos como este, el modelo espera acertar solo unos ${expectedWinsPer100}. Acumular demasiadas selecciones multiplica el riesgo de fallar por un solo partido.`;
+    gMetricsAdvice = trimAdvice ?? gMetricsAdvice;
   } else if (jointProbability < 50 || items.length === 3) {
     trafficLight = 'YELLOW';
     trafficLabel = 'Confianza Moderada · Riesgo Equilibrado';
-    beginnerExplanation = `En 100 simulaciones, este ticket se acertó en ${simulatedWinsPer100} de ellas. Relación balanceada entre retorno y seguridad estadística.`;
-    if (items.length >= 3) {
-      gMetricsAdvice = `💡 "Consejo G METRICS: Tu ticket tiene un riesgo elevado. Si quitas las 2 selecciones más difíciles, tu probabilidad de ganar aumenta un 40%."`;
-    }
+    beginnerExplanation = `De cada 100 boletos como este, el modelo espera acertar unos ${expectedWinsPer100}. Relación balanceada entre retorno y seguridad estadística.`;
+    gMetricsAdvice = trimAdvice ?? gMetricsAdvice;
   }
 
   return {
@@ -186,7 +189,7 @@ export function evaluateParlayStressAndFairOdds(
     isPositiveEV,
     evEdgePercent,
     stressTest: {
-      simulatedWinsPer100,
+      expectedWinsPer100,
       trafficLight,
       trafficLabel,
       beginnerExplanation,
@@ -288,8 +291,8 @@ export function buildGMetricsAdminParlaysWithAnalyzer(
       Math.round(bestPick.probability * 0.45 + bayes.lowerCredibleBound * 0.40 + modelsCount * 5.0)
     );
 
-    const fairMinOdd = Number(Math.max(1.22, 100 / bestPick.probability).toFixed(2));
-    const estimatedBookieOdd = Number(Math.max(1.26, fairMinOdd * 1.035).toFixed(2));
+    // ESPN no publica precio para estos mercados: se usa la cuota justa, sin EV
+    const { fairMinOdd, odd: estimatedBookieOdd } = priceSelection(bestPick.probability);
 
     approvedPool.push({
       fixtureId: fixture.id,
@@ -339,17 +342,6 @@ export function buildGMetricsAdminParlaysWithAnalyzer(
   ): GMetricsParlaySuggestion | null => {
     if (selectedLegs.length < 2) return null;
 
-    let combinedEstimatedOdd = Number(
-      selectedLegs.reduce((acc, l) => acc * l.estimatedBookieOdd, 1.0).toFixed(2)
-    );
-    const rawJointProb = selectedLegs.reduce((acc, l) => acc * (l.probability / 100), 1.0);
-    const jointProbability = Number((rawJointProb * 100).toFixed(1));
-    const combinedFairMinOdd = Number(Math.max(1.48, 100 / Math.max(1, jointProbability)).toFixed(2));
-
-    if (combinedEstimatedOdd <= 1.51) {
-      combinedEstimatedOdd = Number(Math.max(1.56, combinedFairMinOdd * 1.04).toFixed(2));
-    }
-
     const evalResult = evaluateParlayStressAndFairOdds(
       selectedLegs.map((l) => ({
         id: l.fixtureId,
@@ -358,18 +350,11 @@ export function buildGMetricsAdminParlaysWithAnalyzer(
         label: l.selectionLabel
       }))
     );
-
-    const expectedValueEdgePct = Number(
-      Math.max(3.2, ((combinedEstimatedOdd / combinedFairMinOdd - 1) * 100)).toFixed(1)
-    );
-
-    const b = combinedEstimatedOdd - 1;
-    const p = jointProbability / 100;
-    const q = 1 - p;
-    const rawKelly = b > 0 ? (b * p - q) / b : 0.02;
-    const recommendedKellyStakePct = Number(
-      Math.min(5.0, Math.max(1.5, rawKelly * 0.25 * 100)).toFixed(1)
-    );
+    const { jointProbability, combinedFairMinOdd } = evalResult;
+    // Sin cuotas reales no hay EV ni stake que recomendar
+    const combinedEstimatedOdd = combinedFairMinOdd;
+    const expectedValueEdgePct = 0;
+    const recommendedKellyStakePct = 0;
 
     const lastMatchEndTimestamp = Math.max(...selectedLegs.map((l) => l.estimatedEndTimestamp));
     const expiresAtTimestamp = lastMatchEndTimestamp + TWO_DAYS_MS;
@@ -396,7 +381,7 @@ export function buildGMetricsAdminParlaysWithAnalyzer(
     const comboTrio1 = buildSuggestion(
       'gmetrics_trio_master',
       'Trío Maestro Consensuado (3 Selecciones)',
-      '3 selecciones de alta probabilidad validadas por los 3 sub-modelos para multiplicar retorno (> 2.00x).',
+      '3 selecciones de alta probabilidad validadas por los 3 sub-modelos para subir el retorno.',
       '🎯 Rentabilidad Óptima · 3 Partidos',
       [approvedPool[0], approvedPool[1], approvedPool[2]]
     );
@@ -417,18 +402,18 @@ export function buildGMetricsAdminParlaysWithAnalyzer(
   if (approvedPool.length >= 5) {
     const comboTrio2 = buildSuggestion(
       'gmetrics_trio_tactical',
-      'Trío Táctico Multi-Mercado EV+ (3 Selecciones)',
+      'Trío Táctico Multi-Mercado (3 Selecciones)',
       'Combinada de 3 partidos enfocada en Córners, Goles Seguros y Doble Oportunidad.',
-      '⚡ Valor Compuesto · 3 Partidos',
+      '⚡ Multi-Mercado · 3 Partidos',
       [approvedPool[1], approvedPool[3], approvedPool[4]]
     );
     if (comboTrio2) suggestions.push(comboTrio2);
   } else if (approvedPool.length === 4) {
     const comboTrio2Alt = buildSuggestion(
       'gmetrics_trio_tactical',
-      'Trío Táctico Multi-Mercado EV+ (3 Selecciones)',
+      'Trío Táctico Multi-Mercado (3 Selecciones)',
       'Combinada cruzada de 3 partidos con inmunidad a fatiga y baja volatilidad.',
-      '⚡ Valor Compuesto · 3 Partidos',
+      '⚡ Multi-Mercado · 3 Partidos',
       [approvedPool[0], approvedPool[2], approvedPool[3]]
     );
     if (comboTrio2Alt) suggestions.push(comboTrio2Alt);
@@ -437,18 +422,18 @@ export function buildGMetricsAdminParlaysWithAnalyzer(
   if (approvedPool.length >= 4) {
     const comboDuo2 = buildSuggestion(
       'gmetrics_duo_tactical',
-      'Dúo Valor Táctico EV+ (2 Selecciones)',
+      'Dúo Táctico (2 Selecciones)',
       'Mercados secundarios (Córners, Goles Seguros y Doble Oportunidad) inmunes al empate.',
-      '🛡️ Estabilidad EV+ · 2 Partidos',
+      '🛡️ Estabilidad · 2 Partidos',
       [approvedPool[2], approvedPool[3]]
     );
     if (comboDuo2) suggestions.push(comboDuo2);
   } else if (approvedPool.length === 3) {
     const comboDuo2Alt = buildSuggestion(
       'gmetrics_duo_tactical',
-      'Dúo Valor Táctico EV+ (2 Selecciones)',
+      'Dúo Táctico (2 Selecciones)',
       'Combinación cruzada de 2 mercados tácticos con filtro anti-volatilidad.',
-      '🛡️ Estabilidad EV+ · 2 Partidos',
+      '🛡️ Estabilidad · 2 Partidos',
       [approvedPool[1], approvedPool[2]]
     );
     if (comboDuo2Alt) suggestions.push(comboDuo2Alt);
@@ -516,9 +501,8 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
       analysis.dixonColes.lambdaHome - analysis.dixonColes.lambdaAway >= 0.40
     ) {
       const prob = analysis.dixonColes.pHomeWin;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(realHomeOdd.toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob, realHomeOdd);
+      const { odd: estimatedBookieOdd, valueEdgePct } = price;
 
       if (valueEdgePct >= 2.0) {
         addSingle({
@@ -537,10 +521,11 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
           categoryFamily: 'OUTCOME',
           betType: 'HIGH_VALUE',
           probability: prob,
-          fairMinOdd,
-          estimatedBookieOdd,
-          valueEdgePct,
-          recommendedKellyStakePct: 2.5,
+          fairMinOdd: price.fairMinOdd,
+          estimatedBookieOdd: price.odd,
+          hasRealOdds: price.hasRealOdds,
+          valueEdgePct: price.valueEdgePct,
+          recommendedKellyStakePct: price.kellyStakePct,
           reasoning: `El modelo Dixon-Coles proyecta ${prob}% de victoria local con superioridad clara en xG (${analysis.dixonColes.lambdaHome.toFixed(2)} vs ${analysis.dixonColes.lambdaAway.toFixed(2)}), superando la probabilidad implícita de la cuota real (${(100 / estimatedBookieOdd).toFixed(1)}%).`,
           tacticalFactor: analysis.verdict.keyTacticalFactor || 'Ventaja de localía y solidez táctica'
         }, '1X2');
@@ -556,9 +541,8 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
       analysis.dixonColes.lambdaAway - analysis.dixonColes.lambdaHome >= 0.55
     ) {
       const prob = analysis.dixonColes.pAwayWin;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(realAwayOdd.toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob, realAwayOdd);
+      const { odd: estimatedBookieOdd, valueEdgePct } = price;
 
       if (valueEdgePct >= 3.0) {
         addSingle({
@@ -577,10 +561,11 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
           categoryFamily: 'OUTCOME',
           betType: 'HIGH_VALUE',
           probability: prob,
-          fairMinOdd,
-          estimatedBookieOdd,
-          valueEdgePct,
-          recommendedKellyStakePct: 2.0,
+          fairMinOdd: price.fairMinOdd,
+          estimatedBookieOdd: price.odd,
+          hasRealOdds: price.hasRealOdds,
+          valueEdgePct: price.valueEdgePct,
+          recommendedKellyStakePct: price.kellyStakePct,
           reasoning: `El modelo proyecta ${prob}% de triunfo visitante con ventaja clara de xG (${analysis.dixonColes.lambdaAway.toFixed(2)} vs ${analysis.dixonColes.lambdaHome.toFixed(2)}), encontrando valor frente a la cuota real de mercado.`,
           tacticalFactor: 'Superioridad técnica visitante y transiciones rápidas'
         }, '1X2');
@@ -594,9 +579,7 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
     // 2. EVALUAR SENCILLAS BANKER (Base Segura de Alta Tasa de Acierto)
     if (analysis.goalsMarket.doubleChance1X >= 77) {
       const prob = analysis.goalsMarket.doubleChance1X;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.24, fairMinOdd * 1.04).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob);
 
       addSingle({
         id: `${fixture.id}_single_banker_1x`,
@@ -614,10 +597,11 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
         categoryFamily: 'OUTCOME',
         betType: 'BANKER',
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 5.0,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `Base de altísima seguridad con ${prob}% de cobertura estadística. Inmune al empate en los minutos finales.`,
         tacticalFactor: 'Local invicto o con tasa de derrota en casa inferior al 15%'
       }, 'DOUBLE_CHANCE');
@@ -625,9 +609,7 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
 
     if (analysis.goalsMarket.doubleChanceX2 >= 77) {
       const prob = analysis.goalsMarket.doubleChanceX2;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.26, fairMinOdd * 1.04).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob);
 
       addSingle({
         id: `${fixture.id}_single_banker_x2`,
@@ -645,10 +627,11 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
         categoryFamily: 'OUTCOME',
         betType: 'BANKER',
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 4.5,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `Solidez del conjunto visitante con ${prob}% de probabilidades de sumar puntos.`,
         tacticalFactor: 'Rendimiento visitante superior ante local con dificultades ofensivas'
       }, 'DOUBLE_CHANCE');
@@ -656,9 +639,7 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
 
     if (analysis.goalsMarket.over15 >= 76 && analysis.dixonColes.totalXG >= 2.55) {
       const prob = analysis.goalsMarket.over15;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.24, fairMinOdd * 1.03).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob);
 
       addSingle({
         id: `${fixture.id}_single_banker_over15`,
@@ -676,10 +657,11 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
         categoryFamily: 'GOALS',
         betType: 'BANKER',
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 4.5,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `La probabilidad Poisson de al menos 2 goles es del ${prob}% con xG combinado de ${analysis.dixonColes.totalXG.toFixed(2)}.`,
         tacticalFactor: 'Generación consistente de xG y ritmo fluido de transiciones'
       }, 'SAFE_GOALS');
@@ -688,9 +670,7 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
     const probUnder35 = analysis.goalsMarket.under35 || (100 - (analysis.goalsMarket.over35 || 25));
     if (probUnder35 >= 80 && analysis.dixonColes.totalXG <= 2.55) {
       const prob = Number(probUnder35.toFixed(1));
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.24, fairMinOdd * 1.03).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob);
 
       addSingle({
         id: `${fixture.id}_single_banker_under35`,
@@ -708,10 +688,11 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
         categoryFamily: 'GOALS',
         betType: 'BANKER',
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 4.5,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `Margen elástico de hasta 3 goles totales con ${prob}% de acierto proyectado (xG ${analysis.dixonColes.totalXG.toFixed(2)}).`,
         tacticalFactor: 'Control posicional y disciplina en transiciones defensivas'
       }, 'SAFE_GOALS');
@@ -719,9 +700,7 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
 
     if (analysis.cornersMarket.over75 >= 74 && analysis.cornersMarket.expectedTotalCorners >= 10.3) {
       const prob = analysis.cornersMarket.over75;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.36, fairMinOdd * 1.05).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob);
 
       addSingle({
         id: `${fixture.id}_single_banker_corners_over75`,
@@ -739,10 +718,11 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
         categoryFamily: 'CORNERS',
         betType: 'BANKER',
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 4.5,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `Línea elástica con margen de seguridad amplio (${analysis.cornersMarket.expectedTotalCorners.toFixed(1)} córners esperados vs 8 requeridos).`,
         tacticalFactor: 'Ritmo sostenido de juego exterior'
       }, 'CORNERS');

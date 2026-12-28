@@ -354,6 +354,8 @@ export interface MarketOddsComparison {
   impliedHomeProb: number;
   impliedDrawProb: number;
   impliedAwayProb: number;
+  /** false: las cuotas mostradas son las justas del modelo, no las de una casa. */
+  hasRealOdds?: boolean;
   valueBetDetected: boolean;
   valueSide?: '1' | 'X' | '2';
   valueEdgePercent?: number; // e.g. +7.4%
@@ -515,6 +517,16 @@ export interface NBAMatchFixture {
     name: string;
     city: string;
   };
+  /** Cuota vigente de la casa antes del partido (a diferencia de `consensusOdds`, que es la apertura). */
+  currentOdds?: {
+    homeMoneyline?: number;
+    awayMoneyline?: number;
+    total?: number;
+    overOdds?: number;
+    underOdds?: number;
+  };
+  /** Triples anotados según el boxscore de ESPN. */
+  actualThrees?: { home: number; away: number };
   h2h: {
     totalMatches: number;
     homeWins: number;
@@ -642,6 +654,10 @@ export interface NBAAnalysis {
     bookmakerTotal: number;
     bookmakerOverOdds: number;
     bookmakerUnderOdds: number;
+    /** false: las cuotas mostradas son las justas del modelo, no las de una casa. */
+    hasRealOdds?: boolean;
+    hasRealSpreadOdds?: boolean;
+    hasRealTotalOdds?: boolean;
     valueBetDetected: boolean;
     valueSide?: 'HOME' | 'AWAY' | 'OVER' | 'UNDER';
     valueEdgePercent?: number;
@@ -705,6 +721,8 @@ export interface GMetricsSingleBetSuggestion {
   probability: number;
   fairMinOdd: number;
   estimatedBookieOdd: number;
+  /** Hay cuota real de bookmaker. Sin ella no existe EV ni stake. */
+  hasRealOdds?: boolean;
   valueEdgePct: number;
   recommendedKellyStakePct: number;
   reasoning: string;

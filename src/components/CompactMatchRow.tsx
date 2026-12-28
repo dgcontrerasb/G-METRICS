@@ -481,7 +481,7 @@ export const CompactMatchRow: React.FC<CompactMatchRowProps> = React.memo(({
                     referenceOdd: topPickOdd,
                     userOdd: topPickOdd,
                     probability: topPickProb,
-                    isEV: isValueBet
+                    isEV: false
                   });
                 }}
                 className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold transition-colors cursor-pointer inline-flex items-center gap-1 border shrink-0 ${

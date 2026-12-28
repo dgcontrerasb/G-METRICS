@@ -414,17 +414,6 @@ export const LineupRosterTab: React.FC<LineupRosterTabProps> = ({ payload }) => 
     const rebLine = matchedProp?.rebLine ?? 5.5;
     const praLine = matchedProp?.praLine ?? Math.floor(ptsLine + astLine + rebLine) - 0.5;
 
-    const nameSeed = (starter.name.charCodeAt(0) || 65) + (starter.number || 23);
-    const liveCurrentPoints = matchedProp?.liveCurrentPoints ?? (isNBAMatchStarted ? Math.round(ptsLine * (nameSeed % 2 === 0 ? 1.15 : 0.84)) : undefined);
-    const liveCurrent3pm = matchedProp?.liveCurrent3pm ?? (isNBAMatchStarted ? Math.round(threePointersLine * (nameSeed % 3 === 0 ? 1.25 : 0.75)) : undefined);
-    const liveCurrentAst = matchedProp?.liveCurrentAst ?? (isNBAMatchStarted ? Math.round(astLine * ((nameSeed + 1) % 2 === 0 ? 1.2 : 0.8)) : undefined);
-    const liveCurrentReb = matchedProp?.liveCurrentReb ?? (isNBAMatchStarted ? Math.round(rebLine * ((nameSeed + 2) % 2 === 0 ? 1.2 : 0.85)) : undefined);
-    const liveCurrentPra = matchedProp?.liveCurrentPra ?? (
-      liveCurrentPoints !== undefined && liveCurrentAst !== undefined && liveCurrentReb !== undefined
-        ? liveCurrentPoints + liveCurrentAst + liveCurrentReb
-        : undefined
-    );
-
     return {
       id: String(starter.id),
       name: starter.name,
@@ -441,16 +430,11 @@ export const LineupRosterTab: React.FC<LineupRosterTabProps> = ({ payload }) => 
       threePointersLine,
       over3pmProb: matchedProp?.over3pmProb ?? 56,
       astLine,
-      overAstProb: matchedProp?.overAstProb ?? 60,
+      overAstProb: matchedProp?.overAstProb,
       rebLine,
-      overRebProb: matchedProp?.overRebProb ?? 58,
+      overRebProb: matchedProp?.overRebProb,
       praLine,
-      overPraProb: matchedProp?.overPraProb ?? 63,
-      liveCurrentPoints,
-      liveCurrent3pm,
-      liveCurrentAst,
-      liveCurrentReb,
-      liveCurrentPra,
+      overPraProb: matchedProp?.overPraProb,
       isInjured: starter.isInjured,
       injuryStatus: starter.injuryStatus
     };

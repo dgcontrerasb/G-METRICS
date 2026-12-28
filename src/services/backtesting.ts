@@ -7,6 +7,7 @@
  * `public.model_predictions` vía backend seguro (sin exponer Supabase al front).
  */
 
+import { isBttsNoLabel, parseMarketLine } from './math/pickPricing';
 import type { MatchAnalysis, MatchFixture, NBAAnalysis, NBAMatchFixture } from '../types';
 
 export interface ModelPredictionRecord {
@@ -21,10 +22,21 @@ export interface ModelPredictionRecord {
   odds_at_close: number | null;
   /** Resultado real binario: 1 = acierto, 0 = fallo, null = pendiente. */
   actual_result: 0 | 1 | null;
-  /** Flag transitorio (no se guarda en BD): indica si odds_at_pick proviene de una cuota real de bookmaker para CLV. */
+  /** Envío del cliente: odds_at_pick es una cuota real de bookmaker (se guarda como `odds_is_real`). */
   has_real_odds?: boolean;
+  odds_is_real?: boolean | null;
+  model_version?: string | null;
+  kickoff_at?: string | null;
+  /** 'espn_close' cuando el cierre viene de ESPN; cualquier otro valor no se usa en las métricas. */
+  close_source?: string | null;
+  /** Probabilidad del mercado al cierre, sin margen (0..1). */
+  close_fair_prob?: number | null;
+  close_line?: number | null;
   created_at?: string;
 }
+
+/** Cambiar al modificar los motores: separa en el panel los picks de cada versión. */
+export const MODEL_VERSION = '2026-12-27';
 
 export interface BrierScoreSummary {
   /** Brier Score medio en [0, 1] (menor es mejor; < 0.20 = bien calibrado). */
@@ -37,17 +49,6 @@ export interface BrierScoreSummary {
   avgPredictedProb: number | null;
   /** Diferencia (hitRate - avgPredictedProb) en puntos porcentuales. */
   calibrationError: number | null;
-}
-
-export interface CLVSummary {
-  /** CLV promedio porcentual: mean(((odds_at_pick / odds_at_close) - 1) * 100). */
-  avgClvPercent: number | null;
-  /** Diferencia promedio de probabilidad implícita: mean((1/close - 1/pick) * 100). */
-  avgImpliedDeltaPct: number | null;
-  /** Porcentaje de picks que superaron la cuota de cierre (CLV > 0). */
-  positiveClvRate: number | null;
-  /** Cantidad de predicciones con odds_at_close disponible. */
-  sampleSize: number;
 }
 
 function normalizeProbability01(prob: number): number {
@@ -106,48 +107,216 @@ export function calculateBrierScore(predictions: ModelPredictionRecord[]): Brier
   };
 }
 
+/** Media con intervalo de confianza del 95 %. */
+export interface MeanEstimate {
+  mean: number;
+  low: number | null;
+  high: number | null;
+  picks: number;
+  matches: number;
+}
+
+export interface MarketBacktest {
+  market: string;
+  summary: BrierScoreSummary;
+  /** Mejora del Brier frente a predecir siempre la frecuencia media del mercado (0 = no aporta). */
+  skillVsBaseRate: number | null;
+  vsClose: CloseComparison | null;
+}
+
+export interface CloseComparison {
+  picks: number;
+  matches: number;
+  modelBrier: number;
+  marketBrier: number;
+  avgMarketProb: number;
+  /** Brier del mercado menos Brier del modelo: positivo = el modelo predice mejor que el cierre. */
+  advantage: MeanEstimate;
+  /** Rentabilidad (%) de apostar 1 unidad a cada pick a la cuota de cierre. */
+  roiAtClose: MeanEstimate | null;
+}
+
+export interface BacktestReport {
+  settled: number;
+  matches: number;
+  excluded: { duplicatedBtts: number; afterKickoff: number };
+  overall: BrierScoreSummary;
+  vsClose: CloseComparison | null;
+  verdict: 'INSUFFICIENT' | 'MODEL_BETTER' | 'MARKET_BETTER' | 'NO_DIFFERENCE';
+  /** CLV (%) de los picks sellados con cuota real frente al cierre real. */
+  clv: (MeanEstimate & { beatCloseRate: number }) | null;
+  /** Rentabilidad (%) a la cuota real del pick cuando el modelo veía al menos un 2 % de valor. */
+  valuePicks: MeanEstimate | null;
+  calibration: Array<{ from: number; to: number; picks: number; predicted: number; actual: number }>;
+  markets: MarketBacktest[];
+}
+
+/** Partidos distintos necesarios para comparar el modelo con el mercado. */
+export const MIN_MATCHES_FOR_VERDICT = 100;
+const MIN_VALUE_EDGE = 0.02;
+
 /**
- * Calcula el Closing Line Value (CLV) promedio sobre predicciones que ya
- * cuentan con `odds_at_close` válido (> 1.0).
+ * Media con error estándar agrupado por partido: los picks de un mismo partido
+ * aciertan o fallan juntos y no cuentan como observaciones independientes.
  */
-export function calculateCLV(predictions: ModelPredictionRecord[]): CLVSummary {
-  const closed = (predictions || []).filter((p) => {
-    if (!p || p.odds_at_close === null || p.odds_at_close === undefined) return false;
-    const pickOdd = Number(p.odds_at_pick);
-    const closeOdd = Number(p.odds_at_close);
-    return Number.isFinite(pickOdd) && Number.isFinite(closeOdd) && pickOdd > 1.0 && closeOdd > 1.0;
+export function clusteredMean(items: Array<{ cluster: string; value: number }>): MeanEstimate | null {
+  if (items.length === 0) return null;
+  const n = items.length;
+  const mean = items.reduce((sum, it) => sum + it.value, 0) / n;
+  const residuals = new Map<string, number>();
+  for (const it of items) residuals.set(it.cluster, (residuals.get(it.cluster) ?? 0) + it.value - mean);
+  const matches = residuals.size;
+  if (matches < 2) return { mean, low: null, high: null, picks: n, matches };
+  const squares = Array.from(residuals.values()).reduce((sum, r) => sum + r * r, 0);
+  const margin = 1.96 * (Math.sqrt(squares * (matches / (matches - 1))) / n);
+  return { mean, low: mean - margin, high: mean + margin, picks: n, matches };
+}
+
+const isSettled = (r: ModelPredictionRecord) => r.actual_result === 0 || r.actual_result === 1;
+const validOdd = (v: unknown): v is number => Number.isFinite(Number(v)) && Number(v) > 1;
+const hasClose = (r: ModelPredictionRecord) =>
+  r.close_source === 'espn_close' && Number(r.close_fair_prob) > 0 && Number(r.close_fair_prob) < 1;
+
+/** Agrupa mercados con línea variable (`corners_over_8.5` → `corners_over`). */
+export function marketGroup(market: string): string {
+  const m = String(market || '').toLowerCase();
+  const variable = m.match(/^(corners|cards|nba)_(over|under)_/);
+  return variable ? `${variable[1]}_${variable[2]}` : m;
+}
+
+function compareWithClose(rows: ModelPredictionRecord[]): CloseComparison | null {
+  const closed = rows.filter(hasClose);
+  if (closed.length === 0) return null;
+  const n = closed.length;
+  let model = 0;
+  let market = 0;
+  let marketProb = 0;
+  const advantages: Array<{ cluster: string; value: number }> = [];
+  for (const r of closed) {
+    const y = Number(r.actual_result);
+    const errModel = (normalizeProbability01(Number(r.predicted_probability)) - y) ** 2;
+    const errMarket = (Number(r.close_fair_prob) - y) ** 2;
+    model += errModel;
+    market += errMarket;
+    marketProb += Number(r.close_fair_prob);
+    advantages.push({ cluster: r.match_id, value: errMarket - errModel });
+  }
+  const advantage = clusteredMean(advantages)!;
+  return {
+    picks: n,
+    matches: advantage.matches,
+    modelBrier: Number((model / n).toFixed(4)),
+    marketBrier: Number((market / n).toFixed(4)),
+    avgMarketProb: Number(((marketProb / n) * 100).toFixed(1)),
+    advantage,
+    roiAtClose: clusteredMean(
+      closed
+        .filter((r) => validOdd(r.odds_at_close))
+        .map((r) => ({ cluster: r.match_id, value: profitPercent(r, Number(r.odds_at_close)) }))
+    )
+  };
+}
+
+const profitPercent = (r: ModelPredictionRecord, odd: number) =>
+  (Number(r.actual_result) === 1 ? odd - 1 : -1) * 100;
+
+/** Informe completo del backtesting. Solo usa como cierre el que viene de ESPN. */
+export function buildBacktestReport(predictions: ModelPredictionRecord[]): BacktestReport {
+  const settledRows = (predictions || []).filter(
+    (r) => r && isSettled(r) && Number.isFinite(Number(r.predicted_probability))
+  );
+
+  // Hasta el 27/12/2026 un "Ambos anotan: Sí" destacado se guardaba también como "No".
+  // Se reconoce porque el mismo partido tiene ambos lados por encima del 50 %.
+  const likelyBttsYes = new Set(
+    settledRows
+      .filter((r) => r.market.toLowerCase() === 'btts_yes' && Number(r.predicted_probability) >= 0.5)
+      .map((r) => r.match_id)
+  );
+  const excluded = { duplicatedBtts: 0, afterKickoff: 0 };
+  const rows = settledRows.filter((r) => {
+    if (
+      r.market.toLowerCase() === 'btts_no' &&
+      Number(r.predicted_probability) >= 0.5 &&
+      likelyBttsYes.has(r.match_id)
+    ) {
+      excluded.duplicatedBtts += 1;
+      return false;
+    }
+    if (r.kickoff_at && r.created_at && Date.parse(r.created_at) >= Date.parse(r.kickoff_at)) {
+      excluded.afterKickoff += 1;
+      return false;
+    }
+    return true;
   });
 
-  if (closed.length === 0) {
-    return {
-      avgClvPercent: null,
-      avgImpliedDeltaPct: null,
-      positiveClvRate: null,
-      sampleSize: 0
-    };
+  const vsClose = compareWithClose(rows);
+  let verdict: BacktestReport['verdict'] = 'INSUFFICIENT';
+  if (vsClose && vsClose.matches >= MIN_MATCHES_FOR_VERDICT) {
+    const { low, high } = vsClose.advantage;
+    verdict = low !== null && low > 0 ? 'MODEL_BETTER' : high !== null && high < 0 ? 'MARKET_BETTER' : 'NO_DIFFERENCE';
   }
 
-  let clvPctSum = 0;
-  let impliedDeltaSum = 0;
-  let beatCloseCount = 0;
+  const realPicks = rows.filter((r) => r.odds_is_real === true && validOdd(r.odds_at_pick));
+  const clvRows = realPicks.filter((r) => r.close_source === 'espn_close' && validOdd(r.odds_at_close));
+  const clvMean = clusteredMean(
+    clvRows.map((r) => ({
+      cluster: r.match_id,
+      value: (Number(r.odds_at_pick) / Number(r.odds_at_close) - 1) * 100
+    }))
+  );
 
-  for (const row of closed) {
-    const pickOdd = Number(row.odds_at_pick);
-    const closeOdd = Number(row.odds_at_close);
-    const clvPct = (pickOdd / closeOdd - 1) * 100;
-    const impliedDeltaPct = (1 / closeOdd - 1 / pickOdd) * 100;
-
-    clvPctSum += clvPct;
-    impliedDeltaSum += impliedDeltaPct;
-    if (pickOdd > closeOdd) beatCloseCount += 1;
+  const calibration: BacktestReport['calibration'] = [];
+  for (let from = 0; from < 100; from += 10) {
+    const bin = rows.filter((r) => {
+      const p = normalizeProbability01(Number(r.predicted_probability)) * 100;
+      return p >= from && (p < from + 10 || (from === 90 && p === 100));
+    });
+    const s = calculateBrierScore(bin);
+    if (s.sampleSize > 0) {
+      calibration.push({ from, to: from + 10, picks: s.sampleSize, predicted: s.avgPredictedProb!, actual: s.hitRate! });
+    }
   }
 
-  const n = closed.length;
+  const groups = new Map<string, ModelPredictionRecord[]>();
+  for (const r of rows) {
+    const key = marketGroup(r.market);
+    groups.set(key, [...(groups.get(key) || []), r]);
+  }
+  const markets = Array.from(groups.entries())
+    .map(([market, list]): MarketBacktest => {
+      const summary = calculateBrierScore(list);
+      const rate = list.filter((r) => Number(r.actual_result) === 1).length / list.length;
+      const baseBrier = rate * (1 - rate);
+      return {
+        market,
+        summary,
+        skillVsBaseRate: baseBrier > 0 ? Number((1 - summary.brierScore! / baseBrier).toFixed(3)) : null,
+        vsClose: compareWithClose(list)
+      };
+    })
+    .sort((a, b) => b.summary.sampleSize - a.summary.sampleSize);
+
   return {
-    avgClvPercent: Number((clvPctSum / n).toFixed(2)),
-    avgImpliedDeltaPct: Number((impliedDeltaSum / n).toFixed(2)),
-    positiveClvRate: Number(((beatCloseCount / n) * 100).toFixed(1)),
-    sampleSize: n
+    settled: rows.length,
+    matches: new Set(rows.map((r) => r.match_id)).size,
+    excluded,
+    overall: calculateBrierScore(rows),
+    vsClose,
+    verdict,
+    clv: clvMean && {
+      ...clvMean,
+      beatCloseRate: Number(
+        ((clvRows.filter((r) => Number(r.odds_at_pick) > Number(r.odds_at_close)).length / clvRows.length) * 100).toFixed(1)
+      )
+    },
+    valuePicks: clusteredMean(
+      realPicks
+        .filter((r) => normalizeProbability01(Number(r.predicted_probability)) * Number(r.odds_at_pick) - 1 >= MIN_VALUE_EDGE)
+        .map((r) => ({ cluster: r.match_id, value: profitPercent(r, Number(r.odds_at_pick)) }))
+    ),
+    calibration,
+    markets
   };
 }
 
@@ -236,7 +405,7 @@ function mapTopPickMarketKey(analysis: MatchAnalysis): string {
   if (top.id === 'goals_under35') return 'under_3.5';
   if (top.id === 'dc_1x') return 'dc_1x';
   if (top.id === 'dc_x2') return 'dc_x2';
-  if (top.id === 'btts_pick') return label.includes('no') ? 'btts_no' : 'btts_yes';
+  if (top.id === 'btts_pick') return isBttsNoLabel(label) ? 'btts_no' : 'btts_yes';
   if (top.id === 'winner_1x2') {
     return analysis.dixonColes.pHomeWin >= analysis.dixonColes.pAwayWin ? '1X2_HOME' : '1X2_AWAY';
   }
@@ -273,7 +442,8 @@ function enqueueMarketProbability(
     odds_at_pick: Number(computedOdd.toFixed(2)),
     odds_at_close: null,
     actual_result: null,
-    has_real_odds: Boolean(hasRealOdds && hasExplicit)
+    has_real_odds: Boolean(hasRealOdds && hasExplicit),
+    model_version: MODEL_VERSION
   });
 }
 
@@ -423,10 +593,9 @@ export function recordNBAModelPredictionFromAnalysis(
   if (!matchId) return;
 
   const mo = analysis.marketOdds;
-  const realHomeMl =
-    fixture.externalOdds?.homeMoneyline || fixture.consensusOdds?.homeMoneyline;
-  const realAwayMl =
-    fixture.externalOdds?.awayMoneyline || fixture.consensusOdds?.awayMoneyline;
+  // `consensusOdds` guarda la APERTURA; el pick se mide con la cuota vigente al sellarlo
+  const realHomeMl = fixture.externalOdds?.homeMoneyline || fixture.currentOdds?.homeMoneyline;
+  const realAwayMl = fixture.externalOdds?.awayMoneyline || fixture.currentOdds?.awayMoneyline;
   const hasRealHomeMl = typeof realHomeMl === 'number' && Number.isFinite(realHomeMl) && realHomeMl > 1.02;
   const hasRealAwayMl = typeof realAwayMl === 'number' && Number.isFinite(realAwayMl) && realAwayMl > 1.02;
 
@@ -454,11 +623,12 @@ export function recordNBAModelPredictionFromAnalysis(
   // 2. Total de puntos: verificar si existe una línea REAL de bookmaker (mo.bookmakerTotal cae a fairTotalLine si no hay)
   const rawRealTotal =
     fixture.externalOdds?.totalPoint ??
-    (typeof fixture.consensusOdds?.total === 'number' ? fixture.consensusOdds.total : undefined);
+    fixture.currentOdds?.total ??
+    parseMarketLine(fixture.consensusOdds?.total);
   const hasRealBookieTotal =
     typeof rawRealTotal === 'number' && Number.isFinite(rawRealTotal) && rawRealTotal > 50;
-  const realOverOdd = fixture.externalOdds?.overOdds || fixture.consensusOdds?.overOdds;
-  const realUnderOdd = fixture.externalOdds?.underOdds || fixture.consensusOdds?.underOdds;
+  const realOverOdd = fixture.externalOdds?.overOdds || fixture.currentOdds?.overOdds;
+  const realUnderOdd = fixture.externalOdds?.underOdds || fixture.currentOdds?.underOdds;
   const hasRealOverOdd = typeof realOverOdd === 'number' && Number.isFinite(realOverOdd) && realOverOdd > 1.05;
   const hasRealUnderOdd = typeof realUnderOdd === 'number' && Number.isFinite(realUnderOdd) && realUnderOdd > 1.05;
 
@@ -512,6 +682,8 @@ export interface FinishedMatchOutcomeInput {
   corners?: number | null;
   yellowCards?: number | null;
   redCards?: number | null;
+  /** Fútbol: hubo prórroga o penales, así que el marcador ya no es el de los 90 minutos. */
+  wentToExtraTime?: boolean;
 }
 
 /**
@@ -526,6 +698,7 @@ export function evaluateModelPredictionOutcome(
     return null;
   }
   const m = String(market || '').trim().toLowerCase();
+  if (match.wentToExtraTime && !m.startsWith('nba_')) return null;
   const h = match.homeScore;
   const a = match.awayScore;
   const totalGoals = h + a;

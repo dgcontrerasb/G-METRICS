@@ -1,4 +1,6 @@
 import { MatchFixture, MatchAnalysis, NBAMatchFixture, NBAAnalysis, BestMarketPick } from '../types';
+import { getNBAFavoritePrice } from './nbaEngine';
+import { formatFavoriteSpread, isBttsNoLabel, priceSelection } from './math/pickPricing';
 import { isGenericPlaceholderPlayerName, generateHumanPlayerName } from './lineupService';
 
 export interface DidacticAdvice {
@@ -81,7 +83,7 @@ export function formatCompactPickLabel(label?: string): string {
 
   // BTTS (Ambos Equipos Anotan)
   if (clean.toLowerCase().includes('ambos equipos anotan') || clean.toLowerCase().includes('ambos marcan')) {
-    if (clean.toLowerCase().includes('no')) return 'Ambos Marcan: No';
+    if (isBttsNoLabel(clean)) return 'Ambos Marcan: No';
     return 'Ambos Marcan';
   }
 
@@ -217,7 +219,8 @@ export function getNBADidacticAdvice(fixture: NBAMatchFixture, analysis: NBAAnal
       ? marketOdds.bookmakerHomeOdds
       : (marketOdds?.bookmakerAwayOdds || 1.9);
   const isValueBet = Boolean(
-    marketOdds?.valueBetDetected &&
+    marketOdds?.hasRealOdds &&
+      marketOdds.valueBetDetected &&
       !marketOdds?.marketDivergenceWarning &&
       (marketOdds?.valueEdgePercent ?? 0) <= 15 &&
       chosenOdd <= 2.85
@@ -239,47 +242,40 @@ export function getNBADidacticAdvice(fixture: NBAMatchFixture, analysis: NBAAnal
     };
   }
 
-  if (pHomeWin >= 65) {
-    const fairOdd = Math.round((100 / pHomeWin) * 100) / 100;
+  // Un favorito claro no es una apuesta favorable por sí solo: depende de lo que pague la casa
+  const favorite = getNBAFavoritePrice(analysis);
+  const favoriteName = favorite.isHome ? homeName : awayName;
+  if (favorite.probability >= (favorite.isHome ? 65 : 62)) {
+    const minimumOdd = favorite.fairMinOdd.toFixed(2);
     return {
-      signal: 'GREEN',
-      badgeLabel: '🟢 Te Conviene (Favorito Muy Claro)',
-      badgeColorClass: 'text-emerald-300',
-      badgeBgClass: 'bg-emerald-950/40',
-      badgeBorderClass: 'border-emerald-500/40 ring-1 ring-emerald-500/20',
-      headline: `${homeName} tiene amplia ventaja para ganar`,
-      plainExplanation: `Con un ${pHomeWin}% de probabilidad, ${homeName} supera en ritmo ofensivo y defensa a su rival.`,
-      payoutExample: formatOddsPayout(fairOdd, 10),
-      actionAdvice: `Opción sólida: Ganador ${homeName} o Hándicap favorable (${fairSpread} pts).`
-    };
-  }
-
-  if (pAwayWin >= 62) {
-    const fairOdd = Math.round((100 / pAwayWin) * 100) / 100;
-    return {
-      signal: 'GREEN',
-      badgeLabel: '🟢 Te Conviene (Visita Fuerte)',
-      badgeColorClass: 'text-emerald-300',
-      badgeBgClass: 'bg-emerald-950/40',
-      badgeBorderClass: 'border-emerald-500/40 ring-1 ring-emerald-500/20',
-      headline: `${awayName} es claramente superior`,
-      plainExplanation: `A pesar de ser visitante, ${awayName} proyecta dominar el encuentro con ${pAwayWin}% de probabilidad.`,
-      payoutExample: formatOddsPayout(fairOdd, 10),
-      actionAdvice: `Opción recomendada: Victoria directa de ${awayName}.`
+      signal: 'YELLOW',
+      badgeLabel: '🟡 Favorito Claro (Revisa la Cuota)',
+      badgeColorClass: 'text-amber-300',
+      badgeBgClass: 'bg-amber-950/30',
+      badgeBorderClass: 'border-amber-500/40 ring-1 ring-amber-500/20',
+      headline: `${favoriteName} es favorito con ${favorite.probability}%`,
+      plainExplanation: !favorite.hasRealOdds
+        ? `Aún no hay cuota real para comparar. Solo compensa si tu casa paga @${minimumOdd} o más.`
+        : favorite.valueEdgePct > 0
+        ? `La cuota real @${favorite.odd.toFixed(2)} queda apenas por encima del mínimo justo (@${minimumOdd}). La ventaja es pequeña.`
+        : `La cuota real @${favorite.odd.toFixed(2)} paga menos que el mínimo justo (@${minimumOdd}). Ganará a menudo, pero a la larga no compensa.`,
+      payoutExample: formatOddsPayout(favorite.odd, 10),
+      actionAdvice: `Busca @${minimumOdd} o más a ganador. Hándicap justo del modelo: ${formatFavoriteSpread(fairSpread, homeName, awayName)}.`
     };
   }
 
   if (threePointersMarket && threePointersMarket.over3PMProb >= 56) {
+    const minimumOdd = priceSelection(threePointersMarket.over3PMProb).fairMinOdd;
     return {
-      signal: 'GREEN',
-      badgeLabel: '🟢 Te Conviene (Lluvia de Triples)',
+      signal: 'YELLOW',
+      badgeLabel: '🟡 Muchos Triples (Revisa la Cuota)',
       badgeColorClass: 'text-amber-300',
       badgeBgClass: 'bg-amber-950/30',
       badgeBorderClass: 'border-amber-500/40 ring-1 ring-amber-500/20',
-      headline: `Gran opción: Más de ${threePointersMarket.threePointLine} Triples`,
-      plainExplanation: `Se espera un partido muy abierto con ${threePointersMarket.projectedTotal3PM} triples combinados. El tirador estrella es ${threePointersMarket.topShooterName}.`,
-      payoutExample: formatOddsPayout(1.85, 10),
-      actionAdvice: `Es más confiable apostar al Over de triples que a un ganador apretado.`
+      headline: `Más de ${threePointersMarket.threePointLine} triples: ${threePointersMarket.over3PMProb}%`,
+      plainExplanation: `Se proyectan ${threePointersMarket.projectedTotal3PM} triples combinados. El tirador con mayor proyección es ${threePointersMarket.topShooterName}.`,
+      payoutExample: formatOddsPayout(minimumOdd, 10),
+      actionAdvice: `Solo compensa si tu casa paga @${minimumOdd.toFixed(2)} o más.`
     };
   }
 
@@ -293,8 +289,8 @@ export function getNBADidacticAdvice(fixture: NBAMatchFixture, analysis: NBAAnal
       badgeBorderClass: 'border-amber-500/40 ring-1 ring-amber-500/20',
       headline: `Duelo parejo: Margen menor a 4 puntos`,
       plainExplanation: `Cualquiera de los dos puede ganar (${pHomeWin}% vs ${pAwayWin}%). Los finales cerrados se deciden en los últimos segundos.`,
-      payoutExample: formatOddsPayout(1.90, 10),
-      actionAdvice: `Te conviene apostar a puntos totales (${preMatchPts} pts proyectados pre-partido) en vez de elegir un ganador.`
+      payoutExample: formatOddsPayout(favorite.odd, 10),
+      actionAdvice: `Sin ventaja clara a ganador. El modelo proyecta ${preMatchPts} puntos totales.`
     };
   }
 
@@ -307,7 +303,7 @@ export function getNBADidacticAdvice(fixture: NBAMatchFixture, analysis: NBAAnal
     badgeBorderClass: 'border-rose-500/40 ring-1 ring-rose-500/20',
     headline: 'Juego impredecible o con alta variabilidad',
     plainExplanation: `Rotaciones inciertas o estilos de juego poco consistentes. El margen de error es alto.`,
-    payoutExample: formatOddsPayout(2.10, 10),
+    payoutExample: formatOddsPayout(favorite.odd, 10),
     actionAdvice: `No se recomienda apostar en este partido.`
   };
 }

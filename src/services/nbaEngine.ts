@@ -18,6 +18,15 @@ import {
   evaluateBayesianCredibility,
   logisticSigmoid
 } from './math';
+import {
+  PricedSelection,
+  coversSpread,
+  formatSignedLine,
+  isRealOdd,
+  parseMarketLine,
+  priceSelection,
+  resolveSpreadPick
+} from './math/pickPricing';
 
 // Standard normal cumulative distribution function (CDF approximation)
 function normalCDF(z: number): number {
@@ -227,11 +236,10 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
   // 3.5 Cuotas Reales Pre-Partido & Anclaje de Coherencia (Guardrail anti-cuotas absurdas ej. @8.20)
   const realHomeOdds = fixture.externalOdds?.homeMoneyline || fixture.consensusOdds?.homeMoneyline;
   const realAwayOdds = fixture.externalOdds?.awayMoneyline || fixture.consensusOdds?.awayMoneyline;
-  const realSpread = fixture.externalOdds?.spreadPoint ?? (typeof fixture.consensusOdds?.spread === 'number' ? fixture.consensusOdds.spread : undefined);
-  const realSpreadOdds = fixture.externalOdds?.homeSpreadOdds || 1.91;
-  const realTotal = fixture.externalOdds?.totalPoint ?? (typeof fixture.consensusOdds?.total === 'number' ? fixture.consensusOdds.total : undefined);
-  const realOverOdds = fixture.externalOdds?.overOdds || fixture.consensusOdds?.overOdds || 1.91;
-  const realUnderOdds = fixture.externalOdds?.underOdds || fixture.consensusOdds?.underOdds || 1.91;
+  const realSpread = fixture.externalOdds?.spreadPoint ?? parseMarketLine(fixture.consensusOdds?.spread);
+  const realTotal = fixture.externalOdds?.totalPoint ?? parseMarketLine(fixture.consensusOdds?.total);
+  const realOverOdds = fixture.externalOdds?.overOdds || fixture.consensusOdds?.overOdds;
+  const realUnderOdds = fixture.externalOdds?.underOdds || fixture.consensusOdds?.underOdds;
 
   const hasValidTwoWayOdds = Boolean(
     typeof realHomeOdds === 'number' &&
@@ -347,6 +355,11 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
     { key: 'Q4' as const, label: '4to Cuarto (4Q)', weight: 0.248, elapsed: minutesRemaining === 0 }
   ];
 
+  // Probabilidad de superar la línea de un periodo según el total proyectado y su dispersión
+  const gameTotalSd = isFibaLeague ? 11.5 : 13.5;
+  const periodOverProb = (projectedTotal: number, line: number, gameShare: number) =>
+    Math.round(normalCDF((projectedTotal - line) / (gameTotalSd * Math.sqrt(gameShare))) * 1000) / 10;
+
   const quarterProjections: NBAQuarterProjection[] = quarterWeights.map((qw, idx) => {
     const qHome = Math.round((preMatchHomeScore * qw.weight) * 10) / 10;
     const qAway = Math.round((preMatchAwayScore * qw.weight) * 10) / 10;
@@ -355,6 +368,8 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
     // Safe Pick Over Line per quarter (2.5-pt safety cushion below expected total)
     const minQFloor = isNcaaWomen ? 26.5 : isNcaaMen ? 29.5 : isFibaLeague ? 32.5 : 43.5;
     const qOverLine = Math.max(minQFloor, Math.floor(qTotal - 2.5) + 0.5);
+
+    const qOverProb = periodOverProb(qTotal, qOverLine, 0.25);
 
     let status: 'PENDING' | 'IN_PLAY' | 'FINAL' = 'PENDING';
     let actualHome: number | undefined;
@@ -409,8 +424,8 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
       favorite: qHome >= qAway ? homeTeam.shortName : awayTeam.shortName,
       spread: qSpread,
       overLine: qOverLine,
-      overProb: 64.0,
-      underProb: 36.0,
+      overProb: qOverProb,
+      underProb: Math.round((100 - qOverProb) * 10) / 10,
       status,
       actualHome,
       actualAway
@@ -436,6 +451,9 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
       ? 'IN_PLAY'
       : 'PENDING';
 
+  const firstHalfLine = Math.max(isFibaLeague ? 69.5 : 88.5, Math.floor(firstHalfHome + firstHalfAway - 4.5) + 0.5);
+  const firstHalfOverProb = periodOverProb(firstHalfHome + firstHalfAway, firstHalfLine, 0.5);
+
   quarterProjections.push({
     quarter: '1H',
     label: '1ra Mitad (1H)',
@@ -444,9 +462,9 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
     projectedTotal: Math.round((firstHalfHome + firstHalfAway) * 10) / 10,
     favorite: firstHalfHome >= firstHalfAway ? homeTeam.shortName : awayTeam.shortName,
     spread: Math.round(-(firstHalfHome - firstHalfAway) * 2) / 2,
-    overLine: Math.max(isFibaLeague ? 69.5 : 88.5, Math.floor(firstHalfHome + firstHalfAway - 4.5) + 0.5),
-    overProb: 65.2,
-    underProb: 34.8,
+    overLine: firstHalfLine,
+    overProb: firstHalfOverProb,
+    underProb: Math.round((100 - firstHalfOverProb) * 10) / 10,
     status: firstHalfStatus,
     actualHome: actual1HHome,
     actualAway: actual1HAway
@@ -478,7 +496,7 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
     const overPtsProb = Math.round(bayesPts.posteriorProbability * 10) / 10;
 
     // Projected 3PM (Triples) with POISSON CALCULATION + Bayesian Credibility
-    const lambda3pm = Math.max(0.8, player.season3pm * basePaceRatio * (opponentTeam.threePointAttemptRate > 0.40 ? 1.06 : 0.96));
+    const lambda3pm = Math.max(0.05, player.season3pm * basePaceRatio * (opponentTeam.threePointAttemptRate > 0.40 ? 1.06 : 0.96));
     const threePointersLine = Math.max(0.5, Math.floor(lambda3pm) + 0.5);
     const raw3pmProb = poissonOver(lambda3pm, threePointersLine);
     const bayes3pm = evaluateBayesianCredibility({
@@ -490,12 +508,15 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
     const under3pmProb = Math.round((100 - over3pmProb) * 10) / 10;
 
     // Assists, Rebounds & Combo PRA Lines calibrated with Logistic Sigmoid & Bayesian Credibility
+    // Medias reales del jugador; sin ellas no se publica probabilidad de asistencias ni rebotes
     const isGuard = player.position === 'PG' || player.position === 'SG';
     const isBig = player.position === 'PF' || player.position === 'C';
-    const baseAst = isGuard ? 6.2 : isBig ? 2.8 : 4.2;
-    const baseReb = isBig ? 8.6 : isGuard ? 4.1 : 6.2;
-    const astLine = Math.floor(baseAst) + 0.5;
-    const rebLine = Math.floor(baseReb) + 0.5;
+    const hasAstAverage = player.seasonApg > 0;
+    const hasRebAverage = player.seasonRpg > 0;
+    const baseAst = hasAstAverage ? player.seasonApg * basePaceRatio : isGuard ? 6.2 : isBig ? 2.8 : 4.2;
+    const baseReb = hasRebAverage ? player.seasonRpg * basePaceRatio : isBig ? 8.6 : isGuard ? 4.1 : 6.2;
+    const astLine = Math.max(0.5, Math.floor(baseAst) - 0.5);
+    const rebLine = Math.max(0.5, Math.floor(baseReb) - 0.5);
     const praLine = Math.floor(projPoints + baseAst + baseReb) - 0.5;
     const zPra = ((projPoints + baseAst + baseReb) - praLine) / 4.5;
     const rawPraProb = logisticSigmoid(zPra) * 100;
@@ -504,35 +525,10 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
       category: 'SHOTS',
       derbyOrRivalry: false
     });
-    const overAstProb = 60.5;
-    const overRebProb = 58.0;
-    const overPraProb = Math.round(bayesPra.posteriorProbability * 10) / 10;
-
-    // Live or Final Box-Score Stats for Player Prop Hit/Miss Auditing
-    let liveCurrentPoints: number | undefined;
-    let liveCurrent3pm: number | undefined;
-    let liveCurrentAst: number | undefined;
-    let liveCurrentReb: number | undefined;
-    let liveCurrentPra: number | undefined;
-
-    if ((isLive || isFinished) && fixture.currentScore) {
-      const teamActualScore = isHomePlayer ? fixture.currentScore.home : fixture.currentScore.away;
-      const teamBaseScore = isHomePlayer ? preMatchHomeScore : preMatchAwayScore;
-      const scoreRatio = Math.max(0.15, teamActualScore / Math.max(85, teamBaseScore));
-
-      // Deterministic per-player performance variance so some players exceed their line (✅) and some fall short (❌)
-      const nameSeed = (player.name.charCodeAt(0) || 65) + (player.name.charCodeAt(player.name.length - 1) || 70) + pIdx * 7;
-      const perfMultiplier = (nameSeed % 3 === 0) ? 1.16 : (nameSeed % 3 === 1) ? 0.86 : 1.05;
-      const threeMultiplier = (nameSeed % 2 === 0) ? 1.25 : 0.78;
-      const astMultiplier = ((nameSeed + 1) % 3 === 0) ? 1.22 : 0.85;
-      const rebMultiplier = ((nameSeed + 2) % 3 === 0) ? 1.20 : 0.88;
-
-      liveCurrentPoints = Math.max(0, Math.round(projPoints * scoreRatio * perfMultiplier));
-      liveCurrent3pm = Math.max(0, Math.round(lambda3pm * scoreRatio * threeMultiplier));
-      liveCurrentAst = Math.max(0, Math.round(baseAst * scoreRatio * astMultiplier));
-      liveCurrentReb = Math.max(0, Math.round(baseReb * scoreRatio * rebMultiplier));
-      liveCurrentPra = liveCurrentPoints + liveCurrentAst + liveCurrentReb;
-    }
+    const overAstProb = hasAstAverage ? poissonOver(baseAst, astLine) : undefined;
+    const overRebProb = hasRebAverage ? poissonOver(baseReb, rebLine) : undefined;
+    const overPraProb =
+      hasAstAverage && hasRebAverage ? Math.round(bayesPra.posteriorProbability * 10) / 10 : undefined;
 
     return {
       ...player,
@@ -549,12 +545,7 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
       rebLine,
       overRebProb,
       praLine,
-      overPraProb,
-      liveCurrentPoints,
-      liveCurrent3pm,
-      liveCurrentAst,
-      liveCurrentReb,
-      liveCurrentPra
+      overPraProb
     };
   });
 
@@ -600,11 +591,17 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
   const fairOddsAway = Math.max(1.05, Math.min(12.0, Math.round((100 / Math.max(8, pAwayWin)) * 100) / 100));
 
   const bookmakerHomeOdds =
-    hasValidTwoWayOdds && realHomeOdds ? realHomeOdds : Math.round(fairOddsHome * 0.96 * 100) / 100;
+    hasValidTwoWayOdds && realHomeOdds ? realHomeOdds : fairOddsHome;
   const bookmakerAwayOdds =
-    hasValidTwoWayOdds && realAwayOdds ? realAwayOdds : Math.round(fairOddsAway * 0.96 * 100) / 100;
+    hasValidTwoWayOdds && realAwayOdds ? realAwayOdds : fairOddsAway;
   const bookmakerSpread = realSpread !== undefined ? realSpread : fairSpread;
   const bookmakerTotal = realTotal !== undefined ? realTotal : fairTotalLine;
+  const spreadPick = resolveSpreadPick(bookmakerSpread, preMatchDiff);
+  const realSpreadOdds = spreadPick.pickHome
+    ? fixture.externalOdds?.homeSpreadOdds
+    : fixture.externalOdds?.awaySpreadOdds;
+  const hasRealSpreadOdds = realSpread !== undefined && isRealOdd(realSpreadOdds);
+  const hasRealTotalOdds = realTotal !== undefined && isRealOdd(realOverOdds) && isRealOdd(realUnderOdds);
 
   const homeEV = ((pHomeWin / 100) * (bookmakerHomeOdds - 1) - (1 - pHomeWin / 100)) * 100;
   const awayEV = ((pAwayWin / 100) * (bookmakerAwayOdds - 1) - (1 - pAwayWin / 100)) * 100;
@@ -616,7 +613,9 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
 
   const bookmakerName = fixture.externalOdds?.bookmaker || fixture.consensusOdds?.provider || 'Casas de Apuestas';
 
+  // Solo hay valor frente a cuotas reales de bookmaker
   if (
+    hasValidTwoWayOdds &&
     !marketDivergenceWarning &&
     homeEV >= 2.5 &&
     homeEV <= 15.0 &&
@@ -628,6 +627,7 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
     valueEdgePercent = Math.round(homeEV * 10) / 10;
     valueExplanation = `Ventaja +EV en ${homeTeam.shortName} (@${bookmakerHomeOdds.toFixed(2)} en ${bookmakerName}): Probabilidad del modelo (${pHomeWin}%) supera la cuota de mercado.`;
   } else if (
+    hasValidTwoWayOdds &&
     !marketDivergenceWarning &&
     awayEV >= 2.5 &&
     awayEV <= 15.0 &&
@@ -666,10 +666,13 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
       bookmakerHomeOdds,
       bookmakerAwayOdds,
       bookmakerSpread,
-      bookmakerSpreadOdds: realSpreadOdds,
+      bookmakerSpreadOdds: priceSelection(spreadPick.probability, hasRealSpreadOdds ? realSpreadOdds : undefined).odd,
       bookmakerTotal,
-      bookmakerOverOdds: realOverOdds,
-      bookmakerUnderOdds: realUnderOdds,
+      bookmakerOverOdds: priceSelection(overTotalProb, hasRealTotalOdds ? realOverOdds : undefined).odd,
+      bookmakerUnderOdds: priceSelection(underTotalProb, hasRealTotalOdds ? realUnderOdds : undefined).odd,
+      hasRealOdds: hasValidTwoWayOdds,
+      hasRealSpreadOdds,
+      hasRealTotalOdds,
       valueBetDetected,
       valueSide,
       valueEdgePercent,
@@ -689,6 +692,31 @@ export function calculateNBAAnalysis(fixture: NBAMatchFixture): NBAAnalysis {
   recordNBAModelPredictionFromAnalysis(fixture, analysisResult);
 
   return analysisResult;
+}
+
+export interface NBAFavoritePrice extends PricedSelection {
+  isHome: boolean;
+  probability: number;
+  /** El motor detectó valor justo en este favorito (no en el rival). */
+  isValueBet: boolean;
+}
+
+/** Precio del favorito a ganador: cuota real si existe, cuota justa del modelo si no. */
+export function getNBAFavoritePrice(analysis: NBAAnalysis): NBAFavoritePrice {
+  const isHome = analysis.pHomeWin >= analysis.pAwayWin;
+  const probability = Math.max(analysis.pHomeWin, analysis.pAwayWin);
+  const market = analysis.marketOdds;
+  const realOdd = market?.hasRealOdds
+    ? isHome
+      ? market.bookmakerHomeOdds
+      : market.bookmakerAwayOdds
+    : undefined;
+  return {
+    ...priceSelection(probability, realOdd),
+    isHome,
+    probability,
+    isValueBet: Boolean(market?.valueBetDetected && market.valueSide === (isHome ? 'HOME' : 'AWAY'))
+  };
 }
 
 export interface EvaluatedNBAMarketCapsule {
@@ -721,20 +749,11 @@ export function evaluateNBAMarketsLiveStatus(
   const curTotal = curHome + curAway;
 
   // 1. Moneyline (Ganador del Partido)
-  const favIsHome = analysis.pHomeWin >= analysis.pAwayWin;
+  const favPrice = getNBAFavoritePrice(analysis);
+  const favIsHome = favPrice.isHome;
   const favTeam = favIsHome ? fixture.homeTeam : fixture.awayTeam;
-  const favProb = Math.max(analysis.pHomeWin, analysis.pAwayWin);
-  const modelFairOdd = Number((100 / Math.max(10, favProb)).toFixed(2));
-  const rawBookieOdd = analysis.marketOdds
-    ? (favIsHome ? analysis.marketOdds.bookmakerHomeOdds : analysis.marketOdds.bookmakerAwayOdds)
-    : undefined;
-  const mlOdd =
-    rawBookieOdd !== undefined &&
-    isFinite(rawBookieOdd) &&
-    rawBookieOdd >= 1.04 &&
-    rawBookieOdd <= Math.max(2.60, modelFairOdd * 1.45)
-      ? rawBookieOdd
-      : modelFairOdd;
+  const favProb = favPrice.probability;
+  const mlOdd = favPrice.odd;
   const mlLeadingNow = favIsHome ? curHome > curAway : curAway > curHome;
   const mlOnPace = favIsHome
     ? analysis.projectedHomeScore >= analysis.projectedAwayScore
@@ -745,8 +764,16 @@ export function evaluateNBAMarketsLiveStatus(
   const isOverFav = analysis.overTotalProb >= analysis.underTotalProb;
   const totalProb = Math.max(analysis.overTotalProb, analysis.underTotalProb);
   const totalLine = analysis.fairTotalLine;
-  const totalOdd = analysis.marketOdds?.bookmakerOverOdds || 1.91;
-  const totalAlreadyCleared = curTotal > totalLine;
+  // La cuota real solo aplica si la casa ofrece exactamente esta línea
+  const totalMarket = analysis.marketOdds;
+  const totalRealOdd =
+    totalMarket?.hasRealTotalOdds && totalMarket.bookmakerTotal === totalLine
+      ? isOverFav
+        ? totalMarket.bookmakerOverOdds
+        : totalMarket.bookmakerUnderOdds
+      : undefined;
+  const totalOdd = priceSelection(totalProb, totalRealOdd).odd;
+  const totalAlreadyCleared = isOverFav && curTotal > totalLine;
   const totalOnPace = isOverFav ? analysis.projectedTotalPoints >= totalLine : analysis.projectedTotalPoints <= totalLine;
   const totalHit = isFinished
     ? (isOverFav ? curTotal > totalLine : curTotal < totalLine)
@@ -755,30 +782,28 @@ export function evaluateNBAMarketsLiveStatus(
     : false;
 
   // 3. Handicap / Spread
-  const spreadVal = analysis.fairSpread; // Negative means Home favored by |spreadVal|
-  const spreadPickHome = analysis.pHomeWin >= 50;
-  const spreadLabel = spreadPickHome
-    ? `${fixture.homeTeam.shortName} ${spreadVal > 0 ? `+${spreadVal}` : spreadVal} pts`
-    : `${fixture.awayTeam.shortName} +${Math.abs(spreadVal)} pts`;
-  const spreadCoveringNow = spreadPickHome
-    ? (curHome + spreadVal) > curAway
-    : (curAway + Math.abs(spreadVal)) > curHome;
-  const spreadOnPace = spreadPickHome
-    ? (analysis.projectedHomeScore + spreadVal) >= analysis.projectedAwayScore
-    : (analysis.projectedAwayScore + Math.abs(spreadVal)) >= analysis.projectedHomeScore;
+  // Línea de la casa si existe; si no, la justa del modelo. Negativa = local favorito.
+  const spreadHomeLine = analysis.marketOdds?.bookmakerSpread ?? analysis.fairSpread;
+  const modelHomeMargin =
+    (analysis.preMatchHomeScore ?? analysis.projectedHomeScore) -
+    (analysis.preMatchAwayScore ?? analysis.projectedAwayScore);
+  const spreadPick = resolveSpreadPick(spreadHomeLine, modelHomeMargin);
+  const spreadTeam = spreadPick.pickHome ? fixture.homeTeam : fixture.awayTeam;
+  const spreadLabel = `${spreadTeam.shortName} ${formatSignedLine(spreadPick.line)} pts`;
+  const spreadOdd = priceSelection(
+    spreadPick.probability,
+    analysis.marketOdds?.hasRealSpreadOdds ? analysis.marketOdds.bookmakerSpreadOdds : undefined
+  ).odd;
+  const spreadCoveringNow = coversSpread(spreadPick, curHome, curAway);
+  const spreadOnPace = coversSpread(spreadPick, analysis.projectedHomeScore, analysis.projectedAwayScore);
   const spreadHit = isFinished ? spreadCoveringNow : isLive ? (spreadCoveringNow || spreadOnPace) : false;
 
   // 4. Total 3-Pointers (Triples Totales 3PM)
   const threeMkt = analysis.threePointersMarket;
   const threeLine = Math.max(16.5, (threeMkt?.threePointLine ?? 22.5) - 2);
-  const threeProb = Math.max(threeMkt?.over3PMProb ?? 62, 60);
-  const actual3PM = hasStarted
-    ? Math.max(
-        Math.round(curTotal * 0.122),
-        analysis.playerProps.reduce((sum, p) => sum + (p.liveCurrent3pm ?? 0), 0) * 2
-      )
-    : 0;
-  const threeAlreadyCleared = actual3PM > threeLine;
+  const threeProb = poissonOver(threeMkt?.projectedTotal3PM ?? 24, threeLine);
+  const actual3PM = fixture.actualThrees ? fixture.actualThrees.home + fixture.actualThrees.away : undefined;
+  const threeAlreadyCleared = actual3PM !== undefined && actual3PM > threeLine;
   const threeOnPace = (threeMkt?.projectedTotal3PM ?? 24) >= threeLine && analysis.projectedTotalPoints >= totalLine;
   const threeHit = isFinished ? threeAlreadyCleared : isLive ? (threeAlreadyCleared || threeOnPace) : false;
 
@@ -808,6 +833,9 @@ export function evaluateNBAMarketsLiveStatus(
     ? (h1AlreadyCleared || (h1?.projectedTotal ?? 96) > h1Line)
     : false;
 
+  const q1Prob = q1?.overProb ?? 50;
+  const h1Prob = h1?.overProb ?? 50;
+
   const buildStatusText = (hit: boolean, isPeriodFinal?: boolean, alreadyCleared?: boolean) => {
     if (!hasStarted) return 'Pre-Partido';
     if (isFinished || isPeriodFinal) {
@@ -817,7 +845,7 @@ export function evaluateNBAMarketsLiveStatus(
     return hit ? '✅ En Ritmo' : '⏳ En Juego';
   };
 
-  return [
+  const markets: EvaluatedNBAMarketCapsule[] = [
     {
       id: 'NBA_ML',
       category: '🏀 Ganador (Moneyline)',
@@ -850,8 +878,8 @@ export function evaluateNBAMarketsLiveStatus(
       icon: '🎯',
       label: `Hándicap ${spreadLabel}`,
       subLabel: `Diferencia actual: ${curHome - curAway > 0 ? `+${curHome - curAway}` : curHome - curAway} pts`,
-      prob: Math.max(56, Math.min(72, Math.round(favProb * 0.95))),
-      odd: analysis.marketOdds?.bookmakerSpreadOdds || 1.91,
+      prob: spreadPick.probability,
+      odd: spreadOdd,
       isAvailable: true,
       isHit: spreadHit,
       statusText: buildStatusText(spreadHit, isFinished, spreadCoveringNow && isFinished),
@@ -868,7 +896,7 @@ export function evaluateNBAMarketsLiveStatus(
       isAvailable: threeProb >= 53,
       isHit: threeHit,
       statusText: buildStatusText(threeHit, isFinished, threeAlreadyCleared),
-      currentValueLabel: hasStarted ? `Actual: ${actual3PM} 3PM` : undefined
+      currentValueLabel: hasStarted && actual3PM !== undefined ? `Actual: ${actual3PM} 3PM` : undefined
     },
     {
       id: 'NBA_Q1_OVER',
@@ -876,8 +904,8 @@ export function evaluateNBAMarketsLiveStatus(
       icon: '1️⃣',
       label: `1Q: Más de ${q1Line} Pts`,
       subLabel: `Fav 1Q: ${q1?.favorite || favTeam.shortName}`,
-      prob: q1?.overProb ?? 64.0,
-      odd: 1.85,
+      prob: q1Prob,
+      odd: priceSelection(q1Prob).odd,
       isAvailable: true,
       isHit: q1Hit,
       statusText: buildStatusText(q1Hit, q1IsFinal, q1AlreadyCleared),
@@ -889,151 +917,100 @@ export function evaluateNBAMarketsLiveStatus(
       icon: '⚡',
       label: `1H: Más de ${h1Line} Pts`,
       subLabel: `Fav 1H: ${h1?.favorite || favTeam.shortName}`,
-      prob: h1?.overProb ?? 65.2,
-      odd: 1.85,
+      prob: h1Prob,
+      odd: priceSelection(h1Prob).odd,
       isAvailable: true,
       isHit: h1Hit,
       statusText: buildStatusText(h1Hit, h1IsFinal, h1AlreadyCleared),
       currentValueLabel: h1HasScore ? `1H: ${h1ActualTotal} pts (${h1.actualHome}-${h1.actualAway})` : undefined
     }
   ];
+  // Terminado y sin acta de triples no se puede dar por acertado ni por fallado
+  return isFinished && actual3PM === undefined ? markets.filter((m) => m.id !== 'NBA_3PM_TOTAL') : markets;
 }
 
 /**
- * Calculates deterministic, zero-cost historical Head-to-Head (H2H) analysis
- * and past match breakdown between two basketball teams.
+ * Historial directo real de la temporada, a partir de `seasonseries` de ESPN.
+ * Devuelve null si los equipos todavía no se han enfrentado.
  */
-export function calculateNBAH2HAnalysis(fixture: NBAMatchFixture): NBAH2HAnalysis {
+export function buildNBAH2HAnalysis(
+  fixture: NBAMatchFixture,
+  seasonSeries: any,
+  referenceLine: number
+): NBAH2HAnalysis | null {
   const { homeTeam, awayTeam } = fixture;
-  const isFibaLeague = Boolean(fixture.league?.id && fixture.league.id !== 'nba');
+  const events: any[] = (Array.isArray(seasonSeries) ? seasonSeries : []).flatMap((s: any) => s?.events || []);
+  const seen = new Set<string>();
 
-  const totalMatches = 5;
-  let homeWins = fixture.h2h?.homeWins ?? (homeTeam.wins >= awayTeam.wins ? 3 : 2);
-  let awayWins = fixture.h2h?.awayWins ?? (totalMatches - homeWins);
+  const recentMatches = events
+    .filter((ev) => {
+      const id = String(ev?.id || '');
+      if (!id || seen.has(id) || id === fixture.espnEventId || ev?.statusType?.completed !== true) return false;
+      seen.add(id);
+      return true;
+    })
+    .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
+    .map((ev): NBAH2HMatch | null => {
+      const host = ev.competitors?.find((c: any) => c.homeAway === 'home');
+      const guest = ev.competitors?.find((c: any) => c.homeAway === 'away');
+      const homeScore = parseInt(String(host?.score), 10);
+      const awayScore = parseInt(String(guest?.score), 10);
+      if (!Number.isFinite(homeScore) || !Number.isFinite(awayScore) || homeScore === awayScore) return null;
+      const hostIsHomeTeam = String(host.team?.id) === String(fixture.homeEspnId);
+      if (!hostIsHomeTeam && String(guest.team?.id) !== String(fixture.homeEspnId)) return null;
+      const hostTeam = hostIsHomeTeam ? homeTeam : awayTeam;
+      const guestTeam = hostIsHomeTeam ? awayTeam : homeTeam;
+      const winnerTeam = homeScore > awayScore ? hostTeam : guestTeam;
+      const totalPoints = homeScore + awayScore;
+      return {
+        id: `h2h_${ev.id}`,
+        date: new Date(ev.date).toLocaleDateString('es-CO', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          timeZone: 'America/Bogota'
+        }),
+        homeTeamName: hostTeam.name,
+        awayTeamName: guestTeam.name,
+        homeShortName: hostTeam.shortName,
+        awayShortName: guestTeam.shortName,
+        homeLogo: hostTeam.logo,
+        awayLogo: guestTeam.logo,
+        homeScore,
+        awayScore,
+        winner: winnerTeam === homeTeam ? 'HOME' : 'AWAY',
+        winnerName: winnerTeam.name,
+        winnerShortName: winnerTeam.shortName,
+        totalPoints,
+        margin: Math.abs(homeScore - awayScore),
+        overUnderResult: totalPoints > referenceLine ? 'OVER' : 'UNDER'
+      };
+    })
+    .filter((m): m is NBAH2HMatch => m !== null);
 
-  if (homeWins + awayWins !== totalMatches) {
-    homeWins = Math.round((homeWins / Math.max(1, homeWins + awayWins)) * totalMatches);
-    awayWins = totalMatches - homeWins;
-  }
+  const totalMatches = recentMatches.length;
+  if (totalMatches === 0) return null;
 
-  const basePace = (homeTeam.pace + awayTeam.pace) / 2;
-  const baseHomeExp = isFibaLeague ? 82 : Math.round((homeTeam.offensiveRating * basePace) / 100);
-  const baseAwayExp = isFibaLeague ? 80 : Math.round((awayTeam.offensiveRating * basePace) / 100);
-  const referenceLine = Math.round(((baseHomeExp + baseAwayExp) - 1.5) * 2) / 2;
-
-  // Historical dates for the last 5 direct encounters (spaced across past 2 seasons)
-  const pastDates = [
-    '18 Ene 2025',
-    '26 Nov 2024',
-    '04 Abr 2024',
-    '15 Ene 2024',
-    '08 Nov 2023'
-  ];
-
-  const homeCourtSchedule = [true, false, true, false, true];
-
-  const winnerSchedule: ('HOME' | 'AWAY')[] = [];
-  let hLeft = homeWins;
-  let aLeft = awayWins;
-  for (let i = 0; i < totalMatches; i++) {
-    if (i % 2 === 0 && hLeft > 0) {
-      winnerSchedule.push('HOME');
-      hLeft--;
-    } else if (aLeft > 0) {
-      winnerSchedule.push('AWAY');
-      aLeft--;
-    } else {
-      winnerSchedule.push('HOME');
-      hLeft--;
-    }
-  }
-
-  const scoringVariations = [
-    { homeDelta: +5, awayDelta: -2, margin: 7 },
-    { homeDelta: -6, awayDelta: +4, margin: 10 },
-    { homeDelta: +8, awayDelta: +6, margin: 4 },
-    { homeDelta: -3, awayDelta: +8, margin: 11 },
-    { homeDelta: +4, awayDelta: -4, margin: 8 }
-  ];
-
-  const recentMatches: NBAH2HMatch[] = pastDates.map((date, idx) => {
-    const isPlayedAtHomeArena = homeCourtSchedule[idx];
-    const scheduledWinner = winnerSchedule[idx];
-    const variation = scoringVariations[idx % scoringVariations.length];
-
-    let hScore = baseHomeExp + variation.homeDelta;
-    let aScore = baseAwayExp + variation.awayDelta;
-
-    if (scheduledWinner === 'HOME') {
-      if (hScore <= aScore) {
-        hScore = aScore + variation.margin;
-      }
-    } else {
-      if (aScore <= hScore) {
-        aScore = hScore + variation.margin;
-      }
-    }
-
-    const margin = Math.abs(hScore - aScore);
-    const totalPoints = hScore + aScore;
-    const overUnderResult = totalPoints >= referenceLine ? 'OVER' : 'UNDER';
-
-    const winnerName = scheduledWinner === 'HOME' ? homeTeam.name : awayTeam.name;
-    const winnerShortName = scheduledWinner === 'HOME' ? homeTeam.shortName : awayTeam.shortName;
-
-    return {
-      id: `h2h_${fixture.id}_${idx}`,
-      date,
-      homeTeamName: isPlayedAtHomeArena ? homeTeam.name : awayTeam.name,
-      awayTeamName: isPlayedAtHomeArena ? awayTeam.name : homeTeam.name,
-      homeShortName: isPlayedAtHomeArena ? homeTeam.shortName : awayTeam.shortName,
-      awayShortName: isPlayedAtHomeArena ? awayTeam.shortName : homeTeam.shortName,
-      homeLogo: isPlayedAtHomeArena ? homeTeam.logo : awayTeam.logo,
-      awayLogo: isPlayedAtHomeArena ? awayTeam.logo : homeTeam.logo,
-      homeScore: isPlayedAtHomeArena ? hScore : aScore,
-      awayScore: isPlayedAtHomeArena ? aScore : hScore,
-      winner: scheduledWinner,
-      winnerName,
-      winnerShortName,
-      totalPoints,
-      margin,
-      overUnderResult,
-      venueName: isPlayedAtHomeArena ? fixture.arena.name : `${awayTeam.city} Arena`
-    };
-  });
-
-  const totalPointsSum = recentMatches.reduce((acc, m) => acc + m.totalPoints, 0);
-  const avgTotalPoints = Math.round((totalPointsSum / totalMatches) * 10) / 10;
+  const homeWins = recentMatches.filter((m) => m.winner === 'HOME').length;
   const overCount = recentMatches.filter((m) => m.overUnderResult === 'OVER').length;
-  const underCount = totalMatches - overCount;
-
-  let highestMatch = recentMatches[0];
-  let maxMarginMatch = recentMatches[0];
-  for (const m of recentMatches) {
-    if (m.totalPoints > highestMatch.totalPoints) highestMatch = m;
-    if (m.margin > maxMarginMatch.margin) maxMarginMatch = m;
-  }
+  const homeWinPct = Math.round((homeWins / totalMatches) * 100);
+  const highest = recentMatches.reduce((best, m) => (m.totalPoints > best.totalPoints ? m : best));
+  const widest = recentMatches.reduce((best, m) => (m.margin > best.margin ? m : best));
+  const score = (m: NBAH2HMatch) => `${m.homeShortName} ${m.homeScore} - ${m.awayScore} ${m.awayShortName}`;
 
   return {
     totalMatches,
     homeWins,
-    awayWins,
-    homeWinPct: Math.round((homeWins / totalMatches) * 100),
-    awayWinPct: Math.round((awayWins / totalMatches) * 100),
-    avgTotalPoints,
+    awayWins: totalMatches - homeWins,
+    homeWinPct,
+    awayWinPct: 100 - homeWinPct,
+    avgTotalPoints:
+      Math.round((recentMatches.reduce((sum, m) => sum + m.totalPoints, 0) / totalMatches) * 10) / 10,
     overCount,
-    underCount,
+    underCount: totalMatches - overCount,
     referenceLine,
-    highestScoringMatch: {
-      score: `${highestMatch.homeShortName} ${highestMatch.homeScore} - ${highestMatch.awayScore} ${highestMatch.awayShortName}`,
-      total: highestMatch.totalPoints,
-      date: highestMatch.date
-    },
-    maxMarginMatch: {
-      margin: maxMarginMatch.margin,
-      winnerShortName: maxMarginMatch.winnerShortName,
-      score: `${maxMarginMatch.homeShortName} ${maxMarginMatch.homeScore} - ${maxMarginMatch.awayScore} ${maxMarginMatch.awayShortName}`
-    },
+    highestScoringMatch: { score: score(highest), total: highest.totalPoints, date: highest.date },
+    maxMarginMatch: { margin: widest.margin, winnerShortName: widest.winnerShortName, score: score(widest) },
     recentMatches
   };
 }
@@ -1062,15 +1039,16 @@ export function extractNBABettingMarketSuggestions(
     category: BetMarketCategory,
     label: string,
     probRaw: number,
-    edgeBoost = 0.05
+    realOdd?: number
   ) => {
     if (probRaw < 0.50 || probRaw > 0.95) return;
     const impliedProb = Number(probRaw.toFixed(3));
-    const fairOdd = 1 / impliedProb;
-    const odds = Number(Math.max(1.30, Number((fairOdd * (1 + edgeBoost)).toFixed(2))));
-    const expectedValue = Number(((impliedProb * odds) - 1).toFixed(3));
+    const price = priceSelection(impliedProb * 100, realOdd);
+    const odds = price.odd;
+    const expectedValue = Number((price.valueEdgePct / 100).toFixed(3));
 
-    if (odds >= 1.30 && expectedValue > 0) {
+    // Con cuota real se descarta el -EV claro; sin ella se usa la cuota justa (EV 0)
+    if (odds >= 1.18 && expectedValue >= -0.02) {
       suggestions.push({
         fixtureId: fixture.id,
         espnEventId: fixture.espnEventId || normalizeMatchId(fixture.id),
@@ -1089,7 +1067,7 @@ export function extractNBABettingMarketSuggestions(
 
   // 1. MERCADO PUNTOS TOTALES CON COJÍN DE SEGURIDAD ELÁSTICO (OVER) ANCLADO AL TOTAL REAL
   const rawPreMatchTotal = nbaAnalysis.preMatchTotalPoints ?? nbaAnalysis.projectedTotalPoints;
-  const extTotal = fixture.externalOdds?.totalPoint ?? (typeof fixture.consensusOdds?.total === 'number' ? fixture.consensusOdds.total : undefined);
+  const extTotal = fixture.externalOdds?.totalPoint ?? parseMarketLine(fixture.consensusOdds?.total);
   const preMatchTotal =
     typeof extTotal === 'number' && isFinite(extTotal) && extTotal >= 110 && extTotal <= 270
       ? Math.round((rawPreMatchTotal * 0.5 + extTotal * 0.5) * 10) / 10
@@ -1098,7 +1076,7 @@ export function extractNBABettingMarketSuggestions(
   const zOver = (safeOverLine - preMatchTotal) / sigma;
   const pOver = Math.max(0.01, Math.min(0.96, 1 - normalCDF(zOver)));
   if (pOver >= 0.78) {
-    addCandidate(BetMarketCategory.NBA_TOTAL_POINTS, `Más de ${safeOverLine} Puntos Totales`, pOver, 0.045);
+    addCandidate(BetMarketCategory.NBA_TOTAL_POINTS, `Más de ${safeOverLine} Puntos Totales`, pOver);
   }
 
   // 1b. MERCADO PUNTOS TOTALES (UNDER) EN DUELOS DEFENSIVOS / PACE LENTO
@@ -1107,7 +1085,7 @@ export function extractNBABettingMarketSuggestions(
     const zUnder = (safeUnderLine - preMatchTotal) / sigma;
     const pUnder = Math.max(0.01, Math.min(0.96, normalCDF(zUnder)));
     if (pUnder >= 0.78) {
-      addCandidate(BetMarketCategory.NBA_TOTAL_POINTS, `Menos de ${safeUnderLine} Puntos Totales`, pUnder, 0.045);
+      addCandidate(BetMarketCategory.NBA_TOTAL_POINTS, `Menos de ${safeUnderLine} Puntos Totales`, pUnder);
     }
   }
 
@@ -1117,14 +1095,14 @@ export function extractNBABettingMarketSuggestions(
   );
   if (!hasHomeStarOut && nbaAnalysis.pHomeWin >= 68) {
     const pHome = nbaAnalysis.pHomeWin / 100;
-    addCandidate(BetMarketCategory.NBA_MONEYLINE, `Gana ${homeName} (ML)`, pHome, 0.045);
+    addCandidate(BetMarketCategory.NBA_MONEYLINE, `Gana ${homeName} (ML)`, pHome, nbaAnalysis.marketOdds?.hasRealOdds ? nbaAnalysis.marketOdds.bookmakerHomeOdds : undefined);
   } else if (nbaAnalysis.pAwayWin >= 68) {
     const hasAwayStarOut = (fixture.officialInjuries || []).some(
       (inj) => inj.teamName?.toLowerCase().includes(fixture.awayTeam.name.toLowerCase()) && inj.status === 'Out'
     );
     if (!hasAwayStarOut) {
       const pAway = nbaAnalysis.pAwayWin / 100;
-      addCandidate(BetMarketCategory.NBA_MONEYLINE, `Gana ${awayName} (ML)`, pAway, 0.045);
+      addCandidate(BetMarketCategory.NBA_MONEYLINE, `Gana ${awayName} (ML)`, pAway, nbaAnalysis.marketOdds?.hasRealOdds ? nbaAnalysis.marketOdds.bookmakerAwayOdds : undefined);
     }
   }
 
@@ -1143,7 +1121,7 @@ export function extractNBABettingMarketSuggestions(
         const line3pm = Math.floor(player.threePm - 0.5) + 0.5;
         const probOver = poissonOver(player.threePm, line3pm) / 100;
         if (probOver >= 0.74) {
-          addCandidate(BetMarketCategory.NBA_PLAYER_THREES, `${player.name}: Más de ${line3pm} Triples`, probOver, 0.05);
+          addCandidate(BetMarketCategory.NBA_PLAYER_THREES, `${player.name}: Más de ${line3pm} Triples`, probOver);
           added3pm = true;
         }
       }
@@ -1152,7 +1130,7 @@ export function extractNBABettingMarketSuggestions(
         const zPts = (safePtsLine - player.ppg) / 5.2;
         const probPts = Math.max(0.01, Math.min(0.96, 1 - normalCDF(zPts)));
         if (probPts >= 0.74) {
-          addCandidate(BetMarketCategory.NBA_PLAYER_POINTS, `${player.name}: Más de ${safePtsLine} Puntos`, probPts, 0.05);
+          addCandidate(BetMarketCategory.NBA_PLAYER_POINTS, `${player.name}: Más de ${safePtsLine} Puntos`, probPts);
           addedPts = true;
         }
       }
@@ -1165,7 +1143,7 @@ export function extractNBABettingMarketSuggestions(
 
 /**
  * Generador de Apuestas Sencillas Banker de Baloncesto (NBA) con Cojín de Seguridad Elástico.
- * Diseñado para tasa de acierto del 78% al 86% y valor matemático (+EV).
+ * El valor (+EV) y el stake solo se calculan cuando hay cuota real de bookmaker.
  */
 export function generateGMetricsNBABankerPicks(
   nbaFixtures: NBAMatchFixture[]
@@ -1191,7 +1169,7 @@ export function generateGMetricsNBABankerPicks(
 
     // A/B) TOTAL POINTS (1 sola dirección por partido NBA: Under en duelos pausados <=100.5, Over en duelos rápidos >100.5)
     const rawPreMatchTotal = analysis.preMatchTotalPoints ?? analysis.projectedTotalPoints;
-    const marketTotal = fixture.externalOdds?.totalPoint ?? (typeof fixture.consensusOdds?.total === 'number' ? fixture.consensusOdds.total : undefined);
+    const marketTotal = fixture.externalOdds?.totalPoint ?? parseMarketLine(fixture.consensusOdds?.total);
     const preMatchTotal =
       typeof marketTotal === 'number' && isFinite(marketTotal) && marketTotal >= 110 && marketTotal <= 270
         ? Math.round((rawPreMatchTotal * 0.5 + marketTotal * 0.5) * 10) / 10
@@ -1204,9 +1182,7 @@ export function generateGMetricsNBABankerPicks(
       const probUnderPct = Number((pUnder * 100).toFixed(1));
 
       if (probUnderPct >= 80) {
-        const fairMinOdd = Number((1 / pUnder).toFixed(2));
-        const estimatedBookieOdd = Number(Math.max(1.26, Math.min(1.48, fairMinOdd * 1.06)).toFixed(2));
-        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+        const price = priceSelection(probUnderPct);
 
         results.push({
           id: `${fixture.id}_nba_banker_under`,
@@ -1224,10 +1200,11 @@ export function generateGMetricsNBABankerPicks(
           categoryLabel: 'Puntos Totales (Under Seguro)',
           betType: 'BANKER',
           probability: probUnderPct,
-          fairMinOdd,
-          estimatedBookieOdd,
-          valueEdgePct,
-          recommendedKellyStakePct: 4.5,
+          fairMinOdd: price.fairMinOdd,
+          estimatedBookieOdd: price.odd,
+          hasRealOdds: price.hasRealOdds,
+          valueEdgePct: price.valueEdgePct,
+          recommendedKellyStakePct: price.kellyStakePct,
           reasoning: `Colchón preventivo de +13.5 pts sobre el total anclado (${preMatchTotal} pts) en duelo de posesiones pausadas (${analysis.expectedPace} pace).`,
           tacticalFactor: 'Control riguroso de posesión y baja frecuencia de triples en transición'
         });
@@ -1239,9 +1216,7 @@ export function generateGMetricsNBABankerPicks(
       const probOverPct = Number((pOver * 100).toFixed(1));
 
       if (probOverPct >= 80) {
-        const fairMinOdd = Number((1 / pOver).toFixed(2));
-        const estimatedBookieOdd = Number(Math.max(1.26, Math.min(1.48, fairMinOdd * 1.06)).toFixed(2));
-        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+        const price = priceSelection(probOverPct);
 
         results.push({
           id: `${fixture.id}_nba_banker_over`,
@@ -1259,10 +1234,11 @@ export function generateGMetricsNBABankerPicks(
           categoryLabel: 'Puntos Totales (Over Seguro)',
           betType: 'BANKER',
           probability: probOverPct,
-          fairMinOdd,
-          estimatedBookieOdd,
-          valueEdgePct,
-          recommendedKellyStakePct: 4.5,
+          fairMinOdd: price.fairMinOdd,
+          estimatedBookieOdd: price.odd,
+          hasRealOdds: price.hasRealOdds,
+          valueEdgePct: price.valueEdgePct,
+          recommendedKellyStakePct: price.kellyStakePct,
           reasoning: `Línea con cojín elástico (-12.5 pts respecto al total anclado de ${preMatchTotal} pts) en duelo de ritmo rápido (${analysis.expectedPace} pace).`,
           tacticalFactor: `Ritmo proyectado (${analysis.expectedPace} posesiones) y anclaje de mercado`
         });
@@ -1281,16 +1257,12 @@ export function generateGMetricsNBABankerPicks(
     const realHomeMl = fixture.externalOdds?.homeMoneyline || fixture.consensusOdds?.homeMoneyline;
     const realAwayMl = fixture.externalOdds?.awayMoneyline || fixture.consensusOdds?.awayMoneyline;
     let emittedMlSide: 'HOME' | 'AWAY' | null = null;
+    // Si la casa ya paga claramente menos de lo justo, no se recomienda por alta que sea la probabilidad
+    const isFairlyPriced = (prob: number, realOdd?: number) => priceSelection(prob, realOdd).valueEdgePct >= -2;
 
-    if (!hasHomeStarOut && analysis.pHomeWin >= 72 && (restAdvantage || netDiff >= 3.5)) {
-      const pHome = analysis.pHomeWin / 100;
+    if (!hasHomeStarOut && analysis.pHomeWin >= 72 && (restAdvantage || netDiff >= 3.5) && isFairlyPriced(analysis.pHomeWin, realHomeMl)) {
       const prob = Number(analysis.pHomeWin.toFixed(1));
-      const fairMinOdd = Number((1 / pHome).toFixed(2));
-      const estimatedBookieOdd =
-        typeof realHomeMl === 'number' && realHomeMl >= 1.15
-          ? realHomeMl
-          : Number(Math.max(1.26, Math.min(1.52, fairMinOdd * 1.05)).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob, realHomeMl);
       emittedMlSide = 'HOME';
 
       results.push({
@@ -1309,22 +1281,17 @@ export function generateGMetricsNBABankerPicks(
         categoryLabel: 'Ganador Directo (Moneyline)',
         betType: 'BANKER',
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 5.0,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `Solidez de localía con ${prob}% de probabilidad anclada al mercado, descanso (${fixture.homeTeam.restDays} vs ${fixture.awayTeam.restDays} días) y sin bajas estelares.`,
         tacticalFactor: 'Superioridad neta en rating ofensivo/defensivo y ventaja de descanso'
       });
-    } else if (!hasAwayStarOut && analysis.pAwayWin >= 72 && netDiff <= -4.0) {
-      const pAway = analysis.pAwayWin / 100;
+    } else if (!hasAwayStarOut && analysis.pAwayWin >= 72 && netDiff <= -4.0 && isFairlyPriced(analysis.pAwayWin, realAwayMl)) {
       const prob = Number(analysis.pAwayWin.toFixed(1));
-      const fairMinOdd = Number((1 / pAway).toFixed(2));
-      const estimatedBookieOdd =
-        typeof realAwayMl === 'number' && realAwayMl >= 1.15
-          ? realAwayMl
-          : Number(Math.max(1.26, Math.min(1.52, fairMinOdd * 1.05)).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob, realAwayMl);
       emittedMlSide = 'AWAY';
 
       results.push({
@@ -1343,10 +1310,11 @@ export function generateGMetricsNBABankerPicks(
         categoryLabel: 'Ganador Directo (Moneyline)',
         betType: 'BANKER',
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 4.5,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `Dominio visitante proyectado (${prob}% anclado al mercado) con ventaja estructural de Net Rating y plantilla sana.`,
         tacticalFactor: 'Superioridad estructural visitante confirmada por cuotas reales'
       });
@@ -1364,9 +1332,8 @@ export function generateGMetricsNBABankerPicks(
         analysis.pHomeWin >= 52
       ) {
         const prob = Number(analysis.pHomeWin.toFixed(1));
-        const fairMinOdd = Number((100 / prob).toFixed(2));
-        const estimatedBookieOdd = Number(realHomeMl.toFixed(2));
-        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+        const price = priceSelection(prob, realHomeMl);
+        const { odd: estimatedBookieOdd, valueEdgePct } = price;
         if (valueEdgePct >= 3.0 && valueEdgePct <= 15.0) {
           results.push({
             id: `${fixture.id}_nba_hv_ml_home`,
@@ -1384,10 +1351,11 @@ export function generateGMetricsNBABankerPicks(
             categoryLabel: 'Ganador Directo NBA (+EV Real)',
             betType: 'HIGH_VALUE',
             probability: prob,
-            fairMinOdd,
-            estimatedBookieOdd,
-            valueEdgePct,
-            recommendedKellyStakePct: 2.5,
+            fairMinOdd: price.fairMinOdd,
+            estimatedBookieOdd: price.odd,
+            hasRealOdds: price.hasRealOdds,
+            valueEdgePct: price.valueEdgePct,
+            recommendedKellyStakePct: price.kellyStakePct,
             reasoning: `Ventaja +EV real (+${valueEdgePct}%) sobre cuota de mercado @${estimatedBookieOdd.toFixed(2)}: probabilidad anclada ${prob}% vs implícita ${(100 / estimatedBookieOdd).toFixed(1)}%.`,
             tacticalFactor: 'Desajuste verificado en Moneyline NBA con plantilla sana'
           });
@@ -1404,9 +1372,8 @@ export function generateGMetricsNBABankerPicks(
         analysis.pAwayWin >= 50
       ) {
         const prob = Number(analysis.pAwayWin.toFixed(1));
-        const fairMinOdd = Number((100 / prob).toFixed(2));
-        const estimatedBookieOdd = Number(realAwayMl.toFixed(2));
-        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+        const price = priceSelection(prob, realAwayMl);
+        const { odd: estimatedBookieOdd, valueEdgePct } = price;
         if (valueEdgePct >= 3.0 && valueEdgePct <= 15.0) {
           results.push({
             id: `${fixture.id}_nba_hv_ml_away`,
@@ -1424,10 +1391,11 @@ export function generateGMetricsNBABankerPicks(
             categoryLabel: 'Ganador Directo NBA (+EV Real)',
             betType: 'HIGH_VALUE',
             probability: prob,
-            fairMinOdd,
-            estimatedBookieOdd,
-            valueEdgePct,
-            recommendedKellyStakePct: 2.5,
+            fairMinOdd: price.fairMinOdd,
+            estimatedBookieOdd: price.odd,
+            hasRealOdds: price.hasRealOdds,
+            valueEdgePct: price.valueEdgePct,
+            recommendedKellyStakePct: price.kellyStakePct,
             reasoning: `Ventaja +EV real (+${valueEdgePct}%) en visitante sobre cuota @${estimatedBookieOdd.toFixed(2)}: probabilidad anclada ${prob}% vs implícita ${(100 / estimatedBookieOdd).toFixed(1)}%.`,
             tacticalFactor: 'Superioridad visitante NBA infravalorada por el mercado'
           });

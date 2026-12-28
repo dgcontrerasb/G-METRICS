@@ -1,3 +1,5 @@
+import type { MatchClosingUpdate } from './closingOdds';
+import { priceSelection } from './math/pickPricing';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -2900,7 +2902,12 @@ function mapSingleRowToItem(row: any): GMetricsSingleBetSuggestion {
     fairMinOdd: Number(row.fair_odd || 1.3),
     estimatedBookieOdd: Number(row.estimated_odd || 1.4),
     valueEdgePct: Number(row.value_edge_pct || 0),
-    recommendedKellyStakePct: 2.5,
+    // La base no guarda si la cuota era real; solo HIGH_VALUE la exigió siempre
+    hasRealOdds: row.bet_type === 'HIGH_VALUE',
+    recommendedKellyStakePct:
+      row.bet_type === 'HIGH_VALUE'
+        ? priceSelection(Number(row.probability || 0), Number(row.estimated_odd)).kellyStakePct
+        : 0,
     reasoning: '',
     tacticalFactor: '',
     status: row.status || 'PENDING',
@@ -3269,60 +3276,127 @@ export interface ModelPredictionDbInput {
   odds_at_pick: number;
   odds_at_close?: number | null;
   actual_result?: 0 | 1 | null;
-  /** Flag transitorio (no es columna en BD): true solo si odds_at_pick proviene de cuota real de bookmaker. */
+  /** true solo si odds_at_pick es la cuota real de una casa. */
   has_real_odds?: boolean;
+  model_version?: string | null;
 }
 
-function isRealOddsClvMarket(market: string): boolean {
-  const m = String(market || '').trim();
-  if (m === '1X2_HOME' || m === '1X2_AWAY' || m === '1X2_DRAW') return true;
-  if (m === 'nba_ml_home' || m === 'nba_ml_away') return true;
-  return m.startsWith('nba_over_') || m.startsWith('nba_under_');
+/** La migración `sql/model_predictions_closing_odds.sql` aún no se ha ejecutado. */
+function isMissingColumnError(error: { code?: string } | null | undefined): boolean {
+  return error?.code === '42703' || error?.code === 'PGRST204';
 }
+
+const PREDICTION_BASE_COLUMNS =
+  'id, match_id, market, predicted_probability, odds_at_pick, odds_at_close, actual_result, created_at';
+const PREDICTION_CLOSE_COLUMNS =
+  'odds_is_real, model_version, kickoff_at, close_source, close_fair_prob, close_line, close_checked_at';
 
 export async function upsertModelPredictions(rows: ModelPredictionDbInput[]): Promise<number> {
   const client = getSupabaseClient();
   if (!client || rows.length === 0) return 0;
 
-  const payload = rows.map((r) => ({
+  const base = rows.map((r) => ({
     match_id: r.match_id,
     market: r.market,
     predicted_probability: r.predicted_probability,
     odds_at_pick: r.odds_at_pick,
-    odds_at_close: r.odds_at_close ?? null,
-    actual_result: r.actual_result ?? null
+    odds_at_close: null,
+    actual_result: null
   }));
+  const full = base.map((row, i) => ({
+    ...row,
+    odds_is_real: Boolean(rows[i].has_real_odds),
+    model_version: rows[i].model_version ?? null
+  }));
+  const insert = (payload: typeof base) =>
+    client.from('model_predictions').upsert(payload, { onConflict: 'match_id,market', ignoreDuplicates: true });
 
   try {
-    const { error } = await client
-      .from('model_predictions')
-      .upsert(payload, { onConflict: 'match_id,market', ignoreDuplicates: true });
+    let { error } = await insert(full);
+    if (isMissingColumnError(error)) ({ error } = await insert(base));
     if (error) {
       console.warn('[Backtesting] upsert error:', error.message);
       return 0;
     }
-
-    // Captura real de odds_at_close (CLV a $0): SOLO cuando llega una cuota REAL de bookmaker
-    // (nunca cuotas matemáticas sintéticas). Refresca mientras el partido esté pendiente si la
-    // cuota cambió respecto a odds_at_pick o si ya pasó >= 60 min desde la emisión inicial.
-    const clvCutoffIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-    for (const r of rows) {
-      if (!r.has_real_odds) continue;
-      if (!isRealOddsClvMarket(r.market)) continue;
-      if (!Number.isFinite(r.odds_at_pick) || r.odds_at_pick <= 1.0) continue;
-      await client
-        .from('model_predictions')
-        .update({ odds_at_close: r.odds_at_pick })
-        .eq('match_id', r.match_id)
-        .eq('market', r.market)
-        .is('actual_result', null)
-        .or(`created_at.lte.${clvCutoffIso},odds_at_pick.neq.${r.odds_at_pick}`);
-    }
-
-    return payload.length;
+    return base.length;
   } catch (err) {
     console.warn('[Backtesting] upsert exception:', err);
     return 0;
+  }
+}
+
+/** Picks liquidados más recientes para el informe, leídos por páginas. */
+export async function fetchSettledPredictionsForReport(
+  maxRows = 10000
+): Promise<{ rows: any[]; migrationPending: boolean }> {
+  const client = getSupabaseClient();
+  if (!client) return { rows: [], migrationPending: false };
+  const PAGE = 1000;
+  let columns = `${PREDICTION_BASE_COLUMNS}, ${PREDICTION_CLOSE_COLUMNS}`;
+  let migrationPending = false;
+  const rows: any[] = [];
+  while (rows.length < maxRows) {
+    const { data, error } = await client
+      .from('model_predictions')
+      .select(columns)
+      .not('actual_result', 'is', null)
+      .order('id', { ascending: false })
+      .range(rows.length, rows.length + PAGE - 1);
+    if (isMissingColumnError(error) && !migrationPending) {
+      migrationPending = true;
+      columns = PREDICTION_BASE_COLUMNS;
+      continue;
+    }
+    if (error) throw new Error(error.message);
+    rows.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
+  return { rows, migrationPending };
+}
+
+/** Picks liquidados a los que todavía no se les ha buscado la cuota de cierre. */
+export async function fetchPredictionsWithoutClosing(
+  limit = 1000
+): Promise<{ rows: Array<{ id: number; match_id: string; market: string }>; total: number }> {
+  const client = getSupabaseClient();
+  if (!client) return { rows: [], total: 0 };
+  const { data, count, error } = await client
+    .from('model_predictions')
+    .select('id, match_id, market', { count: 'exact' })
+    .not('actual_result', 'is', null)
+    .is('close_checked_at', null)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error || !data) return { rows: [], total: 0 };
+  return { rows: data as any[], total: count ?? data.length };
+}
+
+/** Guarda el cierre de un partido. Solo lo marca como revisado si todo quedó escrito. */
+export async function saveMatchClosing(update: MatchClosingUpdate): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  try {
+    const results = await Promise.all(
+      update.priced.map(({ id, closing }) =>
+        client
+          .from('model_predictions')
+          .update({
+            odds_at_close: closing.odd,
+            close_fair_prob: closing.fairProb === null ? null : Number(closing.fairProb.toFixed(5)),
+            close_line: closing.line,
+            close_source: closing.fairProb === null ? null : 'espn_close'
+          })
+          .eq('id', id)
+      )
+    );
+    if (results.some((r) => r.error)) return false;
+    const { error } = await client
+      .from('model_predictions')
+      .update({ kickoff_at: update.kickoffAt, close_checked_at: new Date().toISOString() })
+      .in('id', update.rowIds);
+    return !error;
+  } catch {
+    return false;
   }
 }
 
@@ -3335,18 +3409,18 @@ export async function fetchRecentModelPredictions(
   const client = getSupabaseClient();
   if (!client) return [];
   const safeLimit = Math.min(500, Math.max(10, Math.round(limit)));
-  try {
-    let query = client
-      .from('model_predictions')
-      .select('id, match_id, market, predicted_probability, odds_at_pick, odds_at_close, actual_result, created_at');
+  const run = (columns: string) => {
+    let query = client.from('model_predictions').select(columns);
     if (status === 'settled') {
       query = query.not('actual_result', 'is', null);
     } else if (status === 'pending') {
       query = query.is('actual_result', null);
     }
-    const { data, error } = await query
-      .order('created_at', { ascending: false })
-      .limit(safeLimit);
+    return query.order('created_at', { ascending: false }).limit(safeLimit);
+  };
+  try {
+    let { data, error } = await run(`${PREDICTION_BASE_COLUMNS}, ${PREDICTION_CLOSE_COLUMNS}`);
+    if (isMissingColumnError(error)) ({ data, error } = await run(PREDICTION_BASE_COLUMNS));
     if (error || !data) return [];
     return data;
   } catch {
@@ -3375,7 +3449,6 @@ export interface PendingModelPredictionRow {
   id: number;
   match_id: string;
   market: string;
-  odds_at_close?: number | null;
   created_at: string;
 }
 
@@ -3389,7 +3462,7 @@ export async function fetchPendingModelPredictions(daysBack = 7): Promise<Pendin
   try {
     const { data, error } = await client
       .from('model_predictions')
-      .select('id, match_id, market, odds_at_close, created_at')
+      .select('id, match_id, market, created_at')
       .is('actual_result', null)
       .gte('created_at', cutoffIso)
       .lte('created_at', minAgeIso)
@@ -3401,28 +3474,6 @@ export async function fetchPendingModelPredictions(daysBack = 7): Promise<Pendin
   } catch {
     return [];
   }
-}
-
-export async function updateModelPredictionClosingOddsBatch(
-  updates: Array<{ id: number; oddsAtClose: number }>
-): Promise<number> {
-  const client = getSupabaseClient();
-  if (!client || !updates || updates.length === 0) return 0;
-  let updated = 0;
-  for (const item of updates.slice(0, 120)) {
-    if (!Number.isFinite(item.id) || !Number.isFinite(item.oddsAtClose) || item.oddsAtClose <= 1.0) continue;
-    try {
-      const { error } = await client
-        .from('model_predictions')
-        .update({ odds_at_close: Number(item.oddsAtClose.toFixed(2)) })
-        .eq('id', item.id)
-        .is('odds_at_close', null);
-      if (!error) updated += 1;
-    } catch {
-      // ignore individual closing odd error
-    }
-  }
-  return updated;
 }
 
 export async function purgeStalePendingModelPredictions(maxPendingDays = 14): Promise<number> {

@@ -1,3 +1,4 @@
+import { getNBAFavoritePrice } from '../services/nbaEngine';
 import React from 'react';
 import { NBAMatchFixture, NBAAnalysis } from '../types';
 import { Check, BarChart2, Star, Flame, Ticket } from 'lucide-react';
@@ -51,7 +52,8 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
   const mainPickHit = evaluatedMarkets[0]?.isHit ?? false;
   const favTeam = analysis.pHomeWin >= analysis.pAwayWin ? homeTeam : awayTeam;
   const favProb = Math.max(analysis.pHomeWin, analysis.pAwayWin);
-  const bestOdd = favProb > 50 ? Number((100 / favProb).toFixed(2)) : 1.90;
+  const favPrice = getNBAFavoritePrice(analysis);
+  const bestOdd = favPrice.odd;
   const inParlay = isPickInParlay(fixture.id, 'NBA_ML');
 
   return (
@@ -168,7 +170,7 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
                   }`}
                   title="Estado de las apuestas pre-partido y props de jugadores"
                 >
-                  {mainPickHit ? '✅' : '❌'} {hitsCount}/6 <span className="hidden @min-[360px]:inline">Mercados</span>
+                  {mainPickHit ? '✅' : '❌'} {hitsCount}/{evaluatedMarkets.length} <span className="hidden @min-[360px]:inline">Mercados</span>
                 </span>
               ) : (
                 <span
@@ -309,7 +311,7 @@ export const CompactNBAMatchRow: React.FC<CompactNBAMatchRowProps> = React.memo(
                     referenceOdd: bestOdd,
                     userOdd: bestOdd,
                     probability: favProb,
-                    isEV: isValueBet
+                    isEV: favPrice.isValueBet
                   });
                 }}
                 className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold transition-colors cursor-pointer inline-flex items-center gap-1 border shrink-0 ${

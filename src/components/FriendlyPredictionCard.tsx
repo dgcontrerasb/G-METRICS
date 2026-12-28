@@ -266,7 +266,7 @@ export const FriendlyPredictionCard: React.FC<FriendlyPredictionCardProps> = Rea
                   referenceOdd: Number((topSafePick?.fairOdd || 1.35).toFixed(2)),
                   userOdd: Number((topSafePick?.fairOdd || 1.35).toFixed(2)),
                   probability: topSafePick?.probability || 75,
-                  isEV: isValueBet
+                  isEV: false
                 });
               }}
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
@@ -856,7 +856,9 @@ export const FriendlyPredictionCard: React.FC<FriendlyPredictionCardProps> = Rea
           {/* 6. Cuotas de Mercado y Simulación */}
           <div className="p-2.5 rounded-xl bg-slate-950/30 backdrop-blur-md border border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Cuotas:</span>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                {analysis.marketOdds?.hasRealOdds ? 'Cuotas reales:' : 'Cuotas justas del modelo:'}
+              </span>
               <div className="flex items-center gap-1.5 font-mono font-bold text-xs">
                 {analysis.marketOdds ? (
                   <>

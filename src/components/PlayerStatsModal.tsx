@@ -1,3 +1,4 @@
+import { priceSelection } from '../services/math/pickPricing';
 import React, { useEffect } from 'react';
 import {
   X,
@@ -407,7 +408,7 @@ const SoccerMarketsList: React.FC<{
                   referenceOdd: m.odd,
                   userOdd: m.odd,
                   probability: m.prob,
-                  isEV: m.prob >= 50
+                  isEV: false
                 });
               }}
               className={`w-full sm:w-auto px-3 py-1.5 rounded-lg text-xs font-mono font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5 shrink-0 border ${
@@ -443,11 +444,11 @@ const NBAMarketsList: React.FC<{
   const isGuard = player.position === 'PG' || player.position === 'SG';
   const isBig = player.position === 'PF' || player.position === 'C';
   const astLine = player.astLine ?? (isGuard ? 6.5 : isBig ? 2.5 : 4.5);
-  const astProb = player.overAstProb ?? 60;
+  const astProb = player.overAstProb;
   const rebLine = player.rebLine ?? (isBig ? 8.5 : isGuard ? 4.5 : 6.5);
-  const rebProb = player.overRebProb ?? 58;
+  const rebProb = player.overRebProb;
   const praLine = player.praLine ?? Math.floor(ptsLine + astLine + rebLine) - 0.5;
-  const praProb = player.overPraProb ?? 64;
+  const praProb = player.overPraProb;
 
   const markets = [
     {
@@ -467,25 +468,25 @@ const NBAMarketsList: React.FC<{
     {
       key: `PROP_AST_${safeName}`,
       label: `${player.name}: +${astLine} Asistencias`,
-      odd: 1.85,
+      odd: priceSelection(astProb ?? 0).odd,
       prob: astProb,
       category: '🅰️ Asistencias'
     },
     {
       key: `PROP_REB_${safeName}`,
       label: `${player.name}: +${rebLine} Rebotes`,
-      odd: 1.90,
+      odd: priceSelection(rebProb ?? 0).odd,
       prob: rebProb,
       category: '🛡️ Rebotes'
     },
     {
       key: `PROP_PRA_${safeName}`,
       label: `${player.name}: +${praLine} Combo (PTS+REB+AST)`,
-      odd: 1.80,
+      odd: priceSelection(praProb ?? 0).odd,
       prob: praProb,
       category: '⚡ Combo PRA'
     }
-  ];
+  ].filter((m): m is typeof m & { prob: number } => m.prob !== undefined); // sin media real del jugador no hay mercado
 
   return (
     <div className="space-y-2">
@@ -534,7 +535,7 @@ const NBAMarketsList: React.FC<{
                   referenceOdd: m.odd,
                   userOdd: m.odd,
                   probability: m.prob,
-                  isEV: m.prob >= 50
+                  isEV: false
                 });
               }}
               className={`w-full sm:w-auto px-3 py-1.5 rounded-lg text-xs font-mono font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5 shrink-0 border ${

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import { ParlayPick } from '../types';
-import { applyParlayCorrelationAdjustment } from '../services/math';
+import { computeParlayJointProbability } from '../services/math';
 
 interface RiskLevelInfo {
   label: string;
@@ -225,11 +225,7 @@ export const ParlayProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [picks]);
 
   const jointProbability = useMemo(() => {
-    if (picks.length === 0) return 0;
-    // Product of independent probabilities: P_joint = Product( P_i / 100 ) * 100
-    // + additive same-match correlation adjustment layer
-    const rawProduct = picks.reduce((acc, p) => acc * (Math.max(1, Math.min(99, p.probability)) / 100), 1.0);
-    return applyParlayCorrelationAdjustment(picks, rawProduct * 100);
+    return computeParlayJointProbability(picks);
   }, [picks]);
 
   const potentialPayout = useMemo(() => {

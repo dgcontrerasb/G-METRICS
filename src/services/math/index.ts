@@ -18,3 +18,5 @@ export * from './decisionTreePickSelector';
 export * from './parlayAndSinglesEngine';
 export * from './marketCalibration';
 export * from './parlayCorrelation';
+export * from './pickPricing';
+export * from './scoreMatrix';

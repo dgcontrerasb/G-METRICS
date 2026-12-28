@@ -1,3 +1,5 @@
+import { getNBAFavoritePrice } from '../services/nbaEngine';
+import { formatFavoriteSpread } from '../services/math/pickPricing';
 import React, { useState, useMemo } from 'react';
 import {
   ExternalLink,
@@ -187,7 +189,7 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                const bestOdd = favProb > 50 ? Number((100 / favProb).toFixed(2)) : 1.90;
+                const favPrice = getNBAFavoritePrice(analysis);
                 togglePick({
                   id: `${fixture.id}_NBA_ML`,
                   fixtureId: fixture.id,
@@ -199,10 +201,10 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
                   matchTime: fixture.time,
                   marketKey: 'NBA_ML',
                   selectionLabel: `Gana ${favTeam.name}`,
-                  referenceOdd: bestOdd,
-                  userOdd: bestOdd,
+                  referenceOdd: favPrice.odd,
+                  userOdd: favPrice.odd,
                   probability: favProb,
-                  isEV: Boolean(analysis.marketOdds?.valueBetDetected)
+                  isEV: favPrice.isValueBet
                 });
               }}
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
@@ -296,7 +298,7 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
                   <span className="text-blue-700">{analysis.pAwayWin}%</span>
                 </div>
                 <div className="text-[10px] text-slate-600 font-mono tracking-tight font-semibold">
-                  Línea: {analysis.fairSpread > 0 ? `+${analysis.fairSpread}` : analysis.fairSpread}
+                  Línea: {formatFavoriteSpread(analysis.fairSpread, homeTeam.shortName, awayTeam.shortName)}
                 </div>
               </div>
             </div>
@@ -532,10 +534,10 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
                     {viewMode === 'SIMPLE' ? 'Ventaja de puntos' : 'Spread / Hándicap'}
                   </span>
                   <span className="text-xs sm:text-sm font-mono tracking-tight font-bold text-slate-900 mt-0.5 tabular-nums">
-                    {analysis.fairSpread > 0 ? `+${analysis.fairSpread}` : analysis.fairSpread} pts
+                    {formatFavoriteSpread(analysis.fairSpread, homeTeam.shortName, awayTeam.shortName)}
                   </span>
                   <span className="text-[10px] font-mono tracking-tight text-slate-700 font-semibold">
-                    {homeTeam.shortName}
+                    {hasStarted && mkt ? mkt.label : 'Línea justa del modelo'}
                   </span>
                   {hasStarted && mkt ? (
                     <span
@@ -777,7 +779,7 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
                   Hándicap (Spread)
                 </span>
                 <span className="text-sm font-mono tracking-tight font-semibold text-white mt-0.5 block">
-                  {analysis.pHomeWin >= 50 ? `${homeTeam.shortName} ${analysis.fairSpread}` : `${awayTeam.shortName} +${Math.abs(analysis.fairSpread)}`}
+                  {formatFavoriteSpread(analysis.fairSpread, homeTeam.shortName, awayTeam.shortName)}
                 </span>
                 <span className="text-[10px] text-amber-400/90 block font-mono tracking-tight">
                   {analysis.pHomeWin >= 50 ? `Fav: ${homeTeam.shortName}` : `Fav: ${awayTeam.shortName}`}
@@ -999,7 +1001,7 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
                             referenceOdd: odd,
                             userOdd: odd,
                             probability: player.overPointsProb,
-                            isEV: player.overPointsProb >= 60
+                            isEV: false
                           });
                         }}
                         className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
@@ -1042,7 +1044,7 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
                             referenceOdd: odd,
                             userOdd: odd,
                             probability: player.over3pmProb,
-                            isEV: player.over3pmProb >= 60
+                            isEV: false
                           });
                         }}
                         className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
@@ -1084,7 +1086,11 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
             <div className="p-3 rounded-xl bg-slate-900/30 backdrop-blur-sm border border-slate-800/40 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-mono tracking-tight font-semibold uppercase text-slate-300 flex items-center gap-1">
-                  <span>📊 Cuotas Reales ({fixture.externalOdds?.bookmaker || fixture.consensusOdds?.provider || 'Odds API / DraftKings'}):</span>
+                  <span>
+                    {analysis.marketOdds?.hasRealOdds
+                      ? `📊 Cuotas reales (${fixture.externalOdds?.bookmaker || fixture.consensusOdds?.provider || 'Casa de apuestas'}):`
+                      : '📊 Cuotas justas del modelo (sin cuota real):'}
+                  </span>
                 </span>
                 <div className="flex items-center gap-1.5 font-mono tracking-tight font-semibold text-xs flex-wrap">
                   {analysis.marketOdds && (
@@ -1100,7 +1106,8 @@ export const NBAPredictionCard: React.FC<NBAPredictionCardProps> = React.memo(({
                       </span>
                       {analysis.marketOdds.bookmakerSpread !== undefined && (
                         <span className="px-2.5 py-0.5 rounded-full bg-slate-900/60 border border-slate-700/40 text-purple-300" title="Hándicap / Spread">
-                          Spread {analysis.marketOdds.bookmakerSpread > 0 ? `+${analysis.marketOdds.bookmakerSpread}` : analysis.marketOdds.bookmakerSpread}: @{analysis.marketOdds.bookmakerSpreadOdds.toFixed(2)}
+                          Hándicap {formatFavoriteSpread(analysis.marketOdds.bookmakerSpread, homeTeam.shortName, awayTeam.shortName)}
+                          {analysis.marketOdds.hasRealSpreadOdds && `: @${analysis.marketOdds.bookmakerSpreadOdds.toFixed(2)}`}
                         </span>
                       )}
                     </>

@@ -1,3 +1,4 @@
+import { parseMarketLine } from './math/pickPricing';
 import { NBAMatchFixture, NBATeamInfo, NBAPlayerProp } from '../types';
 import { getColombiaDateString, getUserTimeZone } from './apiService';
 import { findNBARosterForTeam } from './nbaRostersData';
@@ -2096,11 +2097,15 @@ export function convertESPNEventToNBAMatch(ev: any, dateStr: string): NBAMatchFi
       const mlHome = americanToDecimal(mlHomeRaw);
       const mlAway = americanToDecimal(mlAwayRaw);
       const spLine = useCloseFallback
-        ? (rawOdds.pointSpread?.home?.open?.line || rawOdds.pointSpread?.home?.close?.line || rawOdds.details || rawOdds.spread)
-        : rawOdds.pointSpread?.home?.open?.line;
+        ? (parseMarketLine(rawOdds.pointSpread?.home?.open?.line) ??
+          parseMarketLine(rawOdds.pointSpread?.home?.close?.line) ??
+          parseMarketLine(rawOdds.spread))
+        : parseMarketLine(rawOdds.pointSpread?.home?.open?.line);
       const totLine = useCloseFallback
-        ? (rawOdds.total?.over?.open?.line || rawOdds.total?.over?.close?.line || rawOdds.overUnder)
-        : rawOdds.total?.over?.open?.line;
+        ? (parseMarketLine(rawOdds.total?.over?.open?.line) ??
+          parseMarketLine(rawOdds.total?.over?.close?.line) ??
+          parseMarketLine(rawOdds.overUnder))
+        : parseMarketLine(rawOdds.total?.over?.open?.line);
       const oOdds = americanToDecimal(
         rawOdds.total?.over?.open?.odds ?? (useCloseFallback ? rawOdds.total?.over?.close?.odds : undefined)
       );
@@ -2119,6 +2124,26 @@ export function convertESPNEventToNBAMatch(ev: any, dateStr: string): NBAMatchFi
         };
       }
     }
+
+    // Cuota vigente (ESPN la llama `close` también antes del partido)
+    const liveBoard = status === 'SCHEDULED' ? comp.odds?.[0] : undefined;
+    const currentOdds: NBAMatchFixture['currentOdds'] = liveBoard
+      ? {
+          homeMoneyline: americanToDecimal(liveBoard.moneyline?.home?.close?.odds),
+          awayMoneyline: americanToDecimal(liveBoard.moneyline?.away?.close?.odds),
+          total: parseMarketLine(liveBoard.total?.over?.close?.line),
+          overOdds: americanToDecimal(liveBoard.total?.over?.close?.odds),
+          underOdds: americanToDecimal(liveBoard.total?.under?.close?.odds)
+        }
+      : undefined;
+
+    const threesMade = (competitor: any): number | undefined => {
+      const stat = competitor?.statistics?.find((st: any) => st?.name === 'threePointFieldGoalsMade');
+      const value = parseInt(String(stat?.displayValue ?? ''), 10);
+      return Number.isFinite(value) ? value : undefined;
+    };
+    const homeThrees = status === 'SCHEDULED' ? undefined : threesMade(homeComp);
+    const awayThrees = status === 'SCHEDULED' ? undefined : threesMade(awayComp);
 
     return {
       id: `nba-espn-${ev.id}`,
@@ -2147,11 +2172,10 @@ export function convertESPNEventToNBAMatch(ev: any, dateStr: string): NBAMatchFi
         name: comp.venue?.fullName || `${leagueMeta.name} Arena`,
         city: comp.venue?.address?.city || homeTeam.city
       },
-      h2h: {
-        totalMatches: (homeTeam.wins + homeTeam.losses) > 0 ? 5 : 0,
-        homeWins: homeTeam.wins >= awayTeam.wins ? 3 : 2,
-        awayWins: homeTeam.wins >= awayTeam.wins ? 2 : 3
-      },
+      currentOdds,
+      actualThrees:
+        homeThrees !== undefined && awayThrees !== undefined ? { home: homeThrees, away: awayThrees } : undefined,
+      h2h: { totalMatches: 0, homeWins: 0, awayWins: 0 },
       preMatchLocked: Boolean(snap),
       preMatchSnapshot: snap
         ? {

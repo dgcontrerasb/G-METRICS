@@ -707,7 +707,7 @@ export const LiveMarketCapsules: React.FC<LiveMarketCapsulesProps> = ({
       referenceOdd: item.fairOdd,
       userOdd: item.fairOdd,
       probability: item.probability,
-      isEV: item.probability >= 70 || Boolean(analysis.marketOdds?.valueBetDetected)
+      isEV: false
     };
     togglePick(pickPayload);
   };
@@ -727,7 +727,7 @@ export const LiveMarketCapsules: React.FC<LiveMarketCapsulesProps> = ({
         <div className="min-w-0 flex-1">
           <div className="text-xs font-sans font-bold text-white flex items-center justify-between gap-1.5 flex-wrap">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span>Pronósticos Fijos Pre-Partido (+EV)</span>
+              <span>Pronósticos Fijos Pre-Partido</span>
               <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-[#0b0e14] text-[#d9b114] border border-[#d9b114]/30">
                 6 Mercados
               </span>

@@ -1,3 +1,4 @@
+import { isBttsNoLabel } from './math/pickPricing';
 import { MatchFixture, MatchAnalysis, NBAMatchFixture, NBAAnalysis } from '../types';
 import { fetchCompletedAuditBundle, getColombiaDateString } from './apiService';
 import { convertESPNEventToNBAMatch, fetchNBAFixtures } from './nbaApiService';
@@ -605,11 +606,11 @@ export class AccuracyEvaluatorService {
     }
 
     // 5. Triples Convertidos (3PM)
-    if (analysis.threePointersMarket) {
+    if (analysis.threePointersMarket && fixture.actualThrees) {
       const proj3pm = analysis.threePointersMarket.projectedTotal3PM || 25.5;
       const safe3pmLine = Math.floor(proj3pm - 2.5) + 0.5;
-      const implied3pmFromPace = Math.round((actualTotalPoints / 224) * proj3pm);
-      const is3pmHit = implied3pmFromPace > safe3pmLine;
+      const actual3pm = fixture.actualThrees.home + fixture.actualThrees.away;
+      const is3pmHit = actual3pm > safe3pmLine;
 
       records.push({
         fixtureId: `${fixture.id}_NBA_3PM`,
@@ -621,7 +622,7 @@ export class AccuracyEvaluatorService {
         marketType: 'Triples Convertidos (3PM)',
         predictionLabel: `Más de ${safe3pmLine} Triples (~${proj3pm} esp.)`,
         projectedValue: `>= ${safe3pmLine} (~${proj3pm} esp.)`,
-        actualResult: `${implied3pmFromPace} triples (${homeScore}-${awayScore})`,
+        actualResult: `${actual3pm} triples (${fixture.actualThrees.home}-${fixture.actualThrees.away})`,
         status: is3pmHit ? 'HIT' : 'MISS',
         isHit: is3pmHit
       });
@@ -1686,7 +1687,7 @@ export class AccuracyEvaluatorService {
 
     if (mKey.startsWith('BTTS') || label.includes('ambos marcan')) {
       const bttsActual = hGoals > 0 && aGoals > 0;
-      if (label.includes('no')) return !bttsActual;
+      if (isBttsNoLabel(label)) return !bttsActual;
       return bttsActual;
     }
 

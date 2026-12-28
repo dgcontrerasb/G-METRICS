@@ -1,3 +1,5 @@
+import { getNBAFavoritePrice } from '../services/nbaEngine';
+import { formatFavoriteSpread } from '../services/math/pickPricing';
 import React, { useMemo } from 'react';
 import {
   Sparkles,
@@ -153,7 +155,7 @@ export const MatchSpotlightPanel: React.FC<MatchSpotlightPanelProps> = ({
         referenceOdd: topPick.fairOdd || 1.62,
         userOdd: topPick.fairOdd || 1.62,
         probability: topPick.probability || 75,
-        isEV: true
+        isEV: false
       });
       setIsParlayOpen(true);
     };
@@ -605,7 +607,7 @@ export const MatchSpotlightPanel: React.FC<MatchSpotlightPanelProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider font-extrabold text-[#00ff66] bg-[#00ff66]/15 px-2 py-0.5 rounded-md border border-[#00ff66]/30">
                     <Award className="w-3 h-3 text-[#00ff66]" strokeWidth={2} />
-                    <span>Cápsula Veredicto Rápido +EV</span>
+                    <span>Veredicto rápido</span>
                   </span>
                   <span className="text-[10px] font-mono font-bold text-[#d9b114]">
                     {analysis.verdict?.confidenceTier || 'Alta Convicción'}
@@ -695,7 +697,8 @@ export const MatchSpotlightPanel: React.FC<MatchSpotlightPanelProps> = ({
 
   const favName = analysis.pHomeWin >= analysis.pAwayWin ? homeTeam.shortName : awayTeam.shortName;
   const favProb = Math.max(analysis.pHomeWin, analysis.pAwayWin);
-  const favOdd = Math.max(1.12, Math.round((100 / Math.max(15, favProb)) * 0.95 * 100) / 100);
+  const favPrice = getNBAFavoritePrice(analysis);
+  const favOdd = favPrice.odd;
 
   const handleAddNBAPick = () => {
     addPick({
@@ -712,7 +715,7 @@ export const MatchSpotlightPanel: React.FC<MatchSpotlightPanelProps> = ({
       referenceOdd: favOdd,
       userOdd: favOdd,
       probability: favProb,
-      isEV: true
+      isEV: favPrice.isValueBet
     });
     setIsParlayOpen(true);
   };
@@ -838,7 +841,7 @@ export const MatchSpotlightPanel: React.FC<MatchSpotlightPanelProps> = ({
               <div className="p-2 rounded-xl bg-[#0b0e14] border border-[#30363d]">
                 <span className="text-[9.5px] font-mono text-[#8b949e] uppercase block">Spread Justo</span>
                 <span className="font-mono text-sm font-black text-white">
-                  {analysis.fairSpread > 0 ? `+${analysis.fairSpread}` : analysis.fairSpread}
+                  {formatFavoriteSpread(analysis.fairSpread, homeTeam.shortName, awayTeam.shortName)}
                 </span>
               </div>
               <div className="p-2 rounded-xl bg-[#0b0e14] border border-[#30363d]">

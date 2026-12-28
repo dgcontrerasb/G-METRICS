@@ -1966,6 +1966,8 @@ export default function App() {
 
   // Fast Top Picks for NBA (calibrado para baloncesto: >= 62% o señal GREEN / +EV verificado)
   const nbaTopPicks = useMemo(() => {
+    const favoriteProb = (a: (typeof nbaAnalysesMap)[string] | undefined) =>
+      a ? Math.max(a.pHomeWin, a.pAwayWin) : 0;
     const scored = filteredNBAFixtures
       .map((f) => {
         const a = nbaAnalysesMap[f.id];
@@ -1978,20 +1980,20 @@ export default function App() {
       .filter(
         (item) =>
           item.advice!.signal === 'GREEN' ||
-          (item.advice!.topPick && item.advice!.topPick.probability >= 62) ||
+          favoriteProb(item.analysis) >= 62 ||
           Boolean(item.analysis!.marketOdds?.valueBetDetected)
       )
       .sort((a, b) => {
         const aGreen = a.advice?.signal === 'GREEN' ? 1 : 0;
         const bGreen = b.advice?.signal === 'GREEN' ? 1 : 0;
         if (aGreen !== bGreen) return bGreen - aGreen;
-        return (b.advice?.topPick?.probability || 0) - (a.advice?.topPick?.probability || 0);
+        return favoriteProb(b.analysis) - favoriteProb(a.analysis);
       });
 
     if (qualified.length > 0) return qualified;
     // Si hay jornada NBA pero ningún juego supera 62%, mostrar el #1 más sólido como Joya del Día
     return [...scored]
-      .sort((a, b) => (b.advice?.topPick?.probability || 0) - (a.advice?.topPick?.probability || 0))
+      .sort((a, b) => favoriteProb(b.analysis) - favoriteProb(a.analysis))
       .slice(0, 1);
   }, [filteredNBAFixtures, nbaAnalysesMap]);
 

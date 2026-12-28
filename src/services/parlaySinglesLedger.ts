@@ -8,6 +8,7 @@
  *  - Métricas reales de eficiencia (Win Rate, Cuota Promedio, Yield/ROI Flat 1u, Acierto por Mercado).
  *  - Generación de informes CSV planos con UTF-8 BOM (cero JSON, cero dependencias pesadas).
  */
+import { parseSpreadFromLabel } from './math/pickPricing';
 import type {
   BettingMarketSuggestion,
   SmartParlaySlip,
@@ -342,8 +343,8 @@ export function evaluatePickAgainstFinishedMatch(
 
   // 4. NBA Spread / Hándicap
   if (cat === 'NBA_SPREAD' || mKey === 'NBA_SPREAD_PLUS') {
-    const spMatch = low.match(/([+-]?\d+(?:\.\d+)?)/);
-    const sp = spMatch ? parseFloat(spMatch[1]) : 0;
+    // Exige signo: en "PHI 76ers -6" el primer número no es la línea
+    const sp = parseSpreadFromLabel(pick.label) ?? 0;
     const side = detectSelectedSideFromLabel(pick.label, m.homeName, m.awayName, pick.homeTeamName, pick.awayTeamName);
     if (!side) {
       return stale

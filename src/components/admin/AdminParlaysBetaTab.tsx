@@ -704,10 +704,16 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
     text += `━━━━━━━━━━━━━━━━━━━━━\n`;
     text += `📌 *Selección:* ${single.selectionLabel}\n`;
     text += `📊 *Mercado:* ${single.categoryLabel}\n`;
-    text += `📈 *Cuota Estimada:* @${single.estimatedBookieOdd.toFixed(2)}x | *Fair Mín.:* @${single.fairMinOdd.toFixed(2)}x+\n`;
+    if (single.hasRealOdds) {
+      text += `📈 *Cuota real:* @${single.estimatedBookieOdd.toFixed(2)} | *Mínima justa:* @${single.fairMinOdd.toFixed(2)}\n`;
+      text += `⚡ *Ventaja estimada (EV):* ${single.valueEdgePct > 0 ? '+' : ''}${single.valueEdgePct}%\n`;
+      if (single.recommendedKellyStakePct > 0) {
+        text += `💰 *Stake Sugerido (Kelly):* ${single.recommendedKellyStakePct}% de banca\n`;
+      }
+    } else {
+      text += `📈 *Cuota mínima justa:* @${single.fairMinOdd.toFixed(2)} (sin cuota real para comparar)\n`;
+    }
     text += `🎯 *Probabilidad Calculada:* ${single.probability}%\n`;
-    text += `⚡ *Ventaja Estadística (+EV):* +${single.valueEdgePct}%\n`;
-    text += `💰 *Stake Sugerido (Kelly):* ${single.recommendedKellyStakePct}% de banca\n`;
     text += `━━━━━━━━━━━━━━━━━━━━━\n`;
     text += `💡 *Análisis:* ${single.reasoning}\n`;
     text += `🔍 *Clave Táctica:* ${single.tacticalFactor}`;
@@ -1663,8 +1669,14 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
                     </div>
 
                     <div className="pt-2 border-t border-[#30363d] flex items-center justify-between gap-2 text-xs">
-                      <span className="text-[10px] font-mono text-[#00ff66] font-semibold">
-                        Ventaja: +{single.valueEdgePct}% (+EV)
+                      <span
+                        className={`text-[10px] font-mono font-semibold ${
+                          single.hasRealOdds && single.valueEdgePct > 0 ? 'text-[#00ff66]' : 'text-[#8b949e]'
+                        }`}
+                      >
+                        {single.hasRealOdds
+                          ? `Ventaja: ${single.valueEdgePct > 0 ? '+' : ''}${single.valueEdgePct}% sobre cuota real`
+                          : `Cuota mínima justa: @${single.fairMinOdd.toFixed(2)}`}
                       </span>
                       <button
                         type="button"

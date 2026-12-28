@@ -1,3 +1,5 @@
+import { getNBAFavoritePrice } from '../services/nbaEngine';
+import { formatFavoriteSpread, priceSelection } from '../services/math/pickPricing';
 import React, { useState, useEffect } from 'react';
 import { MatchFixture, MatchAnalysis, NBAMatchFixture, NBAAnalysis } from '../types';
 import { getNBADidacticAdvice } from '../services/didacticService';
@@ -19,7 +21,8 @@ import { LiveMatchTimeline } from './LiveMatchTimeline';
 import { LiveMarketCapsules } from './LiveMarketCapsules';
 import { LineupRosterTab } from './LineupRosterTab';
 import { formatCompactTeamName } from '../services/leagueCategorizer';
-import { evaluateNBAMarketsLiveStatus, calculateNBAH2HAnalysis } from '../services/nbaEngine';
+import { evaluateNBAMarketsLiveStatus } from '../services/nbaEngine';
+import { MetricBox, NBAHeadToHeadPanel } from './NBAHeadToHeadPanel';
 import { PlayerStatsModal, PlayerModalPayload } from './PlayerStatsModal';
 import { ProGate } from './ProGate';
 import { CountryFlag } from './CountryFlag';
@@ -212,7 +215,7 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = React.memo(({
                     setActiveTabSoccer(payload.fixture.status === 'IN_PLAY' ? 'LIVE_MARKETS' : 'PICKS')
                   }
                   label="Picks"
-                  badge="+EV"
+                  badge={payload.analysis.marketOdds?.valueBetDetected ? '+EV' : undefined}
                 />
                 <TabButton
                   active={activeTabSoccer === 'GOALS_CORNERS' || activeTabSoccer === 'REFEREE'}
@@ -231,7 +234,7 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = React.memo(({
                   active={activeTabNBA === 'PICKS'}
                   onClick={() => setActiveTabNBA('PICKS')}
                   label="🏀 Picks"
-                  badge="+EV"
+                  badge={payload.analysis.marketOdds?.valueBetDetected ? '+EV' : undefined}
                 />
                 <TabButton
                   active={activeTabNBA === 'QUARTERS_3PM'}
@@ -391,7 +394,7 @@ const SoccerHeader: React.FC<{
                 referenceOdd: Number((bestPick?.fairOdd || 1.35).toFixed(2)),
                 userOdd: Number((bestPick?.fairOdd || 1.35).toFixed(2)),
                 probability: bestPick?.probability || 75,
-                isEV: isValueBet
+                isEV: false
               });
             }}
             className={`p-1.5 rounded-lg text-xs transition-all cursor-pointer flex items-center border ${
@@ -576,7 +579,7 @@ const NBAHeader: React.FC<{
           <button
             type="button"
             onClick={() => {
-              const bestOdd = favProb > 50 ? Number((100 / favProb).toFixed(2)) : 1.90;
+              const favPrice = getNBAFavoritePrice(analysis);
               togglePick({
                 id: `${fixture.id}_NBA_ML`,
                 fixtureId: fixture.id,
@@ -588,10 +591,10 @@ const NBAHeader: React.FC<{
                 matchTime: fixture.time,
                 marketKey: 'NBA_ML',
                 selectionLabel: `Gana ${favTeam.name}`,
-                referenceOdd: bestOdd,
-                userOdd: bestOdd,
+                referenceOdd: favPrice.odd,
+                userOdd: favPrice.odd,
                 probability: favProb,
-                isEV: isValueBet
+                isEV: favPrice.isValueBet
               });
             }}
             className={`p-1.5 rounded-lg text-xs transition-all cursor-pointer flex items-center border ${
@@ -1240,7 +1243,7 @@ const NBATabContent: React.FC<{
     const teamMisses = evaluatedMarkets.length - teamHits;
 
     return (
-      <ProGate isPro={isPro} featureName="Picks NBA +EV">
+      <ProGate isPro={isPro} featureName="Picks NBA">
         <div className="space-y-3.5 text-left">
         {/* 1. Tarjeta Principal de Recomendación Pre-Partido */}
         <div className="p-3.5 rounded-2xl bg-[#161b22] border border-[#30363d] text-center shadow-md">
@@ -1267,7 +1270,7 @@ const NBATabContent: React.FC<{
             <div>
               Hándicap Justo:{' '}
               <strong className="text-[#d9b114] tabular-nums">
-                {analysis.fairSpread > 0 ? `+${analysis.fairSpread}` : analysis.fairSpread}
+                {formatFavoriteSpread(analysis.fairSpread, fixture.homeTeam.shortName, fixture.awayTeam.shortName)}
               </strong>
             </div>
             <div>
@@ -1279,7 +1282,7 @@ const NBATabContent: React.FC<{
             <button
               type="button"
               onClick={() => {
-                const bestOdd = favProb > 50 ? Number((100 / favProb).toFixed(2)) : 1.90;
+                const favPrice = getNBAFavoritePrice(analysis);
                 togglePick({
                   id: `${fixture.id}_NBA_ML`,
                   fixtureId: fixture.id,
@@ -1291,10 +1294,10 @@ const NBATabContent: React.FC<{
                   matchTime: fixture.time,
                   marketKey: 'NBA_ML',
                   selectionLabel: `Gana ${favTeam.name}`,
-                  referenceOdd: bestOdd,
-                  userOdd: bestOdd,
+                  referenceOdd: favPrice.odd,
+                  userOdd: favPrice.odd,
                   probability: favProb,
-                  isEV: Boolean(analysis.marketOdds?.valueBetDetected)
+                  isEV: favPrice.isValueBet
                 });
               }}
               className={`px-3.5 py-1.5 rounded-xl font-sans text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
@@ -1468,7 +1471,7 @@ const NBATabContent: React.FC<{
                           referenceOdd: mkt.odd,
                           userOdd: mkt.odd,
                           probability: mkt.prob,
-                          isEV: mkt.prob >= 55
+                          isEV: false
                         });
                       }}
                       className={`px-2.5 py-1 rounded-lg text-[10.5px] font-mono font-bold transition-all cursor-pointer flex items-center gap-1 border ${
@@ -1527,24 +1530,24 @@ const NBATabContent: React.FC<{
                   key: `PROP_AST_${safeName}`,
                   shortLabel: `+${astLine} Ast`,
                   fullLabel: `${player.name}: +${astLine} Asistencias`,
-                  prob: player.overAstProb ?? 60,
-                  odd: 1.85
+                  prob: player.overAstProb,
+                  odd: priceSelection(player.overAstProb ?? 0).odd
                 },
                 {
                   key: `PROP_REB_${safeName}`,
                   shortLabel: `+${rebLine} Reb`,
                   fullLabel: `${player.name}: +${rebLine} Rebotes`,
-                  prob: player.overRebProb ?? 58,
-                  odd: 1.90
+                  prob: player.overRebProb,
+                  odd: priceSelection(player.overRebProb ?? 0).odd
                 },
                 {
                   key: `PROP_PRA_${safeName}`,
                   shortLabel: `+${praLine} PRA`,
                   fullLabel: `${player.name}: +${praLine} Combo PRA`,
-                  prob: player.overPraProb ?? 63,
-                  odd: 1.80
+                  prob: player.overPraProb,
+                  odd: priceSelection(player.overPraProb ?? 0).odd
                 }
-              ];
+              ].filter((p): p is typeof p & { prob: number } => p.prob !== undefined);
 
               return (
                 <div
@@ -1630,7 +1633,7 @@ const NBATabContent: React.FC<{
                               referenceOdd: ip.odd,
                               userOdd: ip.odd,
                               probability: ip.prob,
-                              isEV: ip.prob >= 58
+                              isEV: false
                             });
                           }}
                           className={`p-1.5 rounded-lg border text-left transition-all cursor-pointer flex flex-col justify-between ${
@@ -1833,243 +1836,15 @@ const NBATabContent: React.FC<{
   }
 
   // tab === 'PACE_STREAK'
-  const h2hData = calculateNBAH2HAnalysis(fixture);
   const homePace = fixture.homeTeam.pace;
   const awayPace = fixture.awayTeam.pace;
   const combinedPace = analysis.expectedPace || Math.round(((homePace + awayPace) / 2) * 10) / 10;
   const isFastPace = combinedPace >= 100.5;
   const isSlowPace = combinedPace <= 98.0;
 
-  // Cálculo de Racha Histórica Directa H2H
-  let streakCount = 0;
-  const latestMatch = h2hData.recentMatches[0];
-  const latestWinner = latestMatch?.winner; // 'HOME' | 'AWAY'
-  const latestWinnerShortName = latestMatch?.winnerShortName || (latestWinner === 'HOME' ? fixture.homeTeam.shortName : fixture.awayTeam.shortName);
-
-  if (latestWinner) {
-    for (const m of h2hData.recentMatches) {
-      if (m.winner === latestWinner) {
-        streakCount++;
-      } else {
-        break;
-      }
-    }
-  }
-
   return (
     <div className="space-y-2.5 text-center">
-      {/* 1. RESUMEN EJECUTIVO DE LA SERIE H2H (HEAD TO HEAD) */}
-      <div className="p-3 sm:p-3.5 rounded-2xl bg-[#161b22] border border-[#30363d] shadow-lg space-y-2.5 text-left">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs">⚔️</span>
-            <span className="text-[10px] font-mono font-bold text-white uppercase tracking-wider">
-              Historial Directo (H2H · Últimos {h2hData.totalMatches} Duelos)
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {streakCount > 0 && (
-              <span
-                className={`text-[9px] font-mono px-2 py-0.5 rounded-full font-bold flex items-center gap-1 border ${
-                  latestWinner === 'HOME'
-                    ? 'bg-[#00ff66]/15 text-[#00ff66] border-[#00ff66]/30'
-                    : 'bg-sky-500/15 text-sky-400 border-sky-500/30'
-                }`}
-                title={`Últimos enfrentamientos directos ganados consecutivamente por ${latestWinnerShortName}`}
-              >
-                <span>{streakCount >= 2 ? '🔥' : '⚡'}</span>
-                <span>
-                  {latestWinnerShortName} {streakCount >= 2 ? `+${streakCount}V seguidas` : 'Último ganador'}
-                </span>
-              </span>
-            )}
-            <span className="text-[9px] font-mono px-2 py-0.5 rounded-full bg-[#0b0e14] text-[#8b949e] font-semibold border border-[#30363d]">
-              Línea Ref: ~{h2hData.referenceLine} pts
-            </span>
-          </div>
-        </div>
-
-        {/* Marcador de Serie / Balance de Victorias */}
-        <div className="p-2.5 rounded-xl bg-[#0b0e14] border border-[#30363d]">
-          <div className="flex items-center justify-between gap-2">
-            {/* Equipo Local */}
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <img
-                src={fixture.homeTeam.logo}
-                alt=""
-                className="w-6 h-6 object-contain shrink-0"
-                onError={(e) => { e.currentTarget.style.display = 'none'; }}
-              />
-              <div className="min-w-0 text-left">
-                <div className="font-bold text-[11px] sm:text-xs text-white truncate">
-                  {fixture.homeTeam.shortName}
-                </div>
-                <div className="text-[9px] font-mono font-bold text-[#00ff66]">
-                  {h2hData.homeWins}V ({h2hData.homeWinPct}%)
-                </div>
-              </div>
-            </div>
-
-            {/* Marcador Central */}
-            <div className="shrink-0 text-center px-2.5 py-0.5 rounded-lg bg-[#161b22] border border-[#30363d] shadow-md flex flex-col items-center justify-center">
-              <span className="text-xs sm:text-sm font-mono font-black text-white tracking-tight">
-                {h2hData.homeWins} - {h2hData.awayWins}
-              </span>
-              <span className="block text-[7.5px] font-mono uppercase text-[#8b949e] font-bold tracking-tight">
-                SERIE
-              </span>
-              {streakCount >= 2 && (
-                <span
-                  className={`mt-0.5 px-1.5 py-0.2 rounded text-[7px] font-mono font-extrabold uppercase tracking-tight border ${
-                    latestWinner === 'HOME'
-                      ? 'bg-[#00ff66]/15 text-[#00ff66] border-[#00ff66]/30'
-                      : 'bg-sky-500/15 text-sky-400 border-sky-500/30'
-                  }`}
-                >
-                  +{streakCount}V racha
-                </span>
-              )}
-            </div>
-
-            {/* Equipo Visita */}
-            <div className="flex items-center justify-end gap-2 min-w-0 flex-1 text-right">
-              <div className="min-w-0">
-                <div className="font-bold text-[11px] sm:text-xs text-white truncate">
-                  {fixture.awayTeam.shortName}
-                </div>
-                <div className="text-[9px] font-mono font-bold text-sky-400">
-                  {h2hData.awayWins}V ({h2hData.awayWinPct}%)
-                </div>
-              </div>
-              <img
-                src={fixture.awayTeam.logo}
-                alt=""
-                className="w-6 h-6 object-contain shrink-0"
-                onError={(e) => { e.currentTarget.style.display = 'none'; }}
-              />
-            </div>
-          </div>
-
-          {/* Barra de proporción visual */}
-          <div className="w-full bg-[#21262d] h-1.5 rounded-full overflow-hidden mt-2.5 flex">
-            <div
-              className="bg-[#00ff66] h-full transition-all"
-              style={{ width: `${h2hData.homeWinPct}%` }}
-              title={`${fixture.homeTeam.shortName}: ${h2hData.homeWinPct}%`}
-            />
-            <div
-              className="bg-sky-400 h-full transition-all"
-              style={{ width: `${h2hData.awayWinPct}%` }}
-              title={`${fixture.awayTeam.shortName}: ${h2hData.awayWinPct}%`}
-            />
-          </div>
-        </div>
-
-        {/* 3 Métricas Clave de los Enfrentamientos */}
-        <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-          <MetricBox
-            label="Promedio Puntos"
-            value={`${h2hData.avgTotalPoints} pts`}
-            sub="Por duelo directo"
-            highlight
-          />
-          <MetricBox
-            label="Tendencia Altas"
-            value={`${h2hData.overCount}A / ${h2hData.underCount}B`}
-            sub={`Línea ${h2hData.referenceLine}`}
-          />
-          <MetricBox
-            label="Mayor Margen"
-            value={`+${h2hData.maxMarginMatch.margin} pts`}
-            sub={h2hData.maxMarginMatch.winnerShortName}
-          />
-        </div>
-      </div>
-
-      {/* 2. LISTADO DETALLADO DE LOS ÚLTIMOS 5 ENFRENTAMIENTOS DIRECTOS */}
-      <div className="p-3 sm:p-3.5 rounded-2xl bg-[#161b22] border border-[#30363d] shadow-lg space-y-2 text-left">
-        <div className="flex items-center justify-between gap-2 px-1">
-          <span className="text-[10px] font-mono font-bold text-white uppercase tracking-wider">
-            Detalle de los Últimos Partidos Cara a Cara
-          </span>
-          <span className="text-[9px] font-sans text-[#8b949e]">
-            Resaltado en negrita el ganador
-          </span>
-        </div>
-
-        <div className="space-y-1.5">
-          {h2hData.recentMatches.map((m) => {
-            const homeWon = m.homeScore > m.awayScore;
-
-            return (
-              <div
-                key={m.id}
-                className="p-2 sm:p-2.5 rounded-xl bg-[#0b0e14] hover:bg-[#21262d]/50 border border-[#30363d] transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2"
-              >
-                {/* Meta de fecha y sede */}
-                <div className="flex items-center justify-between sm:justify-start gap-1.5 shrink-0 sm:w-28">
-                  <div className="text-left leading-tight">
-                    <span className="text-[9.5px] font-mono font-bold text-white block">
-                      {m.date}
-                    </span>
-                    <span className="text-[8px] font-sans text-[#8b949e] block truncate max-w-[105px]" title={m.venueName}>
-                      {m.venueName}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Duelo de Marcador Central con Logos (Sin cortes, proporciones fluidas) */}
-                <div className="flex items-center justify-center gap-1.5 sm:gap-2 flex-1 min-w-0 py-0.5">
-                  {/* Local en ese partido */}
-                  <div className={`flex items-center gap-1 text-right justify-end flex-1 min-w-0 ${homeWon ? 'font-bold text-white' : 'text-[#8b949e] font-normal'}`}>
-                    <span className="text-[10.5px] sm:text-[11px] truncate leading-tight">{m.homeShortName}</span>
-                    <img
-                      src={m.homeLogo}
-                      alt=""
-                      className="w-3.5 h-3.5 sm:w-4 sm:h-4 object-contain shrink-0"
-                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                    />
-                    <span className="font-mono text-xs font-bold shrink-0">{m.homeScore}</span>
-                  </div>
-
-                  <span className="text-[#30363d] font-mono text-[9px] font-bold shrink-0">-</span>
-
-                  {/* Visitante en ese partido */}
-                  <div className={`flex items-center gap-1 text-left justify-start flex-1 min-w-0 ${!homeWon ? 'font-bold text-white' : 'text-[#8b949e] font-normal'}`}>
-                    <span className="font-mono text-xs font-bold shrink-0">{m.awayScore}</span>
-                    <img
-                      src={m.awayLogo}
-                      alt=""
-                      className="w-3.5 h-3.5 sm:w-4 sm:h-4 object-contain shrink-0"
-                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                    />
-                    <span className="text-[10.5px] sm:text-[11px] truncate leading-tight">{m.awayShortName}</span>
-                  </div>
-                </div>
-
-                {/* Badge de resultado y tendencia O/U */}
-                <div className="flex items-center justify-between sm:justify-end gap-1.5 shrink-0 border-t sm:border-t-0 pt-1 sm:pt-0 border-[#30363d]">
-                  <span className="text-[8.5px] font-mono text-[#8b949e] shrink-0">
-                    {m.totalPoints} pts
-                  </span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[8px] font-mono font-bold border shrink-0 ${
-                      m.overUnderResult === 'OVER'
-                        ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
-                        : 'bg-sky-500/15 text-sky-400 border-sky-500/30'
-                    }`}
-                  >
-                    {m.overUnderResult === 'OVER' ? '🔥 Alta' : '❄️ Baja'}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded text-[8px] font-mono font-bold bg-[#161b22] text-white border border-[#30363d] shrink-0">
-                    +{m.margin} {m.winnerShortName.slice(0, 3)}
-                  </span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      <NBAHeadToHeadPanel fixture={fixture} referenceLine={analysis.fairTotalLine} />
 
       {/* 3. RITMO DE POSESIONES (PACE) Y EFICIENCIA OFENSIVA/DEFENSIVA */}
       <div className="p-3 sm:p-3.5 rounded-2xl bg-[#161b22] border border-[#30363d] shadow-lg space-y-2.5 text-left">
@@ -2161,25 +1936,4 @@ const NBATabContent: React.FC<{
 // ==========================================
 // CAJA DE MÉTRICAS PURAS Y CENTRADAS
 // ==========================================
-
-const MetricBox: React.FC<{
-  label: string;
-  value: string;
-  sub?: string;
-  highlight?: boolean;
-}> = ({ label, value, sub, highlight = false }) => (
-  <div
-    className={`py-2 px-2 text-center flex flex-col items-center justify-center border-b border-[var(--border-hairline)] ${
-      highlight ? 'border-l-2 border-l-[#00e676]' : ''
-    }`}
-  >
-    <div className="text-[9.5px] font-mono text-[var(--text-muted)] uppercase leading-tight line-clamp-1 max-w-full" title={label}>
-      {label}
-    </div>
-    <div className={`text-sm font-mono tabular-nums font-extrabold mt-0.5 ${highlight ? 'text-[#00ff66]' : 'text-[var(--text-primary)]'}`}>
-      {value}
-    </div>
-    {sub && <div className="text-[9px] font-mono text-[var(--text-dim)] truncate max-w-full mt-0.5">{sub}</div>}
-  </div>
-);
 

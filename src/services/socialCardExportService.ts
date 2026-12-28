@@ -204,7 +204,7 @@ export class SocialCardExportService {
           <div style="text-align: right; flex-shrink: 0;">
             <div style="font-family: monospace; font-size: 21px; font-weight: 900; color: #0F172A;">@${item.estimatedBookieOdd.toFixed(2)}</div>
             <div style="font-family: monospace; font-size: 11px; font-weight: 700; color: #059669; margin-top: 3px;">${item.probability}% Probabilidad</div>
-            <div style="font-size: 10.5px; color: #64748B; margin-top: 2px;">Stake: ${item.recommendedKellyStakePct}%</div>
+            <div style="font-size: 10.5px; color: #64748B; margin-top: 2px;">${item.hasRealOdds ? `Stake: ${item.recommendedKellyStakePct}%` : 'Cuota mínima justa'}</div>
           </div>
         </div>
       `

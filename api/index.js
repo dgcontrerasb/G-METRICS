@@ -7,6 +7,60 @@ import crypto3 from "node:crypto";
 import { fileURLToPath } from "url";
 import webpush from "web-push";
 
+// src/services/math/pickPricing.ts
+var KELLY_FRACTION = 0.25;
+var MAX_KELLY_PCT = 5;
+var BASKETBALL_MARGIN_SD = 12.5;
+function isRealOdd(odd) {
+  return typeof odd === "number" && Number.isFinite(odd) && odd > 1.01 && odd <= 100;
+}
+function priceSelection(probabilityPct, realOdd) {
+  const p = Math.max(0.01, Math.min(0.99, probabilityPct / 100));
+  const fairMinOdd = Number((1 / p).toFixed(2));
+  if (!isRealOdd(realOdd)) {
+    return { fairMinOdd, odd: fairMinOdd, hasRealOdds: false, valueEdgePct: 0, kellyStakePct: 0 };
+  }
+  const edge = p * realOdd - 1;
+  const kelly = edge / (realOdd - 1) * KELLY_FRACTION * 100;
+  return {
+    fairMinOdd,
+    odd: Number(realOdd.toFixed(2)),
+    hasRealOdds: true,
+    valueEdgePct: Number((edge * 100).toFixed(1)),
+    kellyStakePct: Number(Math.max(0, Math.min(MAX_KELLY_PCT, kelly)).toFixed(1))
+  };
+}
+function parseMarketLine(raw) {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : void 0;
+  const text = String(raw ?? "").trim();
+  if (/^(pk|pick|even)$/i.test(text)) return 0;
+  const match = text.match(/^[ou]?\s*([+-]?\d+(?:\.\d+)?)$/i);
+  return match ? parseFloat(match[1]) : void 0;
+}
+function normalCdf(z) {
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const tail = 0.3989423 * Math.exp(-z * z / 2) * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+  return z > 0 ? 1 - tail : tail;
+}
+function resolveSpreadPick(homeLine, modelHomeMargin) {
+  const expectedHomeMargin = (modelHomeMargin - homeLine) / 2;
+  const pHomeCovers = normalCdf((expectedHomeMargin + homeLine) / BASKETBALL_MARGIN_SD) * 100;
+  const isEven = Math.abs(pHomeCovers - 50) < 1;
+  const pickHome = isEven ? homeLine <= 0 : pHomeCovers > 50;
+  return {
+    pickHome,
+    line: pickHome ? homeLine : homeLine === 0 ? 0 : -homeLine,
+    probability: Number((pickHome ? pHomeCovers : 100 - pHomeCovers).toFixed(1))
+  };
+}
+function parseSpreadFromLabel(label) {
+  const match = String(label || "").match(/(?:^|\s)([+-]\d+(?:\.\d+)?)(?!\d)/);
+  return match ? parseFloat(match[1]) : void 0;
+}
+function isBttsNoLabel(label) {
+  return /\bno\b/i.test(String(label || "").replace(/_/g, " "));
+}
+
 // src/services/supabaseServer.ts
 import { createClient } from "@supabase/supabase-js";
 import crypto2 from "node:crypto";
@@ -266,8 +320,7 @@ function evaluatePickAgainstFinishedMatch(pick, m, nowMs = Date.now()) {
     return stale ? { status: "VOID", actualResult: `Equipo no resuelto (${scoreStr})` } : { status: "PENDING", actualResult: scoreStr };
   }
   if (cat === "NBA_SPREAD" || mKey === "NBA_SPREAD_PLUS") {
-    const spMatch = low.match(/([+-]?\d+(?:\.\d+)?)/);
-    const sp = spMatch ? parseFloat(spMatch[1]) : 0;
+    const sp = parseSpreadFromLabel(pick.label) ?? 0;
     const side = detectSelectedSideFromLabel(pick.label, m.homeName, m.awayName, pick.homeTeamName, pick.awayTeamName);
     if (!side) {
       return stale ? { status: "VOID", actualResult: `Spread no resuelto (${scoreStr})` } : { status: "PENDING", actualResult: scoreStr };
@@ -3026,7 +3079,9 @@ function mapSingleRowToItem(row) {
     fairMinOdd: Number(row.fair_odd || 1.3),
     estimatedBookieOdd: Number(row.estimated_odd || 1.4),
     valueEdgePct: Number(row.value_edge_pct || 0),
-    recommendedKellyStakePct: 2.5,
+    // La base no guarda si la cuota era real; solo HIGH_VALUE la exigió siempre
+    hasRealOdds: row.bet_type === "HIGH_VALUE",
+    recommendedKellyStakePct: row.bet_type === "HIGH_VALUE" ? priceSelection(Number(row.probability || 0), Number(row.estimated_odd)).kellyStakePct : 0,
     reasoning: "",
     tacticalFactor: "",
     status: row.status || "PENDING",
@@ -3298,54 +3353,105 @@ async function purgeOldParlaysAndSingles(maxDays = 35) {
   }
   return { purgedParlays, purgedSingles };
 }
-function isRealOddsClvMarket(market) {
-  const m = String(market || "").trim();
-  if (m === "1X2_HOME" || m === "1X2_AWAY" || m === "1X2_DRAW") return true;
-  if (m === "nba_ml_home" || m === "nba_ml_away") return true;
-  return m.startsWith("nba_over_") || m.startsWith("nba_under_");
+function isMissingColumnError(error) {
+  return error?.code === "42703" || error?.code === "PGRST204";
 }
+var PREDICTION_BASE_COLUMNS = "id, match_id, market, predicted_probability, odds_at_pick, odds_at_close, actual_result, created_at";
+var PREDICTION_CLOSE_COLUMNS = "odds_is_real, model_version, kickoff_at, close_source, close_fair_prob, close_line, close_checked_at";
 async function upsertModelPredictions(rows) {
   const client = getSupabaseClient();
   if (!client || rows.length === 0) return 0;
-  const payload = rows.map((r) => ({
+  const base = rows.map((r) => ({
     match_id: r.match_id,
     market: r.market,
     predicted_probability: r.predicted_probability,
     odds_at_pick: r.odds_at_pick,
-    odds_at_close: r.odds_at_close ?? null,
-    actual_result: r.actual_result ?? null
+    odds_at_close: null,
+    actual_result: null
   }));
+  const full = base.map((row, i) => ({
+    ...row,
+    odds_is_real: Boolean(rows[i].has_real_odds),
+    model_version: rows[i].model_version ?? null
+  }));
+  const insert = (payload) => client.from("model_predictions").upsert(payload, { onConflict: "match_id,market", ignoreDuplicates: true });
   try {
-    const { error } = await client.from("model_predictions").upsert(payload, { onConflict: "match_id,market", ignoreDuplicates: true });
+    let { error } = await insert(full);
+    if (isMissingColumnError(error)) ({ error } = await insert(base));
     if (error) {
       console.warn("[Backtesting] upsert error:", error.message);
       return 0;
     }
-    const clvCutoffIso = new Date(Date.now() - 60 * 60 * 1e3).toISOString();
-    for (const r of rows) {
-      if (!r.has_real_odds) continue;
-      if (!isRealOddsClvMarket(r.market)) continue;
-      if (!Number.isFinite(r.odds_at_pick) || r.odds_at_pick <= 1) continue;
-      await client.from("model_predictions").update({ odds_at_close: r.odds_at_pick }).eq("match_id", r.match_id).eq("market", r.market).is("actual_result", null).or(`created_at.lte.${clvCutoffIso},odds_at_pick.neq.${r.odds_at_pick}`);
-    }
-    return payload.length;
+    return base.length;
   } catch (err) {
     console.warn("[Backtesting] upsert exception:", err);
     return 0;
+  }
+}
+async function fetchSettledPredictionsForReport(maxRows = 1e4) {
+  const client = getSupabaseClient();
+  if (!client) return { rows: [], migrationPending: false };
+  const PAGE = 1e3;
+  let columns = `${PREDICTION_BASE_COLUMNS}, ${PREDICTION_CLOSE_COLUMNS}`;
+  let migrationPending = false;
+  const rows = [];
+  while (rows.length < maxRows) {
+    const { data, error } = await client.from("model_predictions").select(columns).not("actual_result", "is", null).order("id", { ascending: false }).range(rows.length, rows.length + PAGE - 1);
+    if (isMissingColumnError(error) && !migrationPending) {
+      migrationPending = true;
+      columns = PREDICTION_BASE_COLUMNS;
+      continue;
+    }
+    if (error) throw new Error(error.message);
+    rows.push(...data || []);
+    if (!data || data.length < PAGE) break;
+  }
+  return { rows, migrationPending };
+}
+async function fetchPredictionsWithoutClosing(limit = 1e3) {
+  const client = getSupabaseClient();
+  if (!client) return { rows: [], total: 0 };
+  const { data, count, error } = await client.from("model_predictions").select("id, match_id, market", { count: "exact" }).not("actual_result", "is", null).is("close_checked_at", null).order("created_at", { ascending: false }).limit(limit);
+  if (error || !data) return { rows: [], total: 0 };
+  return { rows: data, total: count ?? data.length };
+}
+async function saveMatchClosing(update) {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  try {
+    const results = await Promise.all(
+      update.priced.map(
+        ({ id, closing }) => client.from("model_predictions").update({
+          odds_at_close: closing.odd,
+          close_fair_prob: closing.fairProb === null ? null : Number(closing.fairProb.toFixed(5)),
+          close_line: closing.line,
+          close_source: closing.fairProb === null ? null : "espn_close"
+        }).eq("id", id)
+      )
+    );
+    if (results.some((r) => r.error)) return false;
+    const { error } = await client.from("model_predictions").update({ kickoff_at: update.kickoffAt, close_checked_at: (/* @__PURE__ */ new Date()).toISOString() }).in("id", update.rowIds);
+    return !error;
+  } catch {
+    return false;
   }
 }
 async function fetchRecentModelPredictions(limit = 100, status = "all") {
   const client = getSupabaseClient();
   if (!client) return [];
   const safeLimit = Math.min(500, Math.max(10, Math.round(limit)));
-  try {
-    let query = client.from("model_predictions").select("id, match_id, market, predicted_probability, odds_at_pick, odds_at_close, actual_result, created_at");
+  const run = (columns) => {
+    let query = client.from("model_predictions").select(columns);
     if (status === "settled") {
       query = query.not("actual_result", "is", null);
     } else if (status === "pending") {
       query = query.is("actual_result", null);
     }
-    const { data, error } = await query.order("created_at", { ascending: false }).limit(safeLimit);
+    return query.order("created_at", { ascending: false }).limit(safeLimit);
+  };
+  try {
+    let { data, error } = await run(`${PREDICTION_BASE_COLUMNS}, ${PREDICTION_CLOSE_COLUMNS}`);
+    if (isMissingColumnError(error)) ({ data, error } = await run(PREDICTION_BASE_COLUMNS));
     if (error || !data) return [];
     return data;
   } catch {
@@ -3375,26 +3481,12 @@ async function fetchPendingModelPredictions(daysBack = 7) {
   const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1e3).toISOString();
   const minAgeIso = new Date(Date.now() - 2 * 60 * 60 * 1e3).toISOString();
   try {
-    const { data, error } = await client.from("model_predictions").select("id, match_id, market, odds_at_close, created_at").is("actual_result", null).gte("created_at", cutoffIso).lte("created_at", minAgeIso).not("market", "in", "(half_2h_goal,shots_on_target)").order("created_at", { ascending: false }).limit(1500);
+    const { data, error } = await client.from("model_predictions").select("id, match_id, market, created_at").is("actual_result", null).gte("created_at", cutoffIso).lte("created_at", minAgeIso).not("market", "in", "(half_2h_goal,shots_on_target)").order("created_at", { ascending: false }).limit(1500);
     if (error || !data) return [];
     return data;
   } catch {
     return [];
   }
-}
-async function updateModelPredictionClosingOddsBatch(updates) {
-  const client = getSupabaseClient();
-  if (!client || !updates || updates.length === 0) return 0;
-  let updated = 0;
-  for (const item of updates.slice(0, 120)) {
-    if (!Number.isFinite(item.id) || !Number.isFinite(item.oddsAtClose) || item.oddsAtClose <= 1) continue;
-    try {
-      const { error } = await client.from("model_predictions").update({ odds_at_close: Number(item.oddsAtClose.toFixed(2)) }).eq("id", item.id).is("odds_at_close", null);
-      if (!error) updated += 1;
-    } catch {
-    }
-  }
-  return updated;
 }
 async function purgeStalePendingModelPredictions(maxPendingDays = 14) {
   const client = getSupabaseClient();
@@ -3452,6 +3544,7 @@ async function purgeOldModelPredictions(retentionDays = 180) {
 }
 
 // src/services/backtesting.ts
+var MODEL_VERSION = "2026-12-27";
 function normalizeProbability01(prob) {
   if (!Number.isFinite(prob)) return 0;
   const scaled = prob > 1 ? prob / 100 : prob;
@@ -3493,39 +3586,137 @@ function calculateBrierScore(predictions) {
     calibrationError
   };
 }
-function calculateCLV(predictions) {
-  const closed = (predictions || []).filter((p) => {
-    if (!p || p.odds_at_close === null || p.odds_at_close === void 0) return false;
-    const pickOdd = Number(p.odds_at_pick);
-    const closeOdd = Number(p.odds_at_close);
-    return Number.isFinite(pickOdd) && Number.isFinite(closeOdd) && pickOdd > 1 && closeOdd > 1;
-  });
-  if (closed.length === 0) {
-    return {
-      avgClvPercent: null,
-      avgImpliedDeltaPct: null,
-      positiveClvRate: null,
-      sampleSize: 0
-    };
-  }
-  let clvPctSum = 0;
-  let impliedDeltaSum = 0;
-  let beatCloseCount = 0;
-  for (const row of closed) {
-    const pickOdd = Number(row.odds_at_pick);
-    const closeOdd = Number(row.odds_at_close);
-    const clvPct = (pickOdd / closeOdd - 1) * 100;
-    const impliedDeltaPct = (1 / closeOdd - 1 / pickOdd) * 100;
-    clvPctSum += clvPct;
-    impliedDeltaSum += impliedDeltaPct;
-    if (pickOdd > closeOdd) beatCloseCount += 1;
-  }
+var MIN_MATCHES_FOR_VERDICT = 100;
+var MIN_VALUE_EDGE = 0.02;
+function clusteredMean(items) {
+  if (items.length === 0) return null;
+  const n = items.length;
+  const mean = items.reduce((sum, it) => sum + it.value, 0) / n;
+  const residuals = /* @__PURE__ */ new Map();
+  for (const it of items) residuals.set(it.cluster, (residuals.get(it.cluster) ?? 0) + it.value - mean);
+  const matches = residuals.size;
+  if (matches < 2) return { mean, low: null, high: null, picks: n, matches };
+  const squares = Array.from(residuals.values()).reduce((sum, r) => sum + r * r, 0);
+  const margin = 1.96 * (Math.sqrt(squares * (matches / (matches - 1))) / n);
+  return { mean, low: mean - margin, high: mean + margin, picks: n, matches };
+}
+var isSettled = (r) => r.actual_result === 0 || r.actual_result === 1;
+var validOdd = (v) => Number.isFinite(Number(v)) && Number(v) > 1;
+var hasClose = (r) => r.close_source === "espn_close" && Number(r.close_fair_prob) > 0 && Number(r.close_fair_prob) < 1;
+function marketGroup(market) {
+  const m = String(market || "").toLowerCase();
+  const variable = m.match(/^(corners|cards|nba)_(over|under)_/);
+  return variable ? `${variable[1]}_${variable[2]}` : m;
+}
+function compareWithClose(rows) {
+  const closed = rows.filter(hasClose);
+  if (closed.length === 0) return null;
   const n = closed.length;
+  let model = 0;
+  let market = 0;
+  let marketProb = 0;
+  const advantages = [];
+  for (const r of closed) {
+    const y = Number(r.actual_result);
+    const errModel = (normalizeProbability01(Number(r.predicted_probability)) - y) ** 2;
+    const errMarket = (Number(r.close_fair_prob) - y) ** 2;
+    model += errModel;
+    market += errMarket;
+    marketProb += Number(r.close_fair_prob);
+    advantages.push({ cluster: r.match_id, value: errMarket - errModel });
+  }
+  const advantage = clusteredMean(advantages);
   return {
-    avgClvPercent: Number((clvPctSum / n).toFixed(2)),
-    avgImpliedDeltaPct: Number((impliedDeltaSum / n).toFixed(2)),
-    positiveClvRate: Number((beatCloseCount / n * 100).toFixed(1)),
-    sampleSize: n
+    picks: n,
+    matches: advantage.matches,
+    modelBrier: Number((model / n).toFixed(4)),
+    marketBrier: Number((market / n).toFixed(4)),
+    avgMarketProb: Number((marketProb / n * 100).toFixed(1)),
+    advantage,
+    roiAtClose: clusteredMean(
+      closed.filter((r) => validOdd(r.odds_at_close)).map((r) => ({ cluster: r.match_id, value: profitPercent(r, Number(r.odds_at_close)) }))
+    )
+  };
+}
+var profitPercent = (r, odd) => (Number(r.actual_result) === 1 ? odd - 1 : -1) * 100;
+function buildBacktestReport(predictions) {
+  const settledRows = (predictions || []).filter(
+    (r) => r && isSettled(r) && Number.isFinite(Number(r.predicted_probability))
+  );
+  const likelyBttsYes = new Set(
+    settledRows.filter((r) => r.market.toLowerCase() === "btts_yes" && Number(r.predicted_probability) >= 0.5).map((r) => r.match_id)
+  );
+  const excluded = { duplicatedBtts: 0, afterKickoff: 0 };
+  const rows = settledRows.filter((r) => {
+    if (r.market.toLowerCase() === "btts_no" && Number(r.predicted_probability) >= 0.5 && likelyBttsYes.has(r.match_id)) {
+      excluded.duplicatedBtts += 1;
+      return false;
+    }
+    if (r.kickoff_at && r.created_at && Date.parse(r.created_at) >= Date.parse(r.kickoff_at)) {
+      excluded.afterKickoff += 1;
+      return false;
+    }
+    return true;
+  });
+  const vsClose = compareWithClose(rows);
+  let verdict = "INSUFFICIENT";
+  if (vsClose && vsClose.matches >= MIN_MATCHES_FOR_VERDICT) {
+    const { low, high } = vsClose.advantage;
+    verdict = low !== null && low > 0 ? "MODEL_BETTER" : high !== null && high < 0 ? "MARKET_BETTER" : "NO_DIFFERENCE";
+  }
+  const realPicks = rows.filter((r) => r.odds_is_real === true && validOdd(r.odds_at_pick));
+  const clvRows = realPicks.filter((r) => r.close_source === "espn_close" && validOdd(r.odds_at_close));
+  const clvMean = clusteredMean(
+    clvRows.map((r) => ({
+      cluster: r.match_id,
+      value: (Number(r.odds_at_pick) / Number(r.odds_at_close) - 1) * 100
+    }))
+  );
+  const calibration = [];
+  for (let from = 0; from < 100; from += 10) {
+    const bin = rows.filter((r) => {
+      const p = normalizeProbability01(Number(r.predicted_probability)) * 100;
+      return p >= from && (p < from + 10 || from === 90 && p === 100);
+    });
+    const s = calculateBrierScore(bin);
+    if (s.sampleSize > 0) {
+      calibration.push({ from, to: from + 10, picks: s.sampleSize, predicted: s.avgPredictedProb, actual: s.hitRate });
+    }
+  }
+  const groups = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    const key = marketGroup(r.market);
+    groups.set(key, [...groups.get(key) || [], r]);
+  }
+  const markets = Array.from(groups.entries()).map(([market, list]) => {
+    const summary = calculateBrierScore(list);
+    const rate = list.filter((r) => Number(r.actual_result) === 1).length / list.length;
+    const baseBrier = rate * (1 - rate);
+    return {
+      market,
+      summary,
+      skillVsBaseRate: baseBrier > 0 ? Number((1 - summary.brierScore / baseBrier).toFixed(3)) : null,
+      vsClose: compareWithClose(list)
+    };
+  }).sort((a, b) => b.summary.sampleSize - a.summary.sampleSize);
+  return {
+    settled: rows.length,
+    matches: new Set(rows.map((r) => r.match_id)).size,
+    excluded,
+    overall: calculateBrierScore(rows),
+    vsClose,
+    verdict,
+    clv: clvMean && {
+      ...clvMean,
+      beatCloseRate: Number(
+        (clvRows.filter((r) => Number(r.odds_at_pick) > Number(r.odds_at_close)).length / clvRows.length * 100).toFixed(1)
+      )
+    },
+    valuePicks: clusteredMean(
+      realPicks.filter((r) => normalizeProbability01(Number(r.predicted_probability)) * Number(r.odds_at_pick) - 1 >= MIN_VALUE_EDGE).map((r) => ({ cluster: r.match_id, value: profitPercent(r, Number(r.odds_at_pick)) }))
+    ),
+    calibration,
+    markets
   };
 }
 var SESSION_SENT_KEY = "gmetrics_model_predictions_sent_v1";
@@ -3597,7 +3788,7 @@ function mapTopPickMarketKey(analysis) {
   if (top.id === "goals_under35") return "under_3.5";
   if (top.id === "dc_1x") return "dc_1x";
   if (top.id === "dc_x2") return "dc_x2";
-  if (top.id === "btts_pick") return label.includes("no") ? "btts_no" : "btts_yes";
+  if (top.id === "btts_pick") return isBttsNoLabel(label) ? "btts_no" : "btts_yes";
   if (top.id === "winner_1x2") {
     return analysis.dixonColes.pHomeWin >= analysis.dixonColes.pAwayWin ? "1X2_HOME" : "1X2_AWAY";
   }
@@ -3623,7 +3814,8 @@ function enqueueMarketProbability(matchId, market, probPct, explicitOdd, hasReal
     odds_at_pick: Number(computedOdd.toFixed(2)),
     odds_at_close: null,
     actual_result: null,
-    has_real_odds: Boolean(hasRealOdds && hasExplicit)
+    has_real_odds: Boolean(hasRealOdds && hasExplicit),
+    model_version: MODEL_VERSION
   });
 }
 function parseRecommendedLineKey(prefix, label) {
@@ -3724,8 +3916,8 @@ function recordNBAModelPredictionFromAnalysis(fixture, analysis) {
   const matchId = String(fixture.espnEventId || fixture.id || "").trim();
   if (!matchId) return;
   const mo = analysis.marketOdds;
-  const realHomeMl = fixture.externalOdds?.homeMoneyline || fixture.consensusOdds?.homeMoneyline;
-  const realAwayMl = fixture.externalOdds?.awayMoneyline || fixture.consensusOdds?.awayMoneyline;
+  const realHomeMl = fixture.externalOdds?.homeMoneyline || fixture.currentOdds?.homeMoneyline;
+  const realAwayMl = fixture.externalOdds?.awayMoneyline || fixture.currentOdds?.awayMoneyline;
   const hasRealHomeMl = typeof realHomeMl === "number" && Number.isFinite(realHomeMl) && realHomeMl > 1.02;
   const hasRealAwayMl = typeof realAwayMl === "number" && Number.isFinite(realAwayMl) && realAwayMl > 1.02;
   if (Number.isFinite(analysis.pHomeWin) && Number.isFinite(analysis.pAwayWin)) {
@@ -3747,10 +3939,10 @@ function recordNBAModelPredictionFromAnalysis(fixture, analysis) {
       );
     }
   }
-  const rawRealTotal = fixture.externalOdds?.totalPoint ?? (typeof fixture.consensusOdds?.total === "number" ? fixture.consensusOdds.total : void 0);
+  const rawRealTotal = fixture.externalOdds?.totalPoint ?? fixture.currentOdds?.total ?? parseMarketLine(fixture.consensusOdds?.total);
   const hasRealBookieTotal = typeof rawRealTotal === "number" && Number.isFinite(rawRealTotal) && rawRealTotal > 50;
-  const realOverOdd = fixture.externalOdds?.overOdds || fixture.consensusOdds?.overOdds;
-  const realUnderOdd = fixture.externalOdds?.underOdds || fixture.consensusOdds?.underOdds;
+  const realOverOdd = fixture.externalOdds?.overOdds || fixture.currentOdds?.overOdds;
+  const realUnderOdd = fixture.externalOdds?.underOdds || fixture.currentOdds?.underOdds;
   const hasRealOverOdd = typeof realOverOdd === "number" && Number.isFinite(realOverOdd) && realOverOdd > 1.05;
   const hasRealUnderOdd = typeof realUnderOdd === "number" && Number.isFinite(realUnderOdd) && realUnderOdd > 1.05;
   const totalLine = hasRealBookieTotal ? rawRealTotal : analysis.fairTotalLine;
@@ -3796,6 +3988,7 @@ function evaluateModelPredictionOutcome(market, match) {
     return null;
   }
   const m = String(market || "").trim().toLowerCase();
+  if (match.wentToExtraTime && !m.startsWith("nba_")) return null;
   const h = match.homeScore;
   const a = match.awayScore;
   const totalGoals = h + a;
@@ -3836,6 +4029,121 @@ function evaluateModelPredictionOutcome(market, match) {
     return nbaTotals[1] === "over" ? totalGoals > line ? 1 : 0 : totalGoals < line ? 1 : 0;
   }
   return null;
+}
+
+// src/services/closingOdds.ts
+function americanPrice(raw) {
+  const text = String(raw?.american ?? raw ?? "").trim().toUpperCase();
+  if (!text) return void 0;
+  if (text === "EVEN" || text === "EV") return 2;
+  const n = Number(text.replace("+", ""));
+  if (!Number.isFinite(n) || Math.abs(n) < 100) return void 0;
+  return Number((n > 0 ? 1 + n / 100 : 1 + 100 / Math.abs(n)).toFixed(4));
+}
+function removeMargin(odds) {
+  if (odds.some((o) => !o || o <= 1)) return null;
+  const implied = odds.map((o) => 1 / o);
+  const sum = implied.reduce((a, b) => a + b, 0);
+  if (sum < 0.99 || sum > 1.3) return null;
+  return implied.map((p) => p / sum);
+}
+function parseEspnClosingOdds(payload) {
+  const items = Array.isArray(payload?.items) ? payload.items : [];
+  const candidates = items.filter((it) => !/live/i.test(String(it?.provider?.name || ""))).sort((a, b) => Number(b?.provider?.priority ?? 0) - Number(a?.provider?.priority ?? 0));
+  for (const it of candidates) {
+    const totalLine = Number(it?.close?.total?.american ?? NaN);
+    const closing = {
+      provider: String(it?.provider?.name || "ESPN"),
+      home: americanPrice(it?.homeTeamOdds?.close?.moneyLine),
+      away: americanPrice(it?.awayTeamOdds?.close?.moneyLine),
+      draw: americanPrice(it?.close?.draw),
+      totalLine: Number.isFinite(totalLine) && totalLine > 0 ? totalLine : void 0,
+      over: americanPrice(it?.close?.over),
+      under: americanPrice(it?.close?.under)
+    };
+    if (closing.home && closing.away || closing.totalLine && closing.over && closing.under) {
+      return closing;
+    }
+  }
+  return null;
+}
+function closingForMarket(market, closing) {
+  const none = { odd: null, fairProb: null, line: null };
+  if (!closing) return none;
+  const m = String(market || "").trim().toLowerCase();
+  if (m.startsWith("1x2_") || m.startsWith("dc_")) {
+    const fair = removeMargin([closing.home, closing.draw, closing.away]);
+    if (!fair) return none;
+    const [pHome, pDraw, pAway] = fair;
+    if (m === "1x2_home") return { odd: closing.home, fairProb: pHome, line: null };
+    if (m === "1x2_draw") return { odd: closing.draw, fairProb: pDraw, line: null };
+    if (m === "1x2_away") return { odd: closing.away, fairProb: pAway, line: null };
+    if (m === "dc_1x") return { odd: null, fairProb: pHome + pDraw, line: null };
+    if (m === "dc_x2") return { odd: null, fairProb: pAway + pDraw, line: null };
+    return none;
+  }
+  if (m === "nba_ml_home" || m === "nba_ml_away") {
+    const fair = removeMargin([closing.home, closing.away]);
+    if (!fair) return none;
+    return m === "nba_ml_home" ? { odd: closing.home, fairProb: fair[0], line: null } : { odd: closing.away, fairProb: fair[1], line: null };
+  }
+  const total = m.match(/^(?:nba_)?(over|under)_(\d+(?:\.\d+)?)$/);
+  if (total && closing.totalLine) {
+    if (Math.abs(Number(total[2]) - closing.totalLine) > 0.01) return { ...none, line: closing.totalLine };
+    const fair = removeMargin([closing.over, closing.under]);
+    if (!fair) return { ...none, line: closing.totalLine };
+    return total[1] === "over" ? { odd: closing.over, fairProb: fair[0], line: closing.totalLine } : { odd: closing.under, fairProb: fair[1], line: closing.totalLine };
+  }
+  return none;
+}
+var BASKETBALL_LEAGUES = ["nba", "mens-college-basketball", "womens-college-basketball", "wnba", "fiba"];
+async function fetchMatchClosing(eventId, isBasketball, fetchJson) {
+  const unresolved = { resolved: false, closing: null, kickoffAt: null };
+  if (!/^\d+$/.test(eventId)) return { resolved: true, closing: null, kickoffAt: null };
+  const sport = isBasketball ? "basketball" : "soccer";
+  const leagues = isBasketball ? BASKETBALL_LEAGUES : ["all"];
+  for (const league of leagues) {
+    const base = `https://sports.core.api.espn.com/v2/sports/${sport}/leagues/${league}/events/${eventId}`;
+    try {
+      const eventRes = await fetchJson(base);
+      if (eventRes.status === 404) continue;
+      if (!eventRes.ok) return unresolved;
+      const kickoffMs = Date.parse(String((await eventRes.json())?.date || ""));
+      const kickoffAt = Number.isFinite(kickoffMs) ? new Date(kickoffMs).toISOString() : null;
+      const oddsRes = await fetchJson(`${base}/competitions/${eventId}/odds`);
+      if (oddsRes.status === 404) return { resolved: true, closing: null, kickoffAt };
+      if (!oddsRes.ok) return unresolved;
+      return { resolved: true, closing: parseEspnClosingOdds(await oddsRes.json()), kickoffAt };
+    } catch {
+      return unresolved;
+    }
+  }
+  return { resolved: true, closing: null, kickoffAt: null };
+}
+async function captureClosingOdds(options) {
+  const byMatch = /* @__PURE__ */ new Map();
+  for (const row of options.rows) {
+    const basketball = String(row.market).toLowerCase().startsWith("nba_");
+    const key = `${basketball ? "b" : "s"}:${options.normalizeId(row.match_id)}`;
+    byMatch.set(key, [...byMatch.get(key) || [], row]);
+  }
+  const queue = Array.from(byMatch.entries());
+  let matchesChecked = 0;
+  let picksPriced = 0;
+  const worker = async () => {
+    while (queue.length > 0 && Date.now() < options.deadlineMs) {
+      const [key, rows] = queue.shift();
+      const result = await fetchMatchClosing(key.slice(2), key.startsWith("b:"), options.fetchJson);
+      if (!result.resolved) continue;
+      const priced = rows.map((row) => ({ id: row.id, closing: closingForMarket(row.market, result.closing) })).filter(({ closing }) => closing.odd !== null || closing.fairProb !== null || closing.line !== null);
+      const saved = await options.save({ rowIds: rows.map((r) => r.id), kickoffAt: result.kickoffAt, priced });
+      if (!saved) continue;
+      matchesChecked += 1;
+      picksPriced += priced.filter(({ closing }) => closing.fairProb !== null).length;
+    }
+  };
+  await Promise.all(Array.from({ length: options.concurrency ?? 10 }, worker));
+  return { matchesChecked, picksPriced };
 }
 
 // src/services/pickLedger.ts
@@ -6069,9 +6377,8 @@ function buildGMetricsSingleValueBetsWithAnalyzer(fixtures, analyzeFixture, incl
     const realAwayOdd = fixture.externalOdds?.awayOdds;
     if (typeof realHomeOdd === "number" && Number.isFinite(realHomeOdd) && realHomeOdd >= 1.28 && analysis.dixonColes.pHomeWin >= 58 && analysis.dixonColes.pHomeWin <= 78 && analysis.dixonColes.lambdaHome - analysis.dixonColes.lambdaAway >= 0.4) {
       const prob = analysis.dixonColes.pHomeWin;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(realHomeOdd.toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob, realHomeOdd);
+      const { odd: estimatedBookieOdd, valueEdgePct } = price;
       if (valueEdgePct >= 2) {
         addSingle({
           id: `${fixture.id}_single_1x2_home`,
@@ -6089,10 +6396,11 @@ function buildGMetricsSingleValueBetsWithAnalyzer(fixtures, analyzeFixture, incl
           categoryFamily: "OUTCOME",
           betType: "HIGH_VALUE",
           probability: prob,
-          fairMinOdd,
-          estimatedBookieOdd,
-          valueEdgePct,
-          recommendedKellyStakePct: 2.5,
+          fairMinOdd: price.fairMinOdd,
+          estimatedBookieOdd: price.odd,
+          hasRealOdds: price.hasRealOdds,
+          valueEdgePct: price.valueEdgePct,
+          recommendedKellyStakePct: price.kellyStakePct,
           reasoning: `El modelo Dixon-Coles proyecta ${prob}% de victoria local con superioridad clara en xG (${analysis.dixonColes.lambdaHome.toFixed(2)} vs ${analysis.dixonColes.lambdaAway.toFixed(2)}), superando la probabilidad impl\xEDcita de la cuota real (${(100 / estimatedBookieOdd).toFixed(1)}%).`,
           tacticalFactor: analysis.verdict.keyTacticalFactor || "Ventaja de local\xEDa y solidez t\xE1ctica"
         }, "1X2");
@@ -6100,9 +6408,8 @@ function buildGMetricsSingleValueBetsWithAnalyzer(fixtures, analyzeFixture, incl
     }
     if (typeof realAwayOdd === "number" && Number.isFinite(realAwayOdd) && realAwayOdd >= 1.35 && analysis.dixonColes.pAwayWin >= 60 && analysis.dixonColes.pAwayWin <= 76 && analysis.dixonColes.lambdaAway - analysis.dixonColes.lambdaHome >= 0.55) {
       const prob = analysis.dixonColes.pAwayWin;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(realAwayOdd.toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob, realAwayOdd);
+      const { odd: estimatedBookieOdd, valueEdgePct } = price;
       if (valueEdgePct >= 3) {
         addSingle({
           id: `${fixture.id}_single_1x2_away`,
@@ -6120,10 +6427,11 @@ function buildGMetricsSingleValueBetsWithAnalyzer(fixtures, analyzeFixture, incl
           categoryFamily: "OUTCOME",
           betType: "HIGH_VALUE",
           probability: prob,
-          fairMinOdd,
-          estimatedBookieOdd,
-          valueEdgePct,
-          recommendedKellyStakePct: 2,
+          fairMinOdd: price.fairMinOdd,
+          estimatedBookieOdd: price.odd,
+          hasRealOdds: price.hasRealOdds,
+          valueEdgePct: price.valueEdgePct,
+          recommendedKellyStakePct: price.kellyStakePct,
           reasoning: `El modelo proyecta ${prob}% de triunfo visitante con ventaja clara de xG (${analysis.dixonColes.lambdaAway.toFixed(2)} vs ${analysis.dixonColes.lambdaHome.toFixed(2)}), encontrando valor frente a la cuota real de mercado.`,
           tacticalFactor: "Superioridad t\xE9cnica visitante y transiciones r\xE1pidas"
         }, "1X2");
@@ -6131,9 +6439,7 @@ function buildGMetricsSingleValueBetsWithAnalyzer(fixtures, analyzeFixture, incl
     }
     if (analysis.goalsMarket.doubleChance1X >= 77) {
       const prob = analysis.goalsMarket.doubleChance1X;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.24, fairMinOdd * 1.04).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob);
       addSingle({
         id: `${fixture.id}_single_banker_1x`,
         fixtureId: fixture.id,
@@ -6150,19 +6456,18 @@ function buildGMetricsSingleValueBetsWithAnalyzer(fixtures, analyzeFixture, incl
         categoryFamily: "OUTCOME",
         betType: "BANKER",
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 5,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `Base de alt\xEDsima seguridad con ${prob}% de cobertura estad\xEDstica. Inmune al empate en los minutos finales.`,
         tacticalFactor: "Local invicto o con tasa de derrota en casa inferior al 15%"
       }, "DOUBLE_CHANCE");
     }
     if (analysis.goalsMarket.doubleChanceX2 >= 77) {
       const prob = analysis.goalsMarket.doubleChanceX2;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.26, fairMinOdd * 1.04).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob);
       addSingle({
         id: `${fixture.id}_single_banker_x2`,
         fixtureId: fixture.id,
@@ -6179,19 +6484,18 @@ function buildGMetricsSingleValueBetsWithAnalyzer(fixtures, analyzeFixture, incl
         categoryFamily: "OUTCOME",
         betType: "BANKER",
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 4.5,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `Solidez del conjunto visitante con ${prob}% de probabilidades de sumar puntos.`,
         tacticalFactor: "Rendimiento visitante superior ante local con dificultades ofensivas"
       }, "DOUBLE_CHANCE");
     }
     if (analysis.goalsMarket.over15 >= 76 && analysis.dixonColes.totalXG >= 2.55) {
       const prob = analysis.goalsMarket.over15;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.24, fairMinOdd * 1.03).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob);
       addSingle({
         id: `${fixture.id}_single_banker_over15`,
         fixtureId: fixture.id,
@@ -6208,10 +6512,11 @@ function buildGMetricsSingleValueBetsWithAnalyzer(fixtures, analyzeFixture, incl
         categoryFamily: "GOALS",
         betType: "BANKER",
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 4.5,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `La probabilidad Poisson de al menos 2 goles es del ${prob}% con xG combinado de ${analysis.dixonColes.totalXG.toFixed(2)}.`,
         tacticalFactor: "Generaci\xF3n consistente de xG y ritmo fluido de transiciones"
       }, "SAFE_GOALS");
@@ -6219,9 +6524,7 @@ function buildGMetricsSingleValueBetsWithAnalyzer(fixtures, analyzeFixture, incl
     const probUnder35 = analysis.goalsMarket.under35 || 100 - (analysis.goalsMarket.over35 || 25);
     if (probUnder35 >= 80 && analysis.dixonColes.totalXG <= 2.55) {
       const prob = Number(probUnder35.toFixed(1));
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.24, fairMinOdd * 1.03).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob);
       addSingle({
         id: `${fixture.id}_single_banker_under35`,
         fixtureId: fixture.id,
@@ -6238,19 +6541,18 @@ function buildGMetricsSingleValueBetsWithAnalyzer(fixtures, analyzeFixture, incl
         categoryFamily: "GOALS",
         betType: "BANKER",
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 4.5,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `Margen el\xE1stico de hasta 3 goles totales con ${prob}% de acierto proyectado (xG ${analysis.dixonColes.totalXG.toFixed(2)}).`,
         tacticalFactor: "Control posicional y disciplina en transiciones defensivas"
       }, "SAFE_GOALS");
     }
     if (analysis.cornersMarket.over75 >= 74 && analysis.cornersMarket.expectedTotalCorners >= 10.3) {
       const prob = analysis.cornersMarket.over75;
-      const fairMinOdd = Number((100 / prob).toFixed(2));
-      const estimatedBookieOdd = Number(Math.max(1.36, fairMinOdd * 1.05).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob);
       addSingle({
         id: `${fixture.id}_single_banker_corners_over75`,
         fixtureId: fixture.id,
@@ -6267,10 +6569,11 @@ function buildGMetricsSingleValueBetsWithAnalyzer(fixtures, analyzeFixture, incl
         categoryFamily: "CORNERS",
         betType: "BANKER",
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 4.5,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `L\xEDnea el\xE1stica con margen de seguridad amplio (${analysis.cornersMarket.expectedTotalCorners.toFixed(1)} c\xF3rners esperados vs 8 requeridos).`,
         tacticalFactor: "Ritmo sostenido de juego exterior"
       }, "CORNERS");
@@ -6384,6 +6687,68 @@ function blendModelWithFairMarket(modelProb, fairMarketProb, modelWeight = MODEL
   const marketWeight = 1 - safeWeight;
   const blended = safeWeight * modelProb + marketWeight * fairMarketProb;
   return Math.round(blended * 10) / 10;
+}
+
+// src/services/math/scoreMatrix.ts
+function buildScoreMatrix(lambdaHome, lambdaAway, maxGoals = 6, rho = -0.11) {
+  const matrix = [];
+  let sum = 0;
+  for (let x = 0; x <= maxGoals; x++) {
+    matrix[x] = [];
+    for (let y = 0; y <= maxGoals; y++) {
+      const p = poissonPmf(x, lambdaHome) * poissonPmf(y, lambdaAway) * dixonColesTau(x, y, lambdaHome, lambdaAway, rho);
+      matrix[x][y] = p;
+      sum += p;
+    }
+  }
+  const total = sum > 0 ? sum : 1;
+  return matrix.map((row) => row.map((p) => p / total));
+}
+function outcomeProbabilities(matrix) {
+  const out = { home: 0, draw: 0, away: 0 };
+  matrix.forEach(
+    (row, x) => row.forEach((p, y) => {
+      if (x > y) out.home += p;
+      else if (x === y) out.draw += p;
+      else out.away += p;
+    })
+  );
+  return out;
+}
+function reconcileScoreModel(lambdaHome, lambdaAway, target, maxGoals = 6) {
+  const targetSum = target.home + target.draw + target.away;
+  if (!(targetSum > 0)) {
+    return { lambdaHome, lambdaAway, matrix: buildScoreMatrix(lambdaHome, lambdaAway, maxGoals) };
+  }
+  const goal = {
+    home: target.home / targetSum,
+    draw: target.draw / targetSum,
+    away: target.away / targetSum
+  };
+  const totalGoals = lambdaHome + lambdaAway;
+  const targetGap = goal.home - goal.away;
+  let low = 0.08;
+  let high = 0.92;
+  for (let i = 0; i < 24; i++) {
+    const share2 = (low + high) / 2;
+    const probs = outcomeProbabilities(
+      buildScoreMatrix(totalGoals * share2, totalGoals * (1 - share2), maxGoals)
+    );
+    if (probs.home - probs.away < targetGap) low = share2;
+    else high = share2;
+  }
+  const share = (low + high) / 2;
+  const fittedHome = totalGoals * share;
+  const fittedAway = totalGoals * (1 - share);
+  const base = buildScoreMatrix(fittedHome, fittedAway, maxGoals);
+  const current = outcomeProbabilities(base);
+  const matrix = base.map(
+    (row, x) => row.map((p, y) => {
+      const key = x > y ? "home" : x === y ? "draw" : "away";
+      return current[key] > 0 ? p * goal[key] / current[key] : p;
+    })
+  );
+  return { lambdaHome: fittedHome, lambdaAway: fittedAway, matrix };
 }
 
 // src/services/nbaEngine.ts
@@ -6521,11 +6886,10 @@ function calculateNBAAnalysis(fixture) {
   const modelPHomeWin = Math.round(bayesWin.posteriorProbability * 10) / 10;
   const realHomeOdds = fixture.externalOdds?.homeMoneyline || fixture.consensusOdds?.homeMoneyline;
   const realAwayOdds = fixture.externalOdds?.awayMoneyline || fixture.consensusOdds?.awayMoneyline;
-  const realSpread = fixture.externalOdds?.spreadPoint ?? (typeof fixture.consensusOdds?.spread === "number" ? fixture.consensusOdds.spread : void 0);
-  const realSpreadOdds = fixture.externalOdds?.homeSpreadOdds || 1.91;
-  const realTotal = fixture.externalOdds?.totalPoint ?? (typeof fixture.consensusOdds?.total === "number" ? fixture.consensusOdds.total : void 0);
-  const realOverOdds = fixture.externalOdds?.overOdds || fixture.consensusOdds?.overOdds || 1.91;
-  const realUnderOdds = fixture.externalOdds?.underOdds || fixture.consensusOdds?.underOdds || 1.91;
+  const realSpread = fixture.externalOdds?.spreadPoint ?? parseMarketLine(fixture.consensusOdds?.spread);
+  const realTotal = fixture.externalOdds?.totalPoint ?? parseMarketLine(fixture.consensusOdds?.total);
+  const realOverOdds = fixture.externalOdds?.overOdds || fixture.consensusOdds?.overOdds;
+  const realUnderOdds = fixture.externalOdds?.underOdds || fixture.consensusOdds?.underOdds;
   const hasValidTwoWayOdds = Boolean(
     typeof realHomeOdds === "number" && typeof realAwayOdds === "number" && isFinite(realHomeOdds) && isFinite(realAwayOdds) && realHomeOdds >= 1.03 && realHomeOdds <= 25 && realAwayOdds >= 1.03 && realAwayOdds <= 25 && 1 / realHomeOdds + 1 / realAwayOdds >= 0.98 && 1 / realHomeOdds + 1 / realAwayOdds <= 1.2
   );
@@ -6609,6 +6973,8 @@ function calculateNBAAnalysis(fixture) {
     { key: "Q3", label: "3er Cuarto (3Q)", weight: 0.252, elapsed: minutesRemaining <= qMins },
     { key: "Q4", label: "4to Cuarto (4Q)", weight: 0.248, elapsed: minutesRemaining === 0 }
   ];
+  const gameTotalSd = isFibaLeague ? 11.5 : 13.5;
+  const periodOverProb = (projectedTotal, line, gameShare) => Math.round(normalCDF((projectedTotal - line) / (gameTotalSd * Math.sqrt(gameShare))) * 1e3) / 10;
   const quarterProjections = quarterWeights.map((qw, idx) => {
     const qHome = Math.round(preMatchHomeScore * qw.weight * 10) / 10;
     const qAway = Math.round(preMatchAwayScore * qw.weight * 10) / 10;
@@ -6616,6 +6982,7 @@ function calculateNBAAnalysis(fixture) {
     const qSpread = Math.round(-(qHome - qAway) * 2) / 2;
     const minQFloor = isNcaaWomen ? 26.5 : isNcaaMen ? 29.5 : isFibaLeague ? 32.5 : 43.5;
     const qOverLine = Math.max(minQFloor, Math.floor(qTotal - 2.5) + 0.5);
+    const qOverProb = periodOverProb(qTotal, qOverLine, 0.25);
     let status = "PENDING";
     let actualHome;
     let actualAway;
@@ -6665,8 +7032,8 @@ function calculateNBAAnalysis(fixture) {
       favorite: qHome >= qAway ? homeTeam.shortName : awayTeam.shortName,
       spread: qSpread,
       overLine: qOverLine,
-      overProb: 64,
-      underProb: 36,
+      overProb: qOverProb,
+      underProb: Math.round((100 - qOverProb) * 10) / 10,
       status,
       actualHome,
       actualAway
@@ -6684,6 +7051,8 @@ function calculateNBAAnalysis(fixture) {
   const actual1HHome = has1HActuals ? q1ActualH + (q2ActualH ?? 0) : void 0;
   const actual1HAway = has1HActuals ? q1ActualA + (q2ActualA ?? 0) : void 0;
   const firstHalfStatus = q1Status === "FINAL" && q2Status === "FINAL" || isFinished ? "FINAL" : q1Status !== "PENDING" || q2Status !== "PENDING" || isLive ? "IN_PLAY" : "PENDING";
+  const firstHalfLine = Math.max(isFibaLeague ? 69.5 : 88.5, Math.floor(firstHalfHome + firstHalfAway - 4.5) + 0.5);
+  const firstHalfOverProb = periodOverProb(firstHalfHome + firstHalfAway, firstHalfLine, 0.5);
   quarterProjections.push({
     quarter: "1H",
     label: "1ra Mitad (1H)",
@@ -6692,9 +7061,9 @@ function calculateNBAAnalysis(fixture) {
     projectedTotal: Math.round((firstHalfHome + firstHalfAway) * 10) / 10,
     favorite: firstHalfHome >= firstHalfAway ? homeTeam.shortName : awayTeam.shortName,
     spread: Math.round(-(firstHalfHome - firstHalfAway) * 2) / 2,
-    overLine: Math.max(isFibaLeague ? 69.5 : 88.5, Math.floor(firstHalfHome + firstHalfAway - 4.5) + 0.5),
-    overProb: 65.2,
-    underProb: 34.8,
+    overLine: firstHalfLine,
+    overProb: firstHalfOverProb,
+    underProb: Math.round((100 - firstHalfOverProb) * 10) / 10,
     status: firstHalfStatus,
     actualHome: actual1HHome,
     actualAway: actual1HAway
@@ -6719,7 +7088,7 @@ function calculateNBAAnalysis(fixture) {
       derbyOrRivalry: false
     });
     const overPtsProb = Math.round(bayesPts.posteriorProbability * 10) / 10;
-    const lambda3pm = Math.max(0.8, player.season3pm * basePaceRatio * (opponentTeam.threePointAttemptRate > 0.4 ? 1.06 : 0.96));
+    const lambda3pm = Math.max(0.05, player.season3pm * basePaceRatio * (opponentTeam.threePointAttemptRate > 0.4 ? 1.06 : 0.96));
     const threePointersLine = Math.max(0.5, Math.floor(lambda3pm) + 0.5);
     const raw3pmProb = poissonOver(lambda3pm, threePointersLine);
     const bayes3pm = evaluateBayesianCredibility({
@@ -6731,10 +7100,12 @@ function calculateNBAAnalysis(fixture) {
     const under3pmProb = Math.round((100 - over3pmProb) * 10) / 10;
     const isGuard = player.position === "PG" || player.position === "SG";
     const isBig = player.position === "PF" || player.position === "C";
-    const baseAst = isGuard ? 6.2 : isBig ? 2.8 : 4.2;
-    const baseReb = isBig ? 8.6 : isGuard ? 4.1 : 6.2;
-    const astLine = Math.floor(baseAst) + 0.5;
-    const rebLine = Math.floor(baseReb) + 0.5;
+    const hasAstAverage = player.seasonApg > 0;
+    const hasRebAverage = player.seasonRpg > 0;
+    const baseAst = hasAstAverage ? player.seasonApg * basePaceRatio : isGuard ? 6.2 : isBig ? 2.8 : 4.2;
+    const baseReb = hasRebAverage ? player.seasonRpg * basePaceRatio : isBig ? 8.6 : isGuard ? 4.1 : 6.2;
+    const astLine = Math.max(0.5, Math.floor(baseAst) - 0.5);
+    const rebLine = Math.max(0.5, Math.floor(baseReb) - 0.5);
     const praLine = Math.floor(projPoints + baseAst + baseReb) - 0.5;
     const zPra = (projPoints + baseAst + baseReb - praLine) / 4.5;
     const rawPraProb = logisticSigmoid(zPra) * 100;
@@ -6743,29 +7114,9 @@ function calculateNBAAnalysis(fixture) {
       category: "SHOTS",
       derbyOrRivalry: false
     });
-    const overAstProb = 60.5;
-    const overRebProb = 58;
-    const overPraProb = Math.round(bayesPra.posteriorProbability * 10) / 10;
-    let liveCurrentPoints;
-    let liveCurrent3pm;
-    let liveCurrentAst;
-    let liveCurrentReb;
-    let liveCurrentPra;
-    if ((isLive || isFinished) && fixture.currentScore) {
-      const teamActualScore = isHomePlayer ? fixture.currentScore.home : fixture.currentScore.away;
-      const teamBaseScore = isHomePlayer ? preMatchHomeScore : preMatchAwayScore;
-      const scoreRatio = Math.max(0.15, teamActualScore / Math.max(85, teamBaseScore));
-      const nameSeed = (player.name.charCodeAt(0) || 65) + (player.name.charCodeAt(player.name.length - 1) || 70) + pIdx * 7;
-      const perfMultiplier = nameSeed % 3 === 0 ? 1.16 : nameSeed % 3 === 1 ? 0.86 : 1.05;
-      const threeMultiplier = nameSeed % 2 === 0 ? 1.25 : 0.78;
-      const astMultiplier = (nameSeed + 1) % 3 === 0 ? 1.22 : 0.85;
-      const rebMultiplier = (nameSeed + 2) % 3 === 0 ? 1.2 : 0.88;
-      liveCurrentPoints = Math.max(0, Math.round(projPoints * scoreRatio * perfMultiplier));
-      liveCurrent3pm = Math.max(0, Math.round(lambda3pm * scoreRatio * threeMultiplier));
-      liveCurrentAst = Math.max(0, Math.round(baseAst * scoreRatio * astMultiplier));
-      liveCurrentReb = Math.max(0, Math.round(baseReb * scoreRatio * rebMultiplier));
-      liveCurrentPra = liveCurrentPoints + liveCurrentAst + liveCurrentReb;
-    }
+    const overAstProb = hasAstAverage ? poissonOver(baseAst, astLine) : void 0;
+    const overRebProb = hasRebAverage ? poissonOver(baseReb, rebLine) : void 0;
+    const overPraProb = hasAstAverage && hasRebAverage ? Math.round(bayesPra.posteriorProbability * 10) / 10 : void 0;
     return {
       ...player,
       projectedPoints: projPoints,
@@ -6781,12 +7132,7 @@ function calculateNBAAnalysis(fixture) {
       rebLine,
       overRebProb,
       praLine,
-      overPraProb,
-      liveCurrentPoints,
-      liveCurrent3pm,
-      liveCurrentAst,
-      liveCurrentReb,
-      liveCurrentPra
+      overPraProb
     };
   });
   const home3PA = basePace * (homeTeam.threePointAttemptRate || 0.4);
@@ -6818,10 +7164,14 @@ function calculateNBAAnalysis(fixture) {
   const keyMatchup = `Emparejamiento estelar: ${starHome} (${homeTeam.shortName}) vs ${starAway} (${awayTeam.shortName}).`;
   const fairOddsHome = Math.max(1.05, Math.min(12, Math.round(100 / Math.max(8, pHomeWin) * 100) / 100));
   const fairOddsAway = Math.max(1.05, Math.min(12, Math.round(100 / Math.max(8, pAwayWin) * 100) / 100));
-  const bookmakerHomeOdds = hasValidTwoWayOdds && realHomeOdds ? realHomeOdds : Math.round(fairOddsHome * 0.96 * 100) / 100;
-  const bookmakerAwayOdds = hasValidTwoWayOdds && realAwayOdds ? realAwayOdds : Math.round(fairOddsAway * 0.96 * 100) / 100;
+  const bookmakerHomeOdds = hasValidTwoWayOdds && realHomeOdds ? realHomeOdds : fairOddsHome;
+  const bookmakerAwayOdds = hasValidTwoWayOdds && realAwayOdds ? realAwayOdds : fairOddsAway;
   const bookmakerSpread = realSpread !== void 0 ? realSpread : fairSpread;
   const bookmakerTotal = realTotal !== void 0 ? realTotal : fairTotalLine;
+  const spreadPick = resolveSpreadPick(bookmakerSpread, preMatchDiff);
+  const realSpreadOdds = spreadPick.pickHome ? fixture.externalOdds?.homeSpreadOdds : fixture.externalOdds?.awaySpreadOdds;
+  const hasRealSpreadOdds = realSpread !== void 0 && isRealOdd(realSpreadOdds);
+  const hasRealTotalOdds = realTotal !== void 0 && isRealOdd(realOverOdds) && isRealOdd(realUnderOdds);
   const homeEV = (pHomeWin / 100 * (bookmakerHomeOdds - 1) - (1 - pHomeWin / 100)) * 100;
   const awayEV = (pAwayWin / 100 * (bookmakerAwayOdds - 1) - (1 - pAwayWin / 100)) * 100;
   let valueBetDetected = false;
@@ -6829,12 +7179,12 @@ function calculateNBAAnalysis(fixture) {
   let valueEdgePercent;
   let valueExplanation;
   const bookmakerName = fixture.externalOdds?.bookmaker || fixture.consensusOdds?.provider || "Casas de Apuestas";
-  if (!marketDivergenceWarning && homeEV >= 2.5 && homeEV <= 15 && pHomeWin >= 45 && bookmakerHomeOdds <= 2.85) {
+  if (hasValidTwoWayOdds && !marketDivergenceWarning && homeEV >= 2.5 && homeEV <= 15 && pHomeWin >= 45 && bookmakerHomeOdds <= 2.85) {
     valueBetDetected = true;
     valueSide = "HOME";
     valueEdgePercent = Math.round(homeEV * 10) / 10;
     valueExplanation = `Ventaja +EV en ${homeTeam.shortName} (@${bookmakerHomeOdds.toFixed(2)} en ${bookmakerName}): Probabilidad del modelo (${pHomeWin}%) supera la cuota de mercado.`;
-  } else if (!marketDivergenceWarning && awayEV >= 2.5 && awayEV <= 15 && pAwayWin >= 42 && bookmakerAwayOdds <= 2.85) {
+  } else if (hasValidTwoWayOdds && !marketDivergenceWarning && awayEV >= 2.5 && awayEV <= 15 && pAwayWin >= 42 && bookmakerAwayOdds <= 2.85) {
     valueBetDetected = true;
     valueSide = "AWAY";
     valueEdgePercent = Math.round(awayEV * 10) / 10;
@@ -6866,10 +7216,13 @@ function calculateNBAAnalysis(fixture) {
       bookmakerHomeOdds,
       bookmakerAwayOdds,
       bookmakerSpread,
-      bookmakerSpreadOdds: realSpreadOdds,
+      bookmakerSpreadOdds: priceSelection(spreadPick.probability, hasRealSpreadOdds ? realSpreadOdds : void 0).odd,
       bookmakerTotal,
-      bookmakerOverOdds: realOverOdds,
-      bookmakerUnderOdds: realUnderOdds,
+      bookmakerOverOdds: priceSelection(overTotalProb, hasRealTotalOdds ? realOverOdds : void 0).odd,
+      bookmakerUnderOdds: priceSelection(underTotalProb, hasRealTotalOdds ? realUnderOdds : void 0).odd,
+      hasRealOdds: hasValidTwoWayOdds,
+      hasRealSpreadOdds,
+      hasRealTotalOdds,
       valueBetDetected,
       valueSide,
       valueEdgePercent,
@@ -6896,13 +7249,13 @@ function extractNBABettingMarketSuggestions(fixture, analysis) {
   const isFibaLeague = Boolean(fixture.league?.id && fixture.league.id !== "nba");
   const sigma = isFibaLeague ? 11.5 : 13.5;
   const suggestions = [];
-  const addCandidate = (category, label, probRaw, edgeBoost = 0.05) => {
+  const addCandidate = (category, label, probRaw, realOdd) => {
     if (probRaw < 0.5 || probRaw > 0.95) return;
     const impliedProb = Number(probRaw.toFixed(3));
-    const fairOdd = 1 / impliedProb;
-    const odds = Number(Math.max(1.3, Number((fairOdd * (1 + edgeBoost)).toFixed(2))));
-    const expectedValue = Number((impliedProb * odds - 1).toFixed(3));
-    if (odds >= 1.3 && expectedValue > 0) {
+    const price = priceSelection(impliedProb * 100, realOdd);
+    const odds = price.odd;
+    const expectedValue = Number((price.valueEdgePct / 100).toFixed(3));
+    if (odds >= 1.18 && expectedValue >= -0.02) {
       suggestions.push({
         fixtureId: fixture.id,
         espnEventId: fixture.espnEventId || normalizeMatchId(fixture.id),
@@ -6919,20 +7272,20 @@ function extractNBABettingMarketSuggestions(fixture, analysis) {
     }
   };
   const rawPreMatchTotal = nbaAnalysis.preMatchTotalPoints ?? nbaAnalysis.projectedTotalPoints;
-  const extTotal = fixture.externalOdds?.totalPoint ?? (typeof fixture.consensusOdds?.total === "number" ? fixture.consensusOdds.total : void 0);
+  const extTotal = fixture.externalOdds?.totalPoint ?? parseMarketLine(fixture.consensusOdds?.total);
   const preMatchTotal = typeof extTotal === "number" && isFinite(extTotal) && extTotal >= 110 && extTotal <= 270 ? Math.round((rawPreMatchTotal * 0.5 + extTotal * 0.5) * 10) / 10 : rawPreMatchTotal;
   const safeOverLine = Math.floor(preMatchTotal - 12.5) + 0.5;
   const zOver = (safeOverLine - preMatchTotal) / sigma;
   const pOver = Math.max(0.01, Math.min(0.96, 1 - normalCDF(zOver)));
   if (pOver >= 0.78) {
-    addCandidate("NBA_TOTAL_POINTS" /* NBA_TOTAL_POINTS */, `M\xE1s de ${safeOverLine} Puntos Totales`, pOver, 0.045);
+    addCandidate("NBA_TOTAL_POINTS" /* NBA_TOTAL_POINTS */, `M\xE1s de ${safeOverLine} Puntos Totales`, pOver);
   }
   if (nbaAnalysis.expectedPace <= 100.5) {
     const safeUnderLine = Math.floor(preMatchTotal + 13.5) + 0.5;
     const zUnder = (safeUnderLine - preMatchTotal) / sigma;
     const pUnder = Math.max(0.01, Math.min(0.96, normalCDF(zUnder)));
     if (pUnder >= 0.78) {
-      addCandidate("NBA_TOTAL_POINTS" /* NBA_TOTAL_POINTS */, `Menos de ${safeUnderLine} Puntos Totales`, pUnder, 0.045);
+      addCandidate("NBA_TOTAL_POINTS" /* NBA_TOTAL_POINTS */, `Menos de ${safeUnderLine} Puntos Totales`, pUnder);
     }
   }
   const hasHomeStarOut = (fixture.officialInjuries || []).some(
@@ -6940,14 +7293,14 @@ function extractNBABettingMarketSuggestions(fixture, analysis) {
   );
   if (!hasHomeStarOut && nbaAnalysis.pHomeWin >= 68) {
     const pHome = nbaAnalysis.pHomeWin / 100;
-    addCandidate("NBA_MONEYLINE" /* NBA_MONEYLINE */, `Gana ${homeName} (ML)`, pHome, 0.045);
+    addCandidate("NBA_MONEYLINE" /* NBA_MONEYLINE */, `Gana ${homeName} (ML)`, pHome, nbaAnalysis.marketOdds?.hasRealOdds ? nbaAnalysis.marketOdds.bookmakerHomeOdds : void 0);
   } else if (nbaAnalysis.pAwayWin >= 68) {
     const hasAwayStarOut = (fixture.officialInjuries || []).some(
       (inj) => inj.teamName?.toLowerCase().includes(fixture.awayTeam.name.toLowerCase()) && inj.status === "Out"
     );
     if (!hasAwayStarOut) {
       const pAway = nbaAnalysis.pAwayWin / 100;
-      addCandidate("NBA_MONEYLINE" /* NBA_MONEYLINE */, `Gana ${awayName} (ML)`, pAway, 0.045);
+      addCandidate("NBA_MONEYLINE" /* NBA_MONEYLINE */, `Gana ${awayName} (ML)`, pAway, nbaAnalysis.marketOdds?.hasRealOdds ? nbaAnalysis.marketOdds.bookmakerAwayOdds : void 0);
     }
   }
   const isTrueNBA = fixture.league?.id === "nba" || (fixture.league?.name || "").toLowerCase() === "nba";
@@ -6963,7 +7316,7 @@ function extractNBABettingMarketSuggestions(fixture, analysis) {
         const line3pm = Math.floor(player.threePm - 0.5) + 0.5;
         const probOver = poissonOver(player.threePm, line3pm) / 100;
         if (probOver >= 0.74) {
-          addCandidate("NBA_PLAYER_THREES" /* NBA_PLAYER_THREES */, `${player.name}: M\xE1s de ${line3pm} Triples`, probOver, 0.05);
+          addCandidate("NBA_PLAYER_THREES" /* NBA_PLAYER_THREES */, `${player.name}: M\xE1s de ${line3pm} Triples`, probOver);
           added3pm = true;
         }
       }
@@ -6972,7 +7325,7 @@ function extractNBABettingMarketSuggestions(fixture, analysis) {
         const zPts = (safePtsLine - player.ppg) / 5.2;
         const probPts = Math.max(0.01, Math.min(0.96, 1 - normalCDF(zPts)));
         if (probPts >= 0.74) {
-          addCandidate("NBA_PLAYER_POINTS" /* NBA_PLAYER_POINTS */, `${player.name}: M\xE1s de ${safePtsLine} Puntos`, probPts, 0.05);
+          addCandidate("NBA_PLAYER_POINTS" /* NBA_PLAYER_POINTS */, `${player.name}: M\xE1s de ${safePtsLine} Puntos`, probPts);
           addedPts = true;
         }
       }
@@ -6998,7 +7351,7 @@ function generateGMetricsNBABankerPicks(nbaFixtures) {
     const isFiba = Boolean(fixture.league?.id && fixture.league.id !== "nba");
     const sigma = isFiba ? 11.5 : 13.5;
     const rawPreMatchTotal = analysis.preMatchTotalPoints ?? analysis.projectedTotalPoints;
-    const marketTotal = fixture.externalOdds?.totalPoint ?? (typeof fixture.consensusOdds?.total === "number" ? fixture.consensusOdds.total : void 0);
+    const marketTotal = fixture.externalOdds?.totalPoint ?? parseMarketLine(fixture.consensusOdds?.total);
     const preMatchTotal = typeof marketTotal === "number" && isFinite(marketTotal) && marketTotal >= 110 && marketTotal <= 270 ? Math.round((rawPreMatchTotal * 0.5 + marketTotal * 0.5) * 10) / 10 : rawPreMatchTotal;
     if (analysis.expectedPace <= 100.5) {
       const safeUnderLine = Math.floor(preMatchTotal + 13.5) + 0.5;
@@ -7006,9 +7359,7 @@ function generateGMetricsNBABankerPicks(nbaFixtures) {
       const pUnder = Math.max(0.01, Math.min(0.96, normalCDF(zUnder)));
       const probUnderPct = Number((pUnder * 100).toFixed(1));
       if (probUnderPct >= 80) {
-        const fairMinOdd = Number((1 / pUnder).toFixed(2));
-        const estimatedBookieOdd = Number(Math.max(1.26, Math.min(1.48, fairMinOdd * 1.06)).toFixed(2));
-        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+        const price = priceSelection(probUnderPct);
         results.push({
           id: `${fixture.id}_nba_banker_under`,
           fixtureId: fixture.id,
@@ -7025,10 +7376,11 @@ function generateGMetricsNBABankerPicks(nbaFixtures) {
           categoryLabel: "Puntos Totales (Under Seguro)",
           betType: "BANKER",
           probability: probUnderPct,
-          fairMinOdd,
-          estimatedBookieOdd,
-          valueEdgePct,
-          recommendedKellyStakePct: 4.5,
+          fairMinOdd: price.fairMinOdd,
+          estimatedBookieOdd: price.odd,
+          hasRealOdds: price.hasRealOdds,
+          valueEdgePct: price.valueEdgePct,
+          recommendedKellyStakePct: price.kellyStakePct,
           reasoning: `Colch\xF3n preventivo de +13.5 pts sobre el total anclado (${preMatchTotal} pts) en duelo de posesiones pausadas (${analysis.expectedPace} pace).`,
           tacticalFactor: "Control riguroso de posesi\xF3n y baja frecuencia de triples en transici\xF3n"
         });
@@ -7039,9 +7391,7 @@ function generateGMetricsNBABankerPicks(nbaFixtures) {
       const pOver = Math.max(0.01, Math.min(0.96, 1 - normalCDF(zOver)));
       const probOverPct = Number((pOver * 100).toFixed(1));
       if (probOverPct >= 80) {
-        const fairMinOdd = Number((1 / pOver).toFixed(2));
-        const estimatedBookieOdd = Number(Math.max(1.26, Math.min(1.48, fairMinOdd * 1.06)).toFixed(2));
-        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+        const price = priceSelection(probOverPct);
         results.push({
           id: `${fixture.id}_nba_banker_over`,
           fixtureId: fixture.id,
@@ -7058,10 +7408,11 @@ function generateGMetricsNBABankerPicks(nbaFixtures) {
           categoryLabel: "Puntos Totales (Over Seguro)",
           betType: "BANKER",
           probability: probOverPct,
-          fairMinOdd,
-          estimatedBookieOdd,
-          valueEdgePct,
-          recommendedKellyStakePct: 4.5,
+          fairMinOdd: price.fairMinOdd,
+          estimatedBookieOdd: price.odd,
+          hasRealOdds: price.hasRealOdds,
+          valueEdgePct: price.valueEdgePct,
+          recommendedKellyStakePct: price.kellyStakePct,
           reasoning: `L\xEDnea con coj\xEDn el\xE1stico (-12.5 pts respecto al total anclado de ${preMatchTotal} pts) en duelo de ritmo r\xE1pido (${analysis.expectedPace} pace).`,
           tacticalFactor: `Ritmo proyectado (${analysis.expectedPace} posesiones) y anclaje de mercado`
         });
@@ -7078,12 +7429,10 @@ function generateGMetricsNBABankerPicks(nbaFixtures) {
     const realHomeMl = fixture.externalOdds?.homeMoneyline || fixture.consensusOdds?.homeMoneyline;
     const realAwayMl = fixture.externalOdds?.awayMoneyline || fixture.consensusOdds?.awayMoneyline;
     let emittedMlSide = null;
-    if (!hasHomeStarOut && analysis.pHomeWin >= 72 && (restAdvantage || netDiff >= 3.5)) {
-      const pHome = analysis.pHomeWin / 100;
+    const isFairlyPriced = (prob, realOdd) => priceSelection(prob, realOdd).valueEdgePct >= -2;
+    if (!hasHomeStarOut && analysis.pHomeWin >= 72 && (restAdvantage || netDiff >= 3.5) && isFairlyPriced(analysis.pHomeWin, realHomeMl)) {
       const prob = Number(analysis.pHomeWin.toFixed(1));
-      const fairMinOdd = Number((1 / pHome).toFixed(2));
-      const estimatedBookieOdd = typeof realHomeMl === "number" && realHomeMl >= 1.15 ? realHomeMl : Number(Math.max(1.26, Math.min(1.52, fairMinOdd * 1.05)).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob, realHomeMl);
       emittedMlSide = "HOME";
       results.push({
         id: `${fixture.id}_nba_banker_ml_home`,
@@ -7101,19 +7450,17 @@ function generateGMetricsNBABankerPicks(nbaFixtures) {
         categoryLabel: "Ganador Directo (Moneyline)",
         betType: "BANKER",
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 5,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `Solidez de local\xEDa con ${prob}% de probabilidad anclada al mercado, descanso (${fixture.homeTeam.restDays} vs ${fixture.awayTeam.restDays} d\xEDas) y sin bajas estelares.`,
         tacticalFactor: "Superioridad neta en rating ofensivo/defensivo y ventaja de descanso"
       });
-    } else if (!hasAwayStarOut && analysis.pAwayWin >= 72 && netDiff <= -4) {
-      const pAway = analysis.pAwayWin / 100;
+    } else if (!hasAwayStarOut && analysis.pAwayWin >= 72 && netDiff <= -4 && isFairlyPriced(analysis.pAwayWin, realAwayMl)) {
       const prob = Number(analysis.pAwayWin.toFixed(1));
-      const fairMinOdd = Number((1 / pAway).toFixed(2));
-      const estimatedBookieOdd = typeof realAwayMl === "number" && realAwayMl >= 1.15 ? realAwayMl : Number(Math.max(1.26, Math.min(1.52, fairMinOdd * 1.05)).toFixed(2));
-      const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+      const price = priceSelection(prob, realAwayMl);
       emittedMlSide = "AWAY";
       results.push({
         id: `${fixture.id}_nba_banker_ml_away`,
@@ -7131,10 +7478,11 @@ function generateGMetricsNBABankerPicks(nbaFixtures) {
         categoryLabel: "Ganador Directo (Moneyline)",
         betType: "BANKER",
         probability: prob,
-        fairMinOdd,
-        estimatedBookieOdd,
-        valueEdgePct,
-        recommendedKellyStakePct: 4.5,
+        fairMinOdd: price.fairMinOdd,
+        estimatedBookieOdd: price.odd,
+        hasRealOdds: price.hasRealOdds,
+        valueEdgePct: price.valueEdgePct,
+        recommendedKellyStakePct: price.kellyStakePct,
         reasoning: `Dominio visitante proyectado (${prob}% anclado al mercado) con ventaja estructural de Net Rating y plantilla sana.`,
         tacticalFactor: "Superioridad estructural visitante confirmada por cuotas reales"
       });
@@ -7142,9 +7490,8 @@ function generateGMetricsNBABankerPicks(nbaFixtures) {
     if (!isFiba && !analysis.marketOdds?.marketDivergenceWarning) {
       if (emittedMlSide !== "HOME" && !hasHomeStarOut && typeof realHomeMl === "number" && Number.isFinite(realHomeMl) && realHomeMl >= 1.45 && realHomeMl <= 2.65 && analysis.pHomeWin >= 52) {
         const prob = Number(analysis.pHomeWin.toFixed(1));
-        const fairMinOdd = Number((100 / prob).toFixed(2));
-        const estimatedBookieOdd = Number(realHomeMl.toFixed(2));
-        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+        const price = priceSelection(prob, realHomeMl);
+        const { odd: estimatedBookieOdd, valueEdgePct } = price;
         if (valueEdgePct >= 3 && valueEdgePct <= 15) {
           results.push({
             id: `${fixture.id}_nba_hv_ml_home`,
@@ -7162,10 +7509,11 @@ function generateGMetricsNBABankerPicks(nbaFixtures) {
             categoryLabel: "Ganador Directo NBA (+EV Real)",
             betType: "HIGH_VALUE",
             probability: prob,
-            fairMinOdd,
-            estimatedBookieOdd,
-            valueEdgePct,
-            recommendedKellyStakePct: 2.5,
+            fairMinOdd: price.fairMinOdd,
+            estimatedBookieOdd: price.odd,
+            hasRealOdds: price.hasRealOdds,
+            valueEdgePct: price.valueEdgePct,
+            recommendedKellyStakePct: price.kellyStakePct,
             reasoning: `Ventaja +EV real (+${valueEdgePct}%) sobre cuota de mercado @${estimatedBookieOdd.toFixed(2)}: probabilidad anclada ${prob}% vs impl\xEDcita ${(100 / estimatedBookieOdd).toFixed(1)}%.`,
             tacticalFactor: "Desajuste verificado en Moneyline NBA con plantilla sana"
           });
@@ -7173,9 +7521,8 @@ function generateGMetricsNBABankerPicks(nbaFixtures) {
       }
       if (emittedMlSide !== "AWAY" && !hasAwayStarOut && typeof realAwayMl === "number" && Number.isFinite(realAwayMl) && realAwayMl >= 1.45 && realAwayMl <= 2.65 && analysis.pAwayWin >= 50) {
         const prob = Number(analysis.pAwayWin.toFixed(1));
-        const fairMinOdd = Number((100 / prob).toFixed(2));
-        const estimatedBookieOdd = Number(realAwayMl.toFixed(2));
-        const valueEdgePct = Number(((estimatedBookieOdd / fairMinOdd - 1) * 100).toFixed(1));
+        const price = priceSelection(prob, realAwayMl);
+        const { odd: estimatedBookieOdd, valueEdgePct } = price;
         if (valueEdgePct >= 3 && valueEdgePct <= 15) {
           results.push({
             id: `${fixture.id}_nba_hv_ml_away`,
@@ -7193,10 +7540,11 @@ function generateGMetricsNBABankerPicks(nbaFixtures) {
             categoryLabel: "Ganador Directo NBA (+EV Real)",
             betType: "HIGH_VALUE",
             probability: prob,
-            fairMinOdd,
-            estimatedBookieOdd,
-            valueEdgePct,
-            recommendedKellyStakePct: 2.5,
+            fairMinOdd: price.fairMinOdd,
+            estimatedBookieOdd: price.odd,
+            hasRealOdds: price.hasRealOdds,
+            valueEdgePct: price.valueEdgePct,
+            recommendedKellyStakePct: price.kellyStakePct,
             reasoning: `Ventaja +EV real (+${valueEdgePct}%) en visitante sobre cuota @${estimatedBookieOdd.toFixed(2)}: probabilidad anclada ${prob}% vs impl\xEDcita ${(100 / estimatedBookieOdd).toFixed(1)}%.`,
             tacticalFactor: "Superioridad visitante NBA infravalorada por el mercado"
           });
@@ -7265,60 +7613,10 @@ function calculateMatchAnalysis(fixture) {
   lambdaHome = Math.max(0.35, Math.round(lambdaHome * 100) / 100);
   lambdaAway = Math.max(0.28, Math.round(lambdaAway * 100) / 100);
   const totalXG = Math.round((lambdaHome + lambdaAway) * 100) / 100;
-  const maxGoals = 6;
-  const rawMatrix = [];
-  let matrixSum = 0;
-  for (let x = 0; x <= maxGoals; x++) {
-    rawMatrix[x] = [];
-    for (let y = 0; y <= maxGoals; y++) {
-      const pX = poissonPmf(x, lambdaHome);
-      const pY = poissonPmf(y, lambdaAway);
-      const tau = dixonColesTau(x, y, lambdaHome, lambdaAway, -0.11);
-      const prob = pX * pY * tau;
-      rawMatrix[x][y] = prob;
-      matrixSum += prob;
-    }
-  }
-  if (matrixSum <= 0) matrixSum = 1;
-  const scoreMatrix = [];
-  let pHomeWin = 0;
-  let pDraw = 0;
-  let pAwayWin = 0;
-  let bttsYesProb = 0;
-  let over15Prob = 0;
-  let over25Prob = 0;
-  let over35Prob = 0;
-  let closeMatchProb = 0;
-  let wideWinProb = 0;
-  const scoreRankList = [];
-  for (let x = 0; x <= maxGoals; x++) {
-    scoreMatrix[x] = [];
-    for (let y = 0; y <= maxGoals; y++) {
-      const normalizedProb = rawMatrix[x][y] / matrixSum * 100;
-      scoreMatrix[x][y] = Math.round(normalizedProb * 100) / 100;
-      if (x > y) pHomeWin += normalizedProb;
-      else if (x === y) pDraw += normalizedProb;
-      else pAwayWin += normalizedProb;
-      if (x >= 1 && y >= 1) bttsYesProb += normalizedProb;
-      if (x + y > 1.5) over15Prob += normalizedProb;
-      if (x + y > 2.5) over25Prob += normalizedProb;
-      if (x + y > 3.5) over35Prob += normalizedProb;
-      if (Math.abs(x - y) <= 1) closeMatchProb += normalizedProb;
-      if (Math.abs(x - y) >= 2) wideWinProb += normalizedProb;
-      scoreRankList.push({
-        score: `${x}-${y}`,
-        home: x,
-        away: y,
-        probability: Math.round(normalizedProb * 10) / 10
-      });
-    }
-  }
-  const dcHomeWin = pHomeWin;
-  const dcDraw = pDraw;
-  const dcAwayWin = pAwayWin;
-  pHomeWin = Math.round((0.7 * dcHomeWin + 0.3 * eloBt.eloHomeWinProb) * 10) / 10;
-  pDraw = Math.round((0.7 * dcDraw + 0.3 * eloBt.eloDrawProb) * 10) / 10;
-  pAwayWin = Math.round((0.7 * dcAwayWin + 0.3 * eloBt.eloAwayWinProb) * 10) / 10;
+  const dcOutcome = outcomeProbabilities(buildScoreMatrix(lambdaHome, lambdaAway));
+  let pHomeWin = Math.round((70 * dcOutcome.home + 0.3 * eloBt.eloHomeWinProb) * 10) / 10;
+  let pDraw = Math.round((70 * dcOutcome.draw + 0.3 * eloBt.eloDrawProb) * 10) / 10;
+  let pAwayWin = Math.round((70 * dcOutcome.away + 0.3 * eloBt.eloAwayWinProb) * 10) / 10;
   const extHomeOdd = fixture.externalOdds?.homeOdds;
   const extDrawOdd = fixture.externalOdds?.drawOdds;
   const extAwayOdd = fixture.externalOdds?.awayOdds;
@@ -7344,6 +7642,33 @@ function calculateMatchAnalysis(fixture) {
   }
   const diff1x2 = 100 - (pHomeWin + pDraw + pAwayWin);
   pDraw = Math.max(1, Math.round((pDraw + diff1x2) * 10) / 10);
+  const reconciled = reconcileScoreModel(lambdaHome, lambdaAway, {
+    home: pHomeWin,
+    draw: pDraw,
+    away: pAwayWin
+  });
+  lambdaHome = Math.round(reconciled.lambdaHome * 100) / 100;
+  lambdaAway = Math.round((totalXG - lambdaHome) * 100) / 100;
+  let bttsYesProb = 0;
+  let over15Prob = 0;
+  let over25Prob = 0;
+  let over35Prob = 0;
+  let closeMatchProb = 0;
+  let wideWinProb = 0;
+  const scoreRankList = [];
+  const scoreMatrix = reconciled.matrix.map(
+    (row, x) => row.map((cell, y) => {
+      const pct = cell * 100;
+      if (x >= 1 && y >= 1) bttsYesProb += pct;
+      if (x + y > 1.5) over15Prob += pct;
+      if (x + y > 2.5) over25Prob += pct;
+      if (x + y > 3.5) over35Prob += pct;
+      if (Math.abs(x - y) <= 1) closeMatchProb += pct;
+      else wideWinProb += pct;
+      scoreRankList.push({ score: `${x}-${y}`, home: x, away: y, probability: Math.round(pct * 10) / 10 });
+      return Math.round(pct * 100) / 100;
+    })
+  );
   const fairOddsHome = pHomeWin > 0 ? Math.round(100 / pHomeWin * 100) / 100 : 99;
   const fairOddsDraw = pDraw > 0 ? Math.round(100 / pDraw * 100) / 100 : 99;
   const fairOddsAway = pAwayWin > 0 ? Math.round(100 / pAwayWin * 100) / 100 : 99;
@@ -7633,13 +7958,9 @@ function calculateMatchAnalysis(fixture) {
   };
   const closeMatchPercent = Math.round(closeMatchProb * 10) / 10;
   const wideWinPercent = Math.round(wideWinProb * 10) / 10;
-  const margin = 1.05;
-  const fallbackMarketHomeProb = Math.max(12, Math.min(82, pHomeWin));
-  const fallbackMarketAwayProb = Math.max(12, Math.min(82, pAwayWin));
-  const fallbackMarketDrawProb = Math.max(12, 100 - (fallbackMarketHomeProb + fallbackMarketAwayProb));
-  const bookmakerHomeOdds = hasRealSoccerOdds && extHomeOdd ? extHomeOdd : Math.round(margin / (fallbackMarketHomeProb / 100) * 100) / 100;
-  const bookmakerDrawOdds = hasRealSoccerOdds && extDrawOdd ? extDrawOdd : Math.round(margin / (fallbackMarketDrawProb / 100) * 100) / 100;
-  const bookmakerAwayOdds = hasRealSoccerOdds && extAwayOdd ? extAwayOdd : Math.round(margin / (fallbackMarketAwayProb / 100) * 100) / 100;
+  const bookmakerHomeOdds = hasRealSoccerOdds && extHomeOdd ? extHomeOdd : fairOddsHome;
+  const bookmakerDrawOdds = hasRealSoccerOdds && extDrawOdd ? extDrawOdd : fairOddsDraw;
+  const bookmakerAwayOdds = hasRealSoccerOdds && extAwayOdd ? extAwayOdd : fairOddsAway;
   const impliedHomeProb = Math.round(1 / bookmakerHomeOdds * 1e3) / 10;
   const impliedDrawProb = Math.round(1 / bookmakerDrawOdds * 1e3) / 10;
   const impliedAwayProb = Math.round(1 / bookmakerAwayOdds * 1e3) / 10;
@@ -7684,6 +8005,7 @@ function calculateMatchAnalysis(fixture) {
     impliedHomeProb,
     impliedDrawProb,
     impliedAwayProb,
+    hasRealOdds: hasRealSoccerOdds,
     valueBetDetected,
     valueSide,
     valueEdgePercent,
@@ -10875,8 +11197,8 @@ function convertESPNEventToNBAMatch(ev, dateStr) {
       const mlAwayRaw = rawOdds.moneyline?.away?.open?.odds ?? (useCloseFallback ? rawOdds.moneyline?.away?.close?.odds ?? rawOdds.awayTeamOdds?.moneyLine : void 0);
       const mlHome = americanToDecimal(mlHomeRaw);
       const mlAway = americanToDecimal(mlAwayRaw);
-      const spLine = useCloseFallback ? rawOdds.pointSpread?.home?.open?.line || rawOdds.pointSpread?.home?.close?.line || rawOdds.details || rawOdds.spread : rawOdds.pointSpread?.home?.open?.line;
-      const totLine = useCloseFallback ? rawOdds.total?.over?.open?.line || rawOdds.total?.over?.close?.line || rawOdds.overUnder : rawOdds.total?.over?.open?.line;
+      const spLine = useCloseFallback ? parseMarketLine(rawOdds.pointSpread?.home?.open?.line) ?? parseMarketLine(rawOdds.pointSpread?.home?.close?.line) ?? parseMarketLine(rawOdds.spread) : parseMarketLine(rawOdds.pointSpread?.home?.open?.line);
+      const totLine = useCloseFallback ? parseMarketLine(rawOdds.total?.over?.open?.line) ?? parseMarketLine(rawOdds.total?.over?.close?.line) ?? parseMarketLine(rawOdds.overUnder) : parseMarketLine(rawOdds.total?.over?.open?.line);
       const oOdds = americanToDecimal(
         rawOdds.total?.over?.open?.odds ?? (useCloseFallback ? rawOdds.total?.over?.close?.odds : void 0)
       );
@@ -10895,6 +11217,21 @@ function convertESPNEventToNBAMatch(ev, dateStr) {
         };
       }
     }
+    const liveBoard = status === "SCHEDULED" ? comp.odds?.[0] : void 0;
+    const currentOdds = liveBoard ? {
+      homeMoneyline: americanToDecimal(liveBoard.moneyline?.home?.close?.odds),
+      awayMoneyline: americanToDecimal(liveBoard.moneyline?.away?.close?.odds),
+      total: parseMarketLine(liveBoard.total?.over?.close?.line),
+      overOdds: americanToDecimal(liveBoard.total?.over?.close?.odds),
+      underOdds: americanToDecimal(liveBoard.total?.under?.close?.odds)
+    } : void 0;
+    const threesMade = (competitor) => {
+      const stat = competitor?.statistics?.find((st) => st?.name === "threePointFieldGoalsMade");
+      const value = parseInt(String(stat?.displayValue ?? ""), 10);
+      return Number.isFinite(value) ? value : void 0;
+    };
+    const homeThrees = status === "SCHEDULED" ? void 0 : threesMade(homeComp);
+    const awayThrees = status === "SCHEDULED" ? void 0 : threesMade(awayComp);
     return {
       id: `nba-espn-${ev.id}`,
       espnEventId: String(ev.id),
@@ -10922,11 +11259,9 @@ function convertESPNEventToNBAMatch(ev, dateStr) {
         name: comp.venue?.fullName || `${leagueMeta.name} Arena`,
         city: comp.venue?.address?.city || homeTeam.city
       },
-      h2h: {
-        totalMatches: homeTeam.wins + homeTeam.losses > 0 ? 5 : 0,
-        homeWins: homeTeam.wins >= awayTeam.wins ? 3 : 2,
-        awayWins: homeTeam.wins >= awayTeam.wins ? 2 : 3
-      },
+      currentOdds,
+      actualThrees: homeThrees !== void 0 && awayThrees !== void 0 ? { home: homeThrees, away: awayThrees } : void 0,
+      h2h: { totalMatches: 0, homeWins: 0, awayWins: 0 },
       preMatchLocked: Boolean(snap),
       preMatchSnapshot: snap ? {
         capturedAt: snap.capturedAt || Date.now(),
@@ -12165,7 +12500,7 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") 
         clockParsed.isPost ? 90 : elapsedMin || 45,
         clockParsed.isPost
       ) : void 0;
-      const americanToDecimal2 = (val) => {
+      const americanToDecimal3 = (val) => {
         const n = typeof val === "number" ? val : parseFloat(String(val ?? ""));
         if (!isFinite(n) || n === 0) return void 0;
         if (n >= 1.01 && n <= 35 && Math.abs(n) < 100) return Math.round(n * 100) / 100;
@@ -12173,9 +12508,9 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") 
         return Math.round((1 + 100 / Math.abs(n)) * 100) / 100;
       };
       const rawOddsObj = Array.isArray(comp?.odds) && comp.odds.length > 0 ? comp.odds[0] : null;
-      const parsedHomeOdds = americanToDecimal2(rawOddsObj?.homeTeamOdds?.moneyLine ?? rawOddsObj?.moneyline?.home?.close?.odds);
-      const parsedAwayOdds = americanToDecimal2(rawOddsObj?.awayTeamOdds?.moneyLine ?? rawOddsObj?.moneyline?.away?.close?.odds);
-      const parsedDrawOdds = americanToDecimal2(rawOddsObj?.drawOdds?.moneyLine ?? rawOddsObj?.moneyline?.draw?.close?.odds);
+      const parsedHomeOdds = americanToDecimal3(rawOddsObj?.homeTeamOdds?.moneyLine ?? rawOddsObj?.moneyline?.home?.close?.odds);
+      const parsedAwayOdds = americanToDecimal3(rawOddsObj?.awayTeamOdds?.moneyLine ?? rawOddsObj?.moneyline?.away?.close?.odds);
+      const parsedDrawOdds = americanToDecimal3(rawOddsObj?.drawOdds?.moneyLine ?? rawOddsObj?.moneyline?.draw?.close?.odds);
       const parsedOverUnder = typeof rawOddsObj?.overUnder === "number" && isFinite(rawOddsObj.overUnder) ? rawOddsObj.overUnder : void 0;
       const externalOdds = parsedHomeOdds && parsedAwayOdds ? {
         homeOdds: parsedHomeOdds,
@@ -13089,13 +13424,38 @@ app.post("/api/backtesting/predictions", dataRateLimitMiddleware, async (req, re
       market,
       predicted_probability: Number(prob.toFixed(4)),
       odds_at_pick: Number(odd.toFixed(2)),
-      odds_at_close: null,
-      actual_result: null,
-      has_real_odds: Boolean(item.has_real_odds)
+      has_real_odds: item.has_real_odds === true,
+      model_version: /^[\w.-]{1,32}$/.test(String(item.model_version || "")) ? String(item.model_version) : null
     };
   }).filter((r) => r !== null);
   const saved = await upsertModelPredictions(valid);
   return res.json({ success: true, saved });
+});
+async function captureSettledClosingOdds(deadlineMs) {
+  const queue = await fetchPredictionsWithoutClosing();
+  const result = await captureClosingOdds({
+    rows: queue.rows,
+    normalizeId: normalizeMatchId,
+    fetchJson: (url) => fetchWithStrictTimeout(url, { timeoutMs: 3e3 }),
+    save: saveMatchClosing,
+    deadlineMs
+  });
+  return { ...result, picksWithoutClosing: queue.total };
+}
+app.post("/api/admin/backtesting/closing-odds", async (req, res) => {
+  if (checkAuthLockout(req, res)) return;
+  if (!isValidAdminPin(extractAdminCredential(req), getAdminConfig())) {
+    await recordAuthFailure(req);
+    return res.status(403).json({ success: false, error: "No autorizado" });
+  }
+  clearAuthFailures(req);
+  try {
+    const result = await captureSettledClosingOdds(Date.now() + 6e3);
+    const { total: remaining } = await fetchPredictionsWithoutClosing(1);
+    return res.json({ success: true, ...result, remaining });
+  } catch {
+    return res.status(500).json({ success: false, error: "Error al consultar cuotas de cierre" });
+  }
 });
 app.get("/api/admin/backtesting/summary", async (req, res) => {
   if (checkAuthLockout(req, res)) return;
@@ -13110,12 +13470,18 @@ app.get("/api/admin/backtesting/summary", async (req, res) => {
     const limit = Math.min(500, Math.max(10, parseInt(String(req.query.limit || "100"), 10) || 100));
     const rawStatus = String(req.query.status || "settled").toLowerCase();
     const status = rawStatus === "pending" || rawStatus === "all" ? rawStatus : "settled";
-    const [predictions, counts] = await Promise.all([
+    const [predictions, counts, settled, closingQueue] = await Promise.all([
       fetchRecentModelPredictions(limit, status),
-      fetchModelPredictionCounts()
+      fetchModelPredictionCounts(),
+      fetchSettledPredictionsForReport(),
+      fetchPredictionsWithoutClosing(1)
     ]);
-    const brier = calculateBrierScore(predictions);
-    const clv = calculateCLV(predictions);
+    const versionOf = (row) => String(row.model_version || "anterior");
+    const versions = Array.from(new Set(settled.rows.map(versionOf))).sort().reverse();
+    const version = versions.includes(String(req.query.version)) ? String(req.query.version) : "all";
+    const report = buildBacktestReport(
+      version === "all" ? settled.rows : settled.rows.filter((row) => versionOf(row) === version)
+    );
     return res.json({
       success: true,
       total: counts.total,
@@ -13123,8 +13489,11 @@ app.get("/api/admin/backtesting/summary", async (req, res) => {
       pendingTotal: counts.pending,
       status,
       limit,
-      brier,
-      clv,
+      migrationPending: settled.migrationPending,
+      picksWithoutClosing: closingQueue.total,
+      versions,
+      version,
+      report,
       predictions
     });
   } catch {
@@ -13168,27 +13537,25 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
         skipped: 0,
         purgedOld,
         purgedStalePending,
+        closing: await captureSettledClosingOdds(Date.now() + 5e3),
         autoSeal: autoSeal2
       });
     }
-    const dateSet = /* @__PURE__ */ new Set();
-    for (const row of pending) {
-      if (row.created_at) {
-        const baseMs = Date.parse(row.created_at);
-        if (Number.isFinite(baseMs)) {
-          dateSet.add(new Date(baseMs).toISOString().slice(0, 10));
-          dateSet.add(new Date(baseMs + 864e5).toISOString().slice(0, 10));
+    const datesFor = (rows, maxDates) => {
+      const dates = /* @__PURE__ */ new Set();
+      for (const row of rows) {
+        const createdMs = Date.parse(row.created_at);
+        if (!Number.isFinite(createdMs)) continue;
+        for (let day = -1; day <= 5; day++) {
+          const ms = createdMs + day * 864e5;
+          if (ms <= Date.now()) dates.add(new Date(ms).toISOString().slice(0, 10));
         }
       }
-    }
-    if (dateSet.size === 0) {
-      const nowMs = Date.now();
-      for (let offset = 0; offset <= 3; offset++) {
-        dateSet.add(new Date(nowMs - offset * 864e5).toISOString().slice(0, 10));
-      }
-    }
-    const targetDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a)).slice(0, 7);
-    const hasPendingNba = pending.some((r) => String(r.market || "").toLowerCase().startsWith("nba_"));
+      return Array.from(dates).sort((x, y) => y.localeCompare(x)).slice(0, maxDates);
+    };
+    const isNbaRow = (r) => String(r.market || "").toLowerCase().startsWith("nba_");
+    const targetDates = datesFor(pending.filter((r) => !isNbaRow(r)), 15);
+    const nbaDates = datesFor(pending.filter(isNbaRow), 8);
     const byNormId = /* @__PURE__ */ new Map();
     const fetchTasks = targetDates.map(async (dStr) => {
       const espnDate = dStr.replace(/-/g, "");
@@ -13201,8 +13568,7 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
         const sbData = await sbRes.json();
         const evs = Array.isArray(sbData?.events) ? sbData.events : [];
         for (const ev of evs) {
-          const st = String(ev?.status?.type?.state || "").toLowerCase();
-          if (st !== "post" && ev?.status?.type?.completed !== true) continue;
+          if (ev?.status?.type?.completed !== true) continue;
           const comp = ev?.competitions?.[0];
           if (!comp) continue;
           const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
@@ -13218,36 +13584,24 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
           const hasCards = Boolean(hs && as && (hs.yellowCards !== void 0 || as.yellowCards !== void 0));
           const normId = normalizeMatchId(String(ev.id || ""));
           if (!normId) continue;
-          const rawOdds = comp?.odds?.[0];
-          const closeHomeOdd = americanToDecimal(
-            rawOdds?.moneyline?.home?.close?.odds ?? rawOdds?.homeTeamOdds?.moneyLine
-          );
-          const closeAwayOdd = americanToDecimal(
-            rawOdds?.moneyline?.away?.close?.odds ?? rawOdds?.awayTeamOdds?.moneyLine
-          );
-          const closeDrawOdd = americanToDecimal(
-            rawOdds?.moneyline?.draw?.close?.odds ?? rawOdds?.drawOdds?.moneyLine
-          );
           byNormId.set(normId, {
             rawEventId: String(ev.id || ""),
             homeName: hName,
             awayName: aName,
-            homeScore: parseInt(String(homeComp?.score || "0"), 10) || 0,
-            awayScore: parseInt(String(awayComp?.score || "0"), 10) || 0,
+            homeScore: parseInt(String(homeComp?.score), 10),
+            awayScore: parseInt(String(awayComp?.score), 10),
             corners: hasCorners ? (hs.corners || 0) + (as.corners || 0) : null,
             yellowCards: hasCards ? (hs.yellowCards || 0) + (as.yellowCards || 0) : null,
             redCards: hasCards ? (hs.redCards || 0) + (as.redCards || 0) : null,
-            closeHomeOdd,
-            closeAwayOdd,
-            closeDrawOdd
+            wentToExtraTime: /AET|PEN|EXTRA/.test(String(ev?.status?.type?.name || ""))
           });
         }
       } catch {
       }
     });
-    if (hasPendingNba) {
+    if (nbaDates.length > 0) {
       const bballLeagues = ["nba", "mens-college-basketball", "womens-college-basketball", "wnba", "fiba"];
-      for (const dStr of targetDates.slice(0, 5)) {
+      for (const dStr of nbaDates) {
         const espnDate = dStr.replace(/-/g, "");
         for (const lg of bballLeagues) {
           fetchTasks.push(
@@ -13261,8 +13615,7 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
                 const sbData = await sbRes.json();
                 const evs = Array.isArray(sbData?.events) ? sbData.events : [];
                 for (const ev of evs) {
-                  const st = String(ev?.status?.type?.state || "").toLowerCase();
-                  if (st !== "post" && ev?.status?.type?.completed !== true) continue;
+                  if (ev?.status?.type?.completed !== true) continue;
                   const comp = ev?.competitions?.[0];
                   if (!comp) continue;
                   const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
@@ -13271,18 +13624,9 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
                   if (!homeComp || !awayComp) continue;
                   const normId = normalizeMatchId(String(ev.id || ""));
                   if (!normId || byNormId.has(normId)) continue;
-                  const rawOdds = comp?.odds?.[0];
                   byNormId.set(normId, {
-                    homeScore: parseInt(String(homeComp?.score || "0"), 10) || 0,
-                    awayScore: parseInt(String(awayComp?.score || "0"), 10) || 0,
-                    closeHomeOdd: americanToDecimal(
-                      rawOdds?.moneyline?.home?.close?.odds ?? rawOdds?.homeTeamOdds?.moneyLine
-                    ),
-                    closeAwayOdd: americanToDecimal(
-                      rawOdds?.moneyline?.away?.close?.odds ?? rawOdds?.awayTeamOdds?.moneyLine
-                    ),
-                    closeOverOdd: americanToDecimal(rawOdds?.total?.over?.close?.odds),
-                    closeUnderOdd: americanToDecimal(rawOdds?.total?.under?.close?.odds)
+                    homeScore: parseInt(String(homeComp?.score), 10),
+                    awayScore: parseInt(String(awayComp?.score), 10)
                   });
                 }
               } catch {
@@ -13336,7 +13680,6 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
     let skipped = 0;
     const wonIds = [];
     const lostIds = [];
-    const closingOddsBackfill = [];
     for (const row of pending) {
       const fin = byNormId.get(normalizeMatchId(row.match_id));
       if (!fin) {
@@ -13344,18 +13687,6 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
         continue;
       }
       matchedFinished += 1;
-      if (row.odds_at_close === null || row.odds_at_close === void 0) {
-        const mLow = String(row.market || "").toLowerCase();
-        let closeOdd;
-        if (mLow === "1x2_home" || mLow === "nba_ml_home") closeOdd = fin.closeHomeOdd;
-        else if (mLow === "1x2_away" || mLow === "nba_ml_away") closeOdd = fin.closeAwayOdd;
-        else if (mLow === "1x2_draw") closeOdd = fin.closeDrawOdd;
-        else if (mLow.startsWith("nba_over_")) closeOdd = fin.closeOverOdd;
-        else if (mLow.startsWith("nba_under_")) closeOdd = fin.closeUnderOdd;
-        if (typeof closeOdd === "number" && Number.isFinite(closeOdd) && closeOdd > 1) {
-          closingOddsBackfill.push({ id: row.id, oddsAtClose: closeOdd });
-        }
-      }
       const outcome = evaluateModelPredictionOutcome(row.market, fin);
       if (outcome === null) {
         skipped += 1;
@@ -13364,10 +13695,8 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
       if (outcome === 1) wonIds.push(row.id);
       else lostIds.push(row.id);
     }
-    const [settled, clvBackfilled] = await Promise.all([
-      updateModelPredictionResultsBatch(wonIds, lostIds),
-      updateModelPredictionClosingOddsBatch(closingOddsBackfill)
-    ]);
+    const settled = await updateModelPredictionResultsBatch(wonIds, lostIds);
+    const closing = await captureSettledClosingOdds(Date.now() + 5e3);
     const autoSeal = await autoSealDailyParlaysAndSingles().catch(() => ({
       parlaysSealed: 0,
       singlesSealed: 0,
@@ -13375,11 +13704,11 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
     }));
     return res.json({
       success: true,
-      datesChecked: targetDates,
+      datesChecked: Array.from(/* @__PURE__ */ new Set([...targetDates, ...nbaDates])),
       pendingChecked: pending.length,
       matchedFinished,
       settled,
-      clvBackfilled,
+      closing,
       skipped,
       purgedOld,
       purgedStalePending,
@@ -16384,7 +16713,7 @@ app.post("/api/admin/singles/seal", dataRateLimitMiddleware, async (req, res) =>
         fairMinOdd: Number(Math.max(1.01, Number(item.fairMinOdd || 100 / prob)).toFixed(2)),
         estimatedBookieOdd: Number(odd.toFixed(2)),
         valueEdgePct: Number(Number(item.valueEdgePct || 0).toFixed(1)),
-        recommendedKellyStakePct: Number(Number(item.recommendedKellyStakePct || 2.5).toFixed(1)),
+        recommendedKellyStakePct: Number(Number(item.recommendedKellyStakePct || 0).toFixed(1)),
         reasoning: "",
         tacticalFactor: "",
         status: "PENDING",

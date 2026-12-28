@@ -30,9 +30,7 @@ import {
 } from './nbaEngine';
 import {
   factorial,
-  poissonPmf,
   poissonCdf,
-  dixonColesTau,
   evaluateEloAndBradleyTerry,
   predictCornersByMultipleRegression,
   predictCardsByMultipleRegression,
@@ -47,7 +45,10 @@ import {
   computeEstimatedMatchEndTimestamp,
   GMetricsParlaySuggestion,
   removeOverround,
-  blendModelWithFairMarket
+  blendModelWithFairMarket,
+  buildScoreMatrix,
+  outcomeProbabilities,
+  reconcileScoreModel
 } from './math';
 
 // Re-export all 6 modular math layers so all external callers maintain 100% backward compatibility
@@ -157,75 +158,13 @@ export function calculateMatchAnalysis(fixture: MatchFixture): MatchAnalysis {
   lambdaAway = Math.max(0.28, Math.round(lambdaAway * 100) / 100);
   const totalXG = Math.round((lambdaHome + lambdaAway) * 100) / 100;
 
-  // 3. 7x7 Bivariate Poisson Matrix with Dixon-Coles adjustment
-  const maxGoals = 6;
-  const rawMatrix: number[][] = [];
-  let matrixSum = 0;
-
-  for (let x = 0; x <= maxGoals; x++) {
-    rawMatrix[x] = [];
-    for (let y = 0; y <= maxGoals; y++) {
-      const pX = poissonPmf(x, lambdaHome);
-      const pY = poissonPmf(y, lambdaAway);
-      const tau = dixonColesTau(x, y, lambdaHome, lambdaAway, -0.11);
-      const prob = pX * pY * tau;
-      rawMatrix[x][y] = prob;
-      matrixSum += prob;
-    }
-  }
-
-  if (matrixSum <= 0) matrixSum = 1;
-
-  // Normalize matrix to 100% and derive 1X2 & Goals Markets
-  const scoreMatrix: number[][] = [];
-  let pHomeWin = 0;
-  let pDraw = 0;
-  let pAwayWin = 0;
-
-  let bttsYesProb = 0;
-  let over15Prob = 0;
-  let over25Prob = 0;
-  let over35Prob = 0;
-  let closeMatchProb = 0;
-  let wideWinProb = 0;
-
-  const scoreRankList: { score: string; home: number; away: number; probability: number }[] = [];
-
-  for (let x = 0; x <= maxGoals; x++) {
-    scoreMatrix[x] = [];
-    for (let y = 0; y <= maxGoals; y++) {
-      const normalizedProb = (rawMatrix[x][y] / matrixSum) * 100;
-      scoreMatrix[x][y] = Math.round(normalizedProb * 100) / 100;
-
-      if (x > y) pHomeWin += normalizedProb;
-      else if (x === y) pDraw += normalizedProb;
-      else pAwayWin += normalizedProb;
-
-      if (x >= 1 && y >= 1) bttsYesProb += normalizedProb;
-      if (x + y > 1.5) over15Prob += normalizedProb;
-      if (x + y > 2.5) over25Prob += normalizedProb;
-      if (x + y > 3.5) over35Prob += normalizedProb;
-
-      if (Math.abs(x - y) <= 1) closeMatchProb += normalizedProb;
-      if (Math.abs(x - y) >= 2) wideWinProb += normalizedProb;
-
-      scoreRankList.push({
-        score: `${x}-${y}`,
-        home: x,
-        away: y,
-        probability: Math.round(normalizedProb * 10) / 10
-      });
-    }
-  }
+  // 3. Matriz 7x7 Dixon-Coles y ensemble 1X2
+  const dcOutcome = outcomeProbabilities(buildScoreMatrix(lambdaHome, lambdaAway));
 
   // Ensemble 1X2: 70% Dixon-Coles Matrix + 30% Dynamic Elo & Bradley-Terry Davidson extension
-  const dcHomeWin = pHomeWin;
-  const dcDraw = pDraw;
-  const dcAwayWin = pAwayWin;
-
-  pHomeWin = Math.round((0.70 * dcHomeWin + 0.30 * eloBt.eloHomeWinProb) * 10) / 10;
-  pDraw = Math.round((0.70 * dcDraw + 0.30 * eloBt.eloDrawProb) * 10) / 10;
-  pAwayWin = Math.round((0.70 * dcAwayWin + 0.30 * eloBt.eloAwayWinProb) * 10) / 10;
+  let pHomeWin = Math.round((70 * dcOutcome.home + 0.30 * eloBt.eloHomeWinProb) * 10) / 10;
+  let pDraw = Math.round((70 * dcOutcome.draw + 0.30 * eloBt.eloDrawProb) * 10) / 10;
+  let pAwayWin = Math.round((70 * dcOutcome.away + 0.30 * eloBt.eloAwayWinProb) * 10) / 10;
 
   // Anclaje Bayesiano a Cuotas Reales Pre-Partido de Mercado (cuando ESPN entrega cuotas 1X2 válidas)
   const extHomeOdd = fixture.externalOdds?.homeOdds;
@@ -265,6 +204,37 @@ export function calculateMatchAnalysis(fixture: MatchFixture): MatchAnalysis {
   // Assure sum is exactly 100
   const diff1x2 = 100 - (pHomeWin + pDraw + pAwayWin);
   pDraw = Math.max(1, Math.round((pDraw + diff1x2) * 10) / 10);
+
+  // Una sola distribución: la matriz se ajusta al 1X2 final (modelo + Elo + mercado) conservando el
+  // total de goles esperado, para que goles, BTTS y marcadores no contradigan al ganador.
+  const reconciled = reconcileScoreModel(lambdaHome, lambdaAway, {
+    home: pHomeWin,
+    draw: pDraw,
+    away: pAwayWin
+  });
+  lambdaHome = Math.round(reconciled.lambdaHome * 100) / 100;
+  lambdaAway = Math.round((totalXG - lambdaHome) * 100) / 100;
+
+  let bttsYesProb = 0;
+  let over15Prob = 0;
+  let over25Prob = 0;
+  let over35Prob = 0;
+  let closeMatchProb = 0;
+  let wideWinProb = 0;
+  const scoreRankList: { score: string; home: number; away: number; probability: number }[] = [];
+  const scoreMatrix = reconciled.matrix.map((row, x) =>
+    row.map((cell, y) => {
+      const pct = cell * 100;
+      if (x >= 1 && y >= 1) bttsYesProb += pct;
+      if (x + y > 1.5) over15Prob += pct;
+      if (x + y > 2.5) over25Prob += pct;
+      if (x + y > 3.5) over35Prob += pct;
+      if (Math.abs(x - y) <= 1) closeMatchProb += pct;
+      else wideWinProb += pct;
+      scoreRankList.push({ score: `${x}-${y}`, home: x, away: y, probability: Math.round(pct * 10) / 10 });
+      return Math.round(pct * 100) / 100;
+    })
+  );
 
   const fairOddsHome = pHomeWin > 0 ? Math.round((100 / pHomeWin) * 100) / 100 : 99.0;
   const fairOddsDraw = pDraw > 0 ? Math.round((100 / pDraw) * 100) / 100 : 99.0;
@@ -623,23 +593,19 @@ export function calculateMatchAnalysis(fixture: MatchFixture): MatchAnalysis {
   const closeMatchPercent = Math.round(closeMatchProb * 10) / 10;
   const wideWinPercent = Math.round(wideWinProb * 10) / 10;
 
-  const margin = 1.05;
-  const fallbackMarketHomeProb = Math.max(12, Math.min(82, pHomeWin));
-  const fallbackMarketAwayProb = Math.max(12, Math.min(82, pAwayWin));
-  const fallbackMarketDrawProb = Math.max(12, 100 - (fallbackMarketHomeProb + fallbackMarketAwayProb));
-
+  // Sin cuota externa se muestra la línea justa del modelo
   const bookmakerHomeOdds =
     hasRealSoccerOdds && extHomeOdd
       ? extHomeOdd
-      : Math.round((margin / (fallbackMarketHomeProb / 100)) * 100) / 100;
+      : fairOddsHome;
   const bookmakerDrawOdds =
     hasRealSoccerOdds && extDrawOdd
       ? extDrawOdd
-      : Math.round((margin / (fallbackMarketDrawProb / 100)) * 100) / 100;
+      : fairOddsDraw;
   const bookmakerAwayOdds =
     hasRealSoccerOdds && extAwayOdd
       ? extAwayOdd
-      : Math.round((margin / (fallbackMarketAwayProb / 100)) * 100) / 100;
+      : fairOddsAway;
 
   const impliedHomeProb = Math.round((1 / bookmakerHomeOdds) * 1000) / 10;
   const impliedDrawProb = Math.round((1 / bookmakerDrawOdds) * 1000) / 10;
@@ -693,6 +659,7 @@ export function calculateMatchAnalysis(fixture: MatchFixture): MatchAnalysis {
     impliedHomeProb,
     impliedDrawProb,
     impliedAwayProb,
+    hasRealOdds: hasRealSoccerOdds,
     valueBetDetected,
     valueSide,
     valueEdgePercent,
