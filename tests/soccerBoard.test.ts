@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { mapApiSportsFixture } from '../src/services/apiService';
 import assert from 'node:assert/strict';
 import { extractFootballDataReferee, parseEspnMatchHistory, rewindTeamContext } from '../src/services/matchHistory';
 import { buildMatchPicks, finalDataOf, teamColor } from '../src/services/soccerTopics';
@@ -84,4 +85,17 @@ test('Brooklyn Nets y Charlotte Hornets no se confunden', () => {
   assert.equal(findNBARosterForTeam('Brooklyn Nets'), findNBARosterForTeam('nets'));
   assert.notEqual(findNBARosterForTeam('hornets'), findNBARosterForTeam('nets'));
   assert.ok(findNBARosterForTeam('Portland Trail Blazers'));
+});
+
+const raw = (short: string, minutesAgo: number) => ({
+  fixture: { id: 1, timestamp: Math.floor(Date.now() / 1000) - minutesAgo * 60, status: { short, elapsed: 100 } },
+  league: { id: 1, name: 'Copa', country: 'X' },
+  teams: { home: { id: 1, name: 'Uno' }, away: { id: 2, name: 'Dos' } },
+  goals: { home: 1, away: 1 }
+});
+test('un alargue sigue en juego después de dos horas y un dato viejo no queda en vivo para siempre', () => {
+  assert.equal(mapApiSportsFixture(raw('ET', 145), '2026-12-28').status, 'EXTRA_TIME');
+  assert.equal(mapApiSportsFixture(raw('2H', 132), '2026-12-28').status, 'IN_PLAY');
+  assert.equal(mapApiSportsFixture(raw('P', 160), '2026-12-28').status, 'PENALTY_SHOOTOUT');
+  assert.equal(mapApiSportsFixture(raw('2H', 300), '2026-12-28').status, 'FINISHED');
 });

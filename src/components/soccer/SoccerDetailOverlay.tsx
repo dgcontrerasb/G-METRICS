@@ -8,7 +8,11 @@ export const SoccerDetailOverlay: React.FC<{ onClose: () => void; children: Reac
   useEffect(() => {
     let popped = false;
     window.history.pushState({ gmDetail: true }, '');
-    const onPop = () => { popped = true; close.current(); };
+    const onPop = (e: PopStateEvent) => {
+      if (e.state?.gmDetail) return; // se cerró la ficha de un jugador; el partido sigue abierto
+      popped = true;
+      close.current();
+    };
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current(); };
     window.addEventListener('popstate', onPop);
     window.addEventListener('keydown', onKey);

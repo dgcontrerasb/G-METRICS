@@ -4,6 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'node:crypto';
 import { extractFootballDataReferee, parseEspnMatchHistory, rewindTeamContext, type MatchHistory } from './src/services/matchHistory';
+import { parseMatchCenter, parsePlayerSeason, type MatchCenter, type SeasonRow } from './src/services/matchCenter';
 import { espnLeagueLogo } from './src/services/leagueLogos';
 import { fileURLToPath } from 'url';
 import webpush from 'web-push';
@@ -1029,7 +1030,7 @@ function parseEspnMatchStatusAndClock(ev: any): {
       isLive: true,
       isPost: false,
       isHalfTime: false,
-      statusShort: 'PEN',
+      statusShort: 'P',
       elapsedMin: 120
     };
   }
@@ -1650,7 +1651,7 @@ async function fetchEspnSoccerFixtures(
     const liveItems = mapped
       .filter(
         (m) =>
-          ['1H', '2H', 'HT', '1ET', '2ET', 'ET', 'PEN'].includes(String(m.fixture?.status?.short || '')) &&
+          ['1H', '2H', 'HT', '1ET', '2ET', 'ET', 'P', 'PEN'].includes(String(m.fixture?.status?.short || '')) &&
           m.espnEventId
       )
       .slice(0, 25);
@@ -2154,7 +2155,9 @@ function filterActiveUpcomingFixtures(list: any[], targetDate: string, clientTz:
       ? f.fixture.timestamp * 1000
       : new Date(f.fixture?.date || 0).getTime();
 
-    if (!isPastDate && matchTime > 0 && (now - matchTime) / 60000 >= 120) {
+    // Con alargue y penales un partido pasa de las dos horas: si ESPN lo da en juego, sigue en la lista.
+    const isLive = ['1H', '2H', 'HT', 'ET', '1ET', '2ET', 'LIVE', 'BT', 'P', 'INT'].includes(statusShort);
+    if (!isPastDate && matchTime > 0 && (now - matchTime) / 60000 >= (isLive ? 240 : 120)) {
       return false;
     }
 
@@ -2174,7 +2177,6 @@ function filterActiveUpcomingFixtures(list: any[], targetDate: string, clientTz:
 
     if (isPastDate) return true;
 
-    const isLive = ['1H', '2H', 'HT', 'ET', 'LIVE', 'BT', 'P', 'INT'].includes(statusShort);
     if (isLive) return true;
     return matchTime > now - 115 * 60 * 1000;
   });
@@ -2241,10 +2243,10 @@ async function fetchHybridSoccerFixtures(targetDate: string, clientTz: string): 
   await restorePrematchOdds(targetDate, fixtures);
 
   fixtures.sort((a, b) => {
-    const aLive = ['1H', '2H', 'HT', 'ET', '1ET', '2ET', 'PEN', 'LIVE'].includes(
+    const aLive = ['1H', '2H', 'HT', 'ET', '1ET', '2ET', 'P', 'PEN', 'LIVE'].includes(
       String(a.fixture?.status?.short || '').toUpperCase()
     );
-    const bLive = ['1H', '2H', 'HT', 'ET', '1ET', '2ET', 'PEN', 'LIVE'].includes(
+    const bLive = ['1H', '2H', 'HT', 'ET', '1ET', '2ET', 'P', 'PEN', 'LIVE'].includes(
       String(b.fixture?.status?.short || '').toUpperCase()
     );
     if (aLive !== bLive) return aLive ? -1 : 1;
@@ -2414,6 +2416,71 @@ app.get('/api/match-history', dataRateLimitMiddleware, async (req, res) => {
       return parsed;
     });
     return res.json({ success: true, ...history });
+  } catch (err: unknown) {
+    return res.json({ success: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// Centro del partido: jugadas con ubicación, alineaciones y números por jugador (ESPN).
+app.get('/api/match-center', dataRateLimitMiddleware, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const espnId = String(req.query.espnId || '').trim();
+  if (!/^\d{5,12}$/.test(espnId)) return res.status(400).json({ success: false, error: 'Partido no válido' });
+
+  const cacheKey = `match_center_v1_${espnId}`;
+  const freshFor = { in: 15, pre: 120, post: 600 };
+  const reply = (center: MatchCenter) => {
+    res.setHeader('Cache-Control', `public, s-maxage=${freshFor[center.state]}, stale-while-revalidate=${freshFor[center.state]}`);
+    return res.json({ success: true, center });
+  };
+  const cached = getCacheItem<MatchCenter>(cacheKey);
+  if (cached && Date.now() - cached.timestamp < freshFor[cached.data.state] * 1000) {
+    serverCacheHits++;
+    return reply(cached.data);
+  }
+  try {
+    return reply(await runSingleFlight(cacheKey, async () => {
+      const response = await fetchWithStrictTimeout(
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${espnId}`,
+        { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' }, timeoutMs: 6000 }
+      );
+      if (!response.ok) throw new Error(`ESPN respondió ${response.status}`);
+      const center = parseMatchCenter(await response.json());
+      setCacheItem(cacheKey, center);
+      return center;
+    }));
+  } catch (err: unknown) {
+    return res.json({ success: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// Números de la temporada de un futbolista, por torneo (ESPN).
+app.get('/api/player-season', dataRateLimitMiddleware, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const id = String(req.query.id || '').trim();
+  if (!/^\d{1,10}$/.test(id)) return res.status(400).json({ success: false, error: 'Jugador no válido' });
+
+  const cacheKey = `player_season_v1_${id}`;
+  const reply = (rows: SeasonRow[]) => {
+    res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=21600');
+    return res.json({ success: true, rows });
+  };
+  const cached = getCacheItem<SeasonRow[]>(cacheKey);
+  if (cached && Date.now() - cached.timestamp < 6 * 60 * 60 * 1000) {
+    serverCacheHits++;
+    return reply(cached.data);
+  }
+  try {
+    return reply(await runSingleFlight(cacheKey, async () => {
+      const response = await fetchWithStrictTimeout(
+        `https://site.web.api.espn.com/apis/common/v3/sports/soccer/all/athletes/${id}/overview`,
+        { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' }, timeoutMs: 6000 }
+      );
+      if (!response.ok) throw new Error(`ESPN respondió ${response.status}`);
+      const rows = parsePlayerSeason(await response.json());
+      setCacheItem(cacheKey, rows);
+      return rows;
+    }));
   } catch (err: unknown) {
     return res.json({ success: false, error: err instanceof Error ? err.message : String(err) });
   }

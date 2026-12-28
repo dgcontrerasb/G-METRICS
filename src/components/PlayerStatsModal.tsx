@@ -6,22 +6,6 @@ import {
   Target
 } from 'lucide-react';
 
-export interface SoccerPlayerPayload {
-  id: string;
-  name: string;
-  number: number;
-  position: string; // 'DEL' | 'MED' | 'DEF' | 'POR'
-  teamName: string;
-  teamLogo?: string;
-  isCaptain?: boolean;
-  matchYellowCards?: number;
-  hasPreviousYellow?: boolean;
-  isInjured?: boolean;
-  injuryNote?: string;
-  matchGoals?: number;
-  matchShotsOnTarget?: number;
-}
-
 export interface NBAPlayerPayload {
   id: string;
   name: string;
@@ -56,29 +40,17 @@ export interface NBAPlayerPayload {
   injuryStatus?: string;
 }
 
-export type PlayerModalPayload =
-  | {
-      sport: 'SOCCER';
-      fixtureId: string;
-      matchTitle: string;
-      homeTeamName: string;
-      awayTeamName: string;
-      matchDate: string;
-      matchTime: string;
-      matchStatus?: string;
-      player: SoccerPlayerPayload;
-    }
-  | {
-      sport: 'NBA';
-      fixtureId: string;
-      matchTitle: string;
-      homeTeamName: string;
-      awayTeamName: string;
-      matchDate: string;
-      matchTime: string;
-      matchStatus?: string;
-      player: NBAPlayerPayload;
-    };
+export interface PlayerModalPayload {
+  sport: 'NBA';
+  fixtureId: string;
+  matchTitle: string;
+  homeTeamName: string;
+  awayTeamName: string;
+  matchDate: string;
+  matchTime: string;
+  matchStatus?: string;
+  player: NBAPlayerPayload;
+}
 
 interface PlayerStatsModalProps {
   payload: PlayerModalPayload | null;
@@ -111,7 +83,6 @@ export const PlayerStatsModal: React.FC<PlayerStatsModalProps> = React.memo(({
 
   if (!isOpen || !payload) return null;
 
-  const isSoccer = payload.sport === 'SOCCER';
   const player = payload.player;
   const isLive = payload.matchStatus === 'IN_PLAY';
   const isFinished = payload.matchStatus === 'FINISHED';
@@ -160,11 +131,6 @@ export const PlayerStatsModal: React.FC<PlayerStatsModalProps> = React.memo(({
                       FINALIZADO
                     </span>
                   )}
-                  {isSoccer && (player as SoccerPlayerPayload).isCaptain && (
-                    <span className="px-1.5 py-0.5 rounded bg-[#e2b95f]/10 text-[#e2b95f] border border-[#e2b95f]/30 font-mono text-[9px] font-bold shrink-0">
-                      Capitán
-                    </span>
-                  )}
                 </div>
                 <div className="text-[11px] text-[#b0a798] font-sans mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   <span className="font-medium text-white">{player.teamName}</span>
@@ -198,17 +164,10 @@ export const PlayerStatsModal: React.FC<PlayerStatsModalProps> = React.memo(({
               <span className="text-[10px] font-mono text-[#b0a798]">Datos Oficiales Opta/ESPN</span>
             </div>
 
-            {isSoccer ? (
-              /* Soccer Player Stats Grid */
-              <SoccerStatsGrid player={player as SoccerPlayerPayload} />
-            ) : (
-              /* NBA Player Stats Grid */
-              <NBAStatsGrid player={player as NBAPlayerPayload} />
-            )}
+            <NBAStatsGrid player={player} />
           </div>
 
-          {/* B. MERCADOS DEL JUGADOR (solo baloncesto) */}
-          {payload.sport === 'NBA' && (
+          {/* B. MERCADOS DEL JUGADOR */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-1 px-1">
               <span className="text-xs font-mono font-semibold text-white uppercase tracking-tight flex items-center gap-1.5">
@@ -219,7 +178,6 @@ export const PlayerStatsModal: React.FC<PlayerStatsModalProps> = React.memo(({
 
             <NBAMarketsList payload={payload} />
           </div>
-          )}
         </div>
 
         {/* 3. Footer Informativo */}
@@ -239,37 +197,6 @@ export const PlayerStatsModal: React.FC<PlayerStatsModalProps> = React.memo(({
 // ===================================================
 // SUBCOMPONENTES DE ESTADÍSTICAS Y MERCADOS
 // ===================================================
-
-const SoccerStatsGrid: React.FC<{ player: SoccerPlayerPayload }> = ({ player }) => {
-  const isFW = player.position === 'DEL';
-  const isMF = player.position === 'MED';
-
-  const gpg = isFW ? 0.52 : isMF ? 0.24 : 0.08;
-  const sot = isFW ? 1.8 : isMF ? 0.9 : 0.3;
-  const fouls = isFW ? 1.2 : isMF ? 1.8 : 2.1;
-  const cards = player.hasPreviousYellow ? 4 : 2;
-
-  return (
-    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center font-mono">
-      <div className="p-2 rounded-xl bg-[#141311] border border-[#38342e]">
-        <span className="text-[9px] text-[#b0a798] uppercase block">Goles / Part.</span>
-        <span className="text-xs font-bold text-[#94c096] tabular-nums mt-0.5 block">{gpg} GPG</span>
-      </div>
-      <div className="p-2 rounded-xl bg-[#141311] border border-[#38342e]">
-        <span className="text-[9px] text-[#b0a798] uppercase block">Tiros Arco/90'</span>
-        <span className="text-xs font-bold text-white tabular-nums mt-0.5 block">{sot} SOT</span>
-      </div>
-      <div className="p-2 rounded-xl bg-[#141311] border border-[#38342e]">
-        <span className="text-[9px] text-[#b0a798] uppercase block">Faltas Recibidas</span>
-        <span className="text-xs font-bold text-[#e2b95f] tabular-nums mt-0.5 block">{fouls} / part.</span>
-      </div>
-      <div className="p-2 rounded-xl bg-[#141311] border border-[#38342e]">
-        <span className="text-[9px] text-[#b0a798] uppercase block">Amarillas Temp.</span>
-        <span className="text-xs font-bold text-[#e2b95f] tabular-nums mt-0.5 block">🟨 {cards}</span>
-      </div>
-    </div>
-  );
-};
 
 const NBAStatsGrid: React.FC<{ player: NBAPlayerPayload }> = ({ player }) => {
   const ppg = player.ppg || player.projectedPoints || 22.5;
@@ -300,7 +227,7 @@ const NBAStatsGrid: React.FC<{ player: NBAPlayerPayload }> = ({ player }) => {
 };
 
 const NBAMarketsList: React.FC<{
-  payload: Extract<PlayerModalPayload, { sport: 'NBA' }>;
+  payload: PlayerModalPayload;
 }> = ({ payload }) => {
   const { player } = payload;
   const safeName = player.name.replace(/\s+/g, '_');

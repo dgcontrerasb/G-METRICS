@@ -2,6 +2,7 @@ import { MatchFixture, CacheMetadata, RealMatchStats, TimelineEventItem, RealMat
 import { resolveTeamStarPlayerName, isContaminatedForeignStar } from './lineupService';
 import { isExcludedYouthOrAmateurLeague } from './leagueCategorizer';
 import type { MatchHistory } from './matchHistory';
+import type { MatchCenter, SeasonRow } from './matchCenter';
 
 export const API_KEY_STORAGE_KEY = 'futbolstats_apikey';
 export const CACHE_PREFIX = 'futbolstats_fixtures_v11_';
@@ -422,6 +423,9 @@ export function resolveRecognizableTeamShortName(fullName: string, rawShort?: st
 
 // Convert raw ESPN / Football-Data hybrid response item into normalized MatchFixture in local timezone
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+/** Estados con los que el proveedor confirma que el partido sigue en juego, alargue y penales incluidos. */
+const REPORTED_LIVE = new Set(['1H', '2H', 'HT', 'BT', 'LIVE', 'INT', 'ET', '1ET', '2ET', 'P', 'PEN']);
+
 export function mapApiSportsFixture(raw: any, fallbackTargetDate: string): MatchFixture {
   const fixtureId = String(raw.fixture?.id || Math.random());
   
@@ -458,7 +462,7 @@ export function mapApiSportsFixture(raw: any, fallbackTargetDate: string): Match
     status = 'CANCELLED';
   } else if (statusShort === 'SUSP') {
     status = 'SUSPENDED';
-  } else if (matchTimestampMs > 0 && minutesSinceKickoff >= 130) {
+  } else if (matchTimestampMs > 0 && minutesSinceKickoff >= (REPORTED_LIVE.has(statusShort) ? 240 : 130)) {
     status = 'FINISHED';
   } else if (statusShort === 'PEN' || statusShort === 'P') {
     status = 'PENALTY_SHOOTOUT';
@@ -784,8 +788,8 @@ export function getLocalUpcomingCache(dateStr: string): { fixtures: MatchFixture
         .filter((f) => {
           if (f.date !== dateStr) return false;
           if (!BOARD_ACTIVE_STATUSES.has(f.status)) return false;
-          // Descartar partidos cuyo inicio fue hace más de 125 minutos para evitar partidos "zombis" en vivo
-          if (f.startTimestamp && (now - f.startTimestamp) / 60000 >= 125) return false;
+          // Descartar partidos "zombis"; los que están en juego pueden durar más por alargue y penales
+          if (f.startTimestamp && (now - f.startTimestamp) / 60000 >= (LIVE_ACTIVE_STATUSES.has(f.status) ? 240 : 125)) return false;
           return !isExcludedYouthOrAmateurLeague(
             f.league?.name,
             f.league?.country,
@@ -836,7 +840,7 @@ function getSessionFixturesCache(dateStr: string): MatchFixture[] | null {
     if (parsed && Array.isArray(parsed.fixtures) && now - (parsed.timestamp || 0) < SESSION_CACHE_TTL_MS) {
       return parsed.fixtures.filter((f: MatchFixture) => {
         if (!BOARD_ACTIVE_STATUSES.has(f.status)) return false;
-        if (f.startTimestamp && (now - f.startTimestamp) / 60000 >= 125) return false;
+        if (f.startTimestamp && (now - f.startTimestamp) / 60000 >= (LIVE_ACTIVE_STATUSES.has(f.status) ? 240 : 125)) return false;
         return true;
       });
     }
@@ -1215,7 +1219,7 @@ export async function syncLivePulseFixtures(
         const nextStatus: MatchFixture['status'] =
           delta.status === 'FINISHED'
             ? 'FINISHED'
-            : dShort === 'PEN'
+            : dShort === 'PEN' || dShort === 'P'
             ? 'PENALTY_SHOOTOUT'
             : ['ET', '1ET', '2ET'].includes(dShort)
             ? 'EXTRA_TIME'
@@ -1385,6 +1389,33 @@ export async function fetchMatchHistory(espnEventId: string): Promise<MatchHisto
     if (!json.success) return null;
     historyMemory.set(espnEventId, json);
     return json;
+  } catch {
+    return null;
+  }
+}
+
+/** Datos del partido en ESPN. Devuelve null si no se pudo consultar. */
+export async function fetchMatchCenter(espnEventId: string): Promise<MatchCenter | null> {
+  try {
+    const res = await fetch(`/api/match-center?espnId=${encodeURIComponent(espnEventId)}`, { credentials: 'include' });
+    const json = res.ok ? await res.json() : null;
+    return json?.success ? json.center : null;
+  } catch {
+    return null;
+  }
+}
+
+const seasonMemory = new Map<string, SeasonRow[]>();
+
+export async function fetchPlayerSeason(playerId: string): Promise<SeasonRow[] | null> {
+  const known = seasonMemory.get(playerId);
+  if (known) return known;
+  try {
+    const res = await fetch(`/api/player-season?id=${encodeURIComponent(playerId)}`, { credentials: 'include' });
+    const json = res.ok ? await res.json() : null;
+    if (!json?.success) return null;
+    seasonMemory.set(playerId, json.rows);
+    return json.rows;
   } catch {
     return null;
   }

@@ -1,61 +1,26 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { MatchAnalysis, MatchFixture, TimelineEventItem } from '../../types';
-import { fetchMatchHistory } from '../../services/apiService';
+import { fetchMatchCenter, fetchMatchHistory } from '../../services/apiService';
+import { describePlay, type MatchCenter, type MatchPlay, type PlayKind } from '../../services/matchCenter';
 import type { MatchHistory, RecentMatch } from '../../services/matchHistory';
 import {
   TOPICS, buildMatchPicks, clockLabel, isFinishedMatch, isLiveMatch, teamColor, teamName,
   type MatchPicks, type TopicKey
 } from '../../services/soccerTopics';
-import { LineupRosterTab } from '../LineupRosterTab';
 import { ProGate } from '../ProGate';
+import { LiveField } from './LiveField';
+import { PlayersTab } from './PlayersTab';
 import { Crest, LeagueTag, Mark, pct } from './shared';
+import { project, Turf, type Point } from './Turf';
 
 type FieldTopic = Exclude<TopicKey, 'rec'>;
-type Tab = 'picks' | 'history' | 'match' | 'lineup';
-type Point = [number, number];
+type Tab = 'picks' | 'history' | 'match' | 'players';
 
-/* Cancha en perspectiva: (u, v) van de 0 a 1 a lo largo y a lo ancho del campo. */
-const project = (u: number, v: number): Point => {
-  const top = 250, bottom = 348, y0 = 16, y1 = 246;
-  const q = (v * top) / (bottom * (1 - v) + v * top);
-  return [180 + (u - 0.5) * (top + (bottom - top) * q), y0 + (y1 - y0) * q];
-};
-const path = (pts: Point[]) =>
-  pts.map((pt, i) => (i ? 'L' : 'M') + project(...pt).map((n) => n.toFixed(1)).join(' ')).join('');
-const rect = (a: number, b: number, c: number, d: number) => path([[a, b], [c, b], [c, d], [a, d], [a, b]]);
-const arc = (cx: number, cy: number, rx: number, ry: number, from: number, to: number) =>
-  path(Array.from({ length: 41 }, (_, i): Point => {
-    const t = from + ((to - from) * i) / 40;
-    return [cx + rx * Math.cos(t), cy + ry * Math.sin(t)];
-  }));
-const goal = (u: number, dir: number) => {
-  const a = project(u, 0.42), b = project(u, 0.58), h = 26, k = dir * 11;
-  return `M${a[0]} ${a[1]}v${-h}L${b[0]} ${b[1] - h}v${h}M${a[0]} ${a[1] - h}l${k} 5v${h - 5}M${b[0]} ${b[1] - h}l${k} 5v${h - 5}M${a[0] + k} ${a[1] - h + 5}L${b[0] + k} ${b[1] - h + 5}`;
-};
-const LINES =
-  rect(0, 0, 1, 1) + path([[0.5, 0], [0.5, 1]]) + arc(0.5, 0.5, 0.087, 0.135, 0, 2 * Math.PI) +
-  rect(0, 0.2, 0.157, 0.8) + rect(0.843, 0.2, 1, 0.8) + rect(0, 0.365, 0.052, 0.635) + rect(0.948, 0.365, 1, 0.635) +
-  arc(0.105, 0.5, 0.087, 0.135, -0.93, 0.93) + arc(0.895, 0.5, 0.087, 0.135, Math.PI - 0.93, Math.PI + 0.93);
-const EDGE = ([[-0.03, -0.05], [1.03, -0.05], [1.03, 1.03], [-0.03, 1.03]] as Point[]).map((pt) => project(...pt).join(' '));
 const SPOTS: Record<FieldTopic, Point> = { win: [0.5, 0.36], goals: [0.87, 0.6], corners: [0.88, 0.1], cards: [0.3, 0.86] };
 
 const Field: React.FC<{ picks: MatchPicks; topic: FieldTopic; onTopic: (t: FieldTopic) => void }> = ({ picks, topic, onTopic }) => (
   <div className="gx-field">
-    <svg viewBox="0 0 360 262" fill="none" aria-hidden="true">
-      <defs>
-        <linearGradient id="gx-light" x1="0" y1="0" x2="0" y2="1">
-          <stop stopColor="#000" stopOpacity=".38" /><stop offset=".45" stopColor="#fff" stopOpacity=".07" /><stop offset="1" stopColor="#fff" stopOpacity=".13" />
-        </linearGradient>
-      </defs>
-      <path d={`M${EDGE.join('L')}Z`} fill="#2c5a34" />
-      <path d={`M${EDGE[3]}L${EDGE[2]}l-3 9H${project(-0.03, 1.03)[0] + 3}Z`} fill="#1c3b22" />
-      {Array.from({ length: 10 }, (_, i) => (
-        <path key={i} d={rect(i / 10, 0, (i + 1) / 10, 1)} fill={i % 2 ? '#376e3e' : '#3f7a45'} />
-      ))}
-      <path d={rect(0, 0, 1, 1)} fill="url(#gx-light)" />
-      <path d={LINES} stroke="#fffc" strokeWidth="1.6" />
-      <path d={goal(0, -1) + goal(1, 1)} stroke="#fff" strokeWidth="2" />
-    </svg>
+    <Turf />
     {TOPICS.filter((t) => t.key !== 'rec').map((t) => {
       const key = t.key as FieldTopic;
       const [x, y] = project(...SPOTS[key]);
@@ -218,20 +183,44 @@ const Ball = () => (
 /** Minuto con el tiempo añadido como decimales: 45'+2' va después de 45' y antes de 46'. */
 const minuteOf = (e: TimelineEventItem) => e.minute + (Number(e.displayMinute?.match(/\+\s*(\d+)/)?.[1]) || 0) / 100;
 
-const MatchTab: React.FC<{ f: MatchFixture }> = ({ f }) => {
-  if (!isLiveMatch(f) && !isFinishedMatch(f)) {
+const TIMELINE: PlayKind[] = ['goal', 'own-goal', 'penalty-goal', 'penalty-miss', 'yellow', 'red', 'sub', 'var'];
+const FROM_EVENT: Partial<Record<TimelineEventItem['type'], PlayKind>> = {
+  GOAL: 'goal', YELLOW_CARD: 'yellow', RED_CARD: 'red', SUBSTITUTION: 'sub'
+};
+
+/** Respaldo con lo que ya trae la lista, mientras llega (o si falla) el detalle del partido. */
+const listedPlays = (f: MatchFixture): MatchPlay[] =>
+  (f.liveEvents || [])
+    .filter((e) => FROM_EVENT[e.type])
+    .sort((x, y) => minuteOf(x) - minuteOf(y))
+    .map((e) => ({
+      id: e.id, kind: FROM_EVENT[e.type]!, side: e.teamSide === 'HOME' ? 'home' : 'away',
+      clock: e.displayMinute || `${e.minute}'`, player: e.playerPrimary, other: e.playerSecondary
+    }));
+
+const EventIcon: React.FC<{ kind: PlayKind }> = ({ kind }) =>
+  kind === 'goal' || kind === 'own-goal' || kind === 'penalty-goal' ? <Ball />
+    : kind === 'yellow' ? <i className="gx-cy" aria-hidden="true" />
+    : kind === 'red' ? <i className="gx-cr" aria-hidden="true" />
+    : <span aria-hidden="true">{kind === 'sub' ? '⇄' : kind === 'var' ? '▢' : '✕'}</span>;
+
+const MatchTab: React.FC<{ f: MatchFixture; center: MatchCenter | null | undefined }> = ({ f, center }) => {
+  const live = center?.state === 'in' || isLiveMatch(f);
+  if (!live && !isFinishedMatch(f) && center?.state !== 'post') {
     return (
       <div className="gx-box">
         <h3>Aún no empieza</h3>
-        <p className="gx-empty">Aquí verás el marcador, las tarjetas, los córners y el minuto a minuto del partido.</p>
+        <p className="gx-empty">Aquí verás las jugadas sobre la cancha, las tarjetas, los córners y el minuto a minuto del partido.</p>
       </div>
     );
   }
   const s = f.liveStats;
-  const events = (f.liveEvents || [])
-    .filter((e) => ['GOAL', 'YELLOW_CARD', 'RED_CARD', 'SUBSTITUTION'].includes(e.type))
-    .sort((x, y) => minuteOf(x) - minuteOf(y));
-  const rows: [string, number, number, string][] = s
+  const cards = center?.cards || (s && {
+    home: { yellow: s.home.yellowCards, red: s.home.redCards }, away: { yellow: s.away.yellowCards, red: s.away.redCards }
+  });
+  const rows: [string, number, number, string][] = center?.stats.length
+    ? center.stats
+    : s
     ? ([
         // 50-50 exacto es el valor de relleno cuando no hay dato de posesión.
         ['Posesión', s.home.possessionPct, s.away.possessionPct, '%'],
@@ -241,14 +230,33 @@ const MatchTab: React.FC<{ f: MatchFixture }> = ({ f }) => {
         ['Faltas', s.home.foulsCommitted, s.away.foulsCommitted, '']
       ] as [string, number, number, string][]).filter(([n, x, y]) => x + y > 0 && !(n === 'Posesión' && x === 50 && y === 50))
     : [];
+  const timeline = center?.plays.length ? center.plays.filter((p) => TIMELINE.includes(p.kind)) : listedPlays(f);
+  // En vivo interesa lo último; en un partido terminado, la historia desde el comienzo.
+  const events = live ? [...timeline].reverse() : timeline;
   return (
     <>
-      {s && (
+      {center === undefined && <div className="gx-box"><p className="gx-empty">Buscando las jugadas…</p></div>}
+      {center?.hasLocations && <LiveField key={f.id} f={f} center={center} />}
+      {center && !center.hasLocations && (
+        <div className="gx-box"><p style={{ color: 'var(--gx-mut)' }}>De este partido no se publica en qué parte de la cancha fue cada jugada.</p></div>
+      )}
+      {center?.shootout && (
+        <div className="gx-box">
+          <h3>Tanda de penales</h3>
+          {(['home', 'away'] as const).map((side) => (
+            <div className="gx-kicks" key={side}>
+              <p>{teamName(f, side)}<span className="gx-d">{center.shootout![side].filter((k) => k.scored).length}</span></p>
+              {center.shootout![side].map((k, i) => <span key={i}><Mark hit={k.scored} />{k.player}</span>)}
+            </div>
+          ))}
+        </div>
+      )}
+      {cards && (
         <div className="gx-box">
           <h3>Tarjetas</h3>
           <div className="gx-cardz">
             {(['home', 'away'] as const).map((side) => {
-              const { yellowCards: y, redCards: r } = s[side];
+              const { yellow: y, red: r } = cards[side];
               return (
                 <div key={side}>
                   {teamName(f, side)}
@@ -279,19 +287,16 @@ const MatchTab: React.FC<{ f: MatchFixture }> = ({ f }) => {
         <h3>Minuto a minuto</h3>
         {events.length ? (
           <div style={{ marginTop: 10 }}>
-            {events.map((e) => (
-              <div className="gx-ev" key={e.id}>
-                <span className="gx-d">{e.displayMinute || `${e.minute}'`}</span>
-                {e.type === 'GOAL' ? <Ball />
-                  : e.type === 'SUBSTITUTION' ? <span role="img" aria-label="Cambio">⇄</span>
-                  : <i className={e.type === 'RED_CARD' ? 'gx-cr' : 'gx-cy'} role="img" aria-label={e.type === 'RED_CARD' ? 'Tarjeta roja' : 'Tarjeta amarilla'} />}
-                <span>
-                  {e.playerPrimary || (e.type === 'GOAL' ? 'Gol' : e.type === 'SUBSTITUTION' ? 'Cambio' : 'Tarjeta')}
-                  {e.type === 'SUBSTITUTION' && e.playerSecondary && ` por ${e.playerSecondary}`}
-                  <small>{e.teamSide === 'HOME' ? teamName(f, 'home') : teamName(f, 'away')}</small>
-                </span>
-              </div>
-            ))}
+            {events.map((e) => {
+              const { title, detail } = describePlay(e);
+              return (
+                <div className="gx-ev" key={e.id}>
+                  <span className="gx-d">{e.clock}</span>
+                  <EventIcon kind={e.kind} />
+                  <span>{title}<small>{[detail, e.side && teamName(f, e.side)].filter(Boolean).join(' · ')}</small></span>
+                </div>
+              );
+            })}
           </div>
         ) : <p className="gx-empty">Todavía no tenemos el detalle de las jugadas de este partido.</p>}
       </div>
@@ -312,7 +317,8 @@ export const SoccerMatchDetail: React.FC<{
 }> = ({ fixture: f, analysis, startTopic, isPro, isFavorite, onToggleFavorite, onClose }) => {
   const [tab, setTab] = useState<Tab>('picks');
   const [history, setHistory] = useState<MatchHistory | null | undefined>(undefined);
-  const lineupPayload = useMemo(() => ({ type: 'SOCCER' as const, fixture: f, analysis }), [f, analysis]);
+  const [center, setCenter] = useState<MatchCenter | null | undefined>(undefined);
+  const wantsCenter = tab === 'match' || tab === 'players';
 
   useEffect(() => {
     let alive = true;
@@ -321,6 +327,25 @@ export const SoccerMatchDetail: React.FC<{
     else fetchMatchHistory(f.espnEventId).then((h) => alive && setHistory(h));
     return () => { alive = false; };
   }, [f.espnEventId]);
+
+  useEffect(() => setCenter(undefined), [f.espnEventId]);
+
+  // Solo se consulta con la pestaña abierta: cada 20 s en vivo y cada 2 min antes de empezar.
+  useEffect(() => {
+    if (!wantsCenter) return;
+    if (!f.espnEventId) { setCenter(null); return; }
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      const next = document.hidden ? undefined : await fetchMatchCenter(f.espnEventId!);
+      if (!alive) return;
+      if (next) setCenter(next);
+      else if (next === null) setCenter((prev) => prev || null);
+      if (next?.state !== 'post') timer = setTimeout(load, next?.state === 'pre' ? 120_000 : 20_000);
+    };
+    load();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [f.espnEventId, wantsCenter]);
 
   const score = isLiveMatch(f) || isFinishedMatch(f) ? f.currentScore : undefined;
   const venue = known(f.venue?.name, /^(estadio (principal|oficial)|por confirmar)?$/i);
@@ -359,7 +384,7 @@ export const SoccerMatchDetail: React.FC<{
         </p>
       </div>
       <div className="gx-tabs" role="group" aria-label="Información del partido">
-        {([['picks', 'Pronósticos'], ['history', 'Historial'], ['match', 'Partido'], ['lineup', 'Alineación']] as const).map(([k, n]) => (
+        {([['picks', 'Pronósticos'], ['history', 'Historial'], ['match', 'Partido'], ['players', 'Jugadores']] as const).map(([k, n]) => (
           <button type="button" key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{n}</button>
         ))}
       </div>
@@ -369,8 +394,8 @@ export const SoccerMatchDetail: React.FC<{
         </ProGate>
       )}
       {tab === 'history' && <HistoryTab f={f} history={history} />}
-      {tab === 'match' && <MatchTab f={f} />}
-      {tab === 'lineup' && <div className="p-3"><LineupRosterTab payload={lineupPayload} /></div>}
+      {tab === 'match' && <MatchTab f={f} center={center} />}
+      {tab === 'players' && <PlayersTab key={f.id} f={f} center={center} />}
     </article>
   );
 };

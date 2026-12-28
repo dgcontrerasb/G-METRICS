@@ -1209,7 +1209,7 @@ export default function App() {
           const nextStatus =
             nextHT || nextStatusShort === 'HT'
               ? 'HALFTIME'
-              : nextStatusShort === 'PEN'
+              : nextStatusShort === 'PEN' || nextStatusShort === 'P'
                 ? 'PENALTY_SHOOTOUT'
                 : nextStatusShort === 'ET' || nextStatusShort === '1ET' || nextStatusShort === '2ET'
                   ? 'EXTRA_TIME'
