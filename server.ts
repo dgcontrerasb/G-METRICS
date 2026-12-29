@@ -63,7 +63,11 @@ import {
   fetchPredictionsWithoutClosing,
   saveMatchClosing,
   purgeOldModelPredictions,
-  purgeStalePendingModelPredictions
+  purgeStalePendingModelPredictions,
+  listPracticeRows,
+  insertPracticeRow,
+  updatePracticeRow,
+  deletePracticeRow
 } from './src/services/supabaseServer';
 import {
   buildBacktestReport,
@@ -71,6 +75,18 @@ import {
 } from './src/services/backtesting';
 import { captureClosingOdds } from './src/services/closingOdds';
 import { buildValueOddsReport, type ValueOddsReport } from './src/services/oddsValue';
+import {
+  buildTodayReport,
+  canRemovePick,
+  eventsToSettle,
+  parseFinalScore,
+  settlePick,
+  summarizePractice,
+  toPracticePick,
+  type MatchScore,
+  type PracticePick,
+  type TodayReport
+} from './src/services/todaySignals';
 import { addBetplayComparisons, refreshBetplay, type BetplaySnapshots } from './src/services/betplayOdds';
 import { addMarketComparisons, creditsAvailableToday, refreshSnapshots, type MarketFixture, type MarketSnapshots } from './src/services/marketOdds';
 import { validateLedgerPickShape, settleLedgerPick, computeLedgerMarketStats, LEDGER_MAX_SOCCER_PICKS_PER_MATCH } from './src/services/pickLedger';
@@ -2808,31 +2824,143 @@ async function buildAdminValueOdds(): Promise<{ report: AdminValueOdds; complete
   };
 }
 
-// Busca cuotas que paguen más de lo justo hoy y los dos días siguientes
-app.get('/api/admin/value-odds', async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
+const VALUE_ODDS_CACHE_KEY = 'admin_value_odds_v3';
+
+/** Informe de cuotas con valor, guardado 5 minutos y sin los partidos ya empezados. */
+async function getAdminValueOdds(): Promise<AdminValueOdds> {
+  const cached = getCacheItem<AdminValueOdds>(VALUE_ODDS_CACHE_KEY);
+  const isFresh = cached && Date.now() - cached.timestamp < 5 * 60 * 1000;
+  const report = isFresh
+    ? cached.data
+    : await runSingleFlight(VALUE_ODDS_CACHE_KEY, async () => {
+        const built = await buildAdminValueOdds();
+        // Una consulta incompleta no se guarda: la siguiente vuelve a intentarlo
+        if (built.complete) setCacheItem(VALUE_ODDS_CACHE_KEY, built.report);
+        return built.report;
+      });
+  return { ...report, matches: report.matches.filter((m) => Date.parse(m.kickoffAt) > Date.now()) };
+}
+
+async function requireAdmin(req: express.Request, res: express.Response): Promise<boolean> {
+  if (checkAuthLockout(req, res)) return false;
   if (!isValidAdminPin(extractAdminCredential(req), getAdminConfig())) {
     await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: 'No autorizado' });
+    res.status(403).json({ success: false, error: 'No autorizado' });
+    return false;
   }
   clearAuthFailures(req);
+  return true;
+}
+
+// Busca cuotas que paguen más de lo justo hoy y los dos días siguientes
+app.get('/api/admin/value-odds', async (req, res) => {
+  if (!(await requireAdmin(req, res))) return;
   try {
-    const cacheKey = 'admin_value_odds_v3';
-    const cached = getCacheItem<AdminValueOdds>(cacheKey);
-    const isFresh = cached && Date.now() - cached.timestamp < 5 * 60 * 1000;
-    const report = isFresh
-      ? cached.data
-      : await runSingleFlight(cacheKey, async () => {
-          const built = await buildAdminValueOdds();
-          // Una consulta incompleta no se guarda: la siguiente vuelve a intentarlo
-          if (built.complete) setCacheItem(cacheKey, built.report);
-          return built.report;
-        });
-    // La copia puede tener unos minutos: los partidos ya empezados se quitan
-    const matches = report.matches.filter((m) => Date.parse(m.kickoffAt) > Date.now());
-    return res.json({ success: true, ...report, matches });
+    return res.json({ success: true, ...(await getAdminValueOdds()) });
   } catch {
     return res.status(500).json({ success: false, error: 'Error al comparar cuotas' });
+  }
+});
+
+// "¿Qué hago hoy?": señales de Betplay y apuestas de práctica (sin dinero)
+const PRACTICE_LOCAL_KEY = '__gmetrics_practice_v1__';
+/** Lo último que se mostró: al anotar se guarda esa misma cuota y no se gasta cupo. */
+const TODAY_SHOWN_KEY = '__gmetrics_today_shown_v1__';
+
+const localPractice = () => getCacheItem<Record<string, PracticePick>>(PRACTICE_LOCAL_KEY)?.data ?? {};
+
+async function loadPractice(): Promise<PracticePick[]> {
+  const picks = isSupabaseConfigured()
+    ? await listPracticeRows<PracticePick>()
+    : Object.values(localPractice());
+  return picks.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+async function savePracticeUpdate(pick: PracticePick): Promise<void> {
+  if (isSupabaseConfigured()) await updatePracticeRow(pick.id, pick);
+  else setCacheItem(PRACTICE_LOCAL_KEY, { ...localPractice(), [pick.id]: pick });
+}
+
+/** Pone el resultado a las apuestas de práctica cuyos partidos ya terminaron. */
+async function settlePractice(picks: PracticePick[]): Promise<PracticePick[]> {
+  const scores = new Map<string, MatchScore>();
+  await Promise.all(
+    eventsToSettle(picks, Date.now()).slice(0, 25).map(async (eventId) => {
+      try {
+        const res = await fetchWithStrictTimeout(
+          `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${eventId}`,
+          { timeoutMs: 4500 }
+        );
+        const score = res.ok ? parseFinalScore(await res.json()) : null;
+        if (score) scores.set(eventId, score);
+      } catch {
+        // Sin respuesta: sigue pendiente y se reintenta la próxima vez
+      }
+    })
+  );
+  const settled = picks.map((pick) => settlePick(pick, scores));
+  for (const [i, pick] of settled.entries()) {
+    if (pick !== picks[i]) await savePracticeUpdate(pick);
+  }
+  return settled;
+}
+
+async function practiceResponse() {
+  const picks = await settlePractice(await loadPractice());
+  return { picks, summary: summarizePractice(picks) };
+}
+
+app.get('/api/admin/today', async (req, res) => {
+  if (!(await requireAdmin(req, res))) return;
+  const [today, practice] = await Promise.all([
+    getAdminValueOdds()
+      .then((odds) => {
+        const report = buildTodayReport(odds.matches, Date.now());
+        setCacheItem(TODAY_SHOWN_KEY, report);
+        return { ...report, betplay: odds.betplay };
+      })
+      .catch(() => null),
+    practiceResponse().catch(() => null)
+  ]);
+  return res.json({ success: true, today, practice });
+});
+
+app.post('/api/admin/practice', async (req, res) => {
+  if (!(await requireAdmin(req, res))) return;
+  try {
+    const id = String(req.body?.id || '');
+    const report =
+      getCacheItem<TodayReport>(TODAY_SHOWN_KEY)?.data ??
+      buildTodayReport((await getAdminValueOdds()).matches, Date.now());
+    const signal = [...report.signals, report.parlay].find((s) => s?.id === id);
+    if (!signal || signal.legs.some((leg) => Date.parse(leg.kickoffAt) <= Date.now())) {
+      return res.status(409).json({ success: false, error: 'Esa señal ya no está disponible. Actualiza la pantalla.' });
+    }
+    const pick = toPracticePick(signal, Date.now());
+    if (isSupabaseConfigured()) await insertPracticeRow(id, pick);
+    else if (!localPractice()[id]) await savePracticeUpdate(pick);
+    return res.json({ success: true, practice: await practiceResponse() });
+  } catch {
+    return res.status(500).json({ success: false, error: 'No se pudo anotar. Inténtalo de nuevo.' });
+  }
+});
+
+app.delete('/api/admin/practice/:id', async (req, res) => {
+  if (!(await requireAdmin(req, res))) return;
+  try {
+    const id = String(req.params.id);
+    const pick = (await loadPractice()).find((p) => p.id === id);
+    if (pick && !canRemovePick(pick, Date.now())) {
+      return res.status(409).json({ success: false, error: 'El partido ya empezó: no se puede quitar.' });
+    }
+    if (pick && isSupabaseConfigured()) await deletePracticeRow(id);
+    else if (pick) {
+      const { [id]: _removed, ...rest } = localPractice();
+      setCacheItem(PRACTICE_LOCAL_KEY, rest);
+    }
+    return res.json({ success: true, practice: await practiceResponse() });
+  } catch {
+    return res.status(500).json({ success: false, error: 'No se pudo quitar. Inténtalo de nuevo.' });
   }
 });
 

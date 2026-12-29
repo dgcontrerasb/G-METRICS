@@ -3,6 +3,7 @@ import { ChevronDown, RefreshCw } from 'lucide-react';
 import {
   MIN_VALUE_PCT,
   SUSPICIOUS_VALUE_PCT,
+  selectionLabel,
   type PriceComparison,
   type ValueMatch,
   type ValueOddsReport
@@ -24,21 +25,6 @@ interface ValueOddsResponse extends ValueOddsReport {
 }
 
 const CLOSEST_SHOWN = 5;
-
-function selectionLabel(c: PriceComparison, m: ValueMatch): string {
-  switch (c.selection) {
-    case 'home': return `Gana ${m.home}`;
-    case 'draw': return 'Empate';
-    case 'away': return `Gana ${m.away}`;
-    case 'home_or_draw': return `${m.home} o empate`;
-    case 'home_or_away': return 'Gana cualquiera (sin empate)';
-    case 'draw_or_away': return `${m.away} o empate`;
-    case 'over': return `Más de ${c.line} goles`;
-    case 'under': return `Menos de ${c.line} goles`;
-    case 'btts_yes': return 'Ambos anotan: Sí';
-    case 'btts_no': return 'Ambos anotan: No';
-  }
-}
 
 function kickoffLabel(iso: string): string {
   const date = new Date(iso);

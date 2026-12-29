@@ -74,6 +74,22 @@ export const MIN_VALUE_PCT = 2;
 /** Una diferencia mayor suele ser una cuota atrasada o equivocada, no un regalo. */
 export const SUSPICIOUS_VALUE_PCT = 10;
 
+/** Nombre de la apuesta en lenguaje sencillo. */
+export function selectionLabel(c: Pick<PriceComparison, 'selection' | 'line'>, m: Pick<ValueMatch, 'home' | 'away'>): string {
+  switch (c.selection) {
+    case 'home': return `Gana ${m.home}`;
+    case 'draw': return 'Empate';
+    case 'away': return `Gana ${m.away}`;
+    case 'home_or_draw': return `${m.home} o empate`;
+    case 'home_or_away': return 'Gana cualquiera (sin empate)';
+    case 'draw_or_away': return `${m.away} o empate`;
+    case 'over': return `Más de ${c.line} goles`;
+    case 'under': return `Menos de ${c.line} goles`;
+    case 'btts_yes': return 'Ambos anotan: Sí';
+    case 'btts_no': return 'Ambos anotan: No';
+  }
+}
+
 const DRAFTKINGS_ID = '100';
 const BET365_ID = '2000';
 
