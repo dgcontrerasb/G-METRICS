@@ -39,29 +39,6 @@ export function hashUserPin(rawPin: string): string {
   return `${SCRYPT_PREFIX}${salt}$${derived}`;
 }
 
-export function verifyUserPin(inputPin: string, storedPinOrHash: string): boolean {
-  const cleanInput = String(inputPin || '').trim();
-  const stored = String(storedPinOrHash || '').trim();
-  if (!cleanInput || !stored) return false;
-
-  if (isHashedPin(stored)) {
-    const parts = stored.split('$');
-    if (parts.length !== 3) return false;
-    const [, salt, storedHex] = parts;
-    try {
-      const derivedBuf = crypto.scryptSync(cleanInput, salt, KEY_LEN);
-      const storedBuf = Buffer.from(storedHex, 'hex');
-      if (derivedBuf.length !== storedBuf.length) return false;
-      return crypto.timingSafeEqual(derivedBuf, storedBuf);
-    } catch {
-      return false;
-    }
-  }
-
-  // Soporte de migración transparente para PINs heredados en texto plano usando comparación en tiempo constante
-  return timingSafeCompare(cleanInput, stored);
-}
-
 export function timingSafeCompare(a: string, b: string): boolean {
   const strA = String(a || '');
   const strB = String(b || '');
@@ -161,6 +138,10 @@ export function verifySessionJwt(token: string, expectedDeviceId?: string): Sess
     const decoded = JSON.parse(base64UrlDecode(payload)) as SessionTokenPayload;
     const nowSec = Math.floor(Date.now() / 1000);
     if (!decoded.exp || decoded.exp < nowSec) {
+      return null;
+    }
+    // Administra la app solo la cuenta propietaria que entró con Google; las sesiones viejas deben volver a entrar.
+    if (decoded.role === 'admin' && (decoded.sub !== 'admin-owner' || decoded.authProvider !== 'google')) {
       return null;
     }
     if (expectedDeviceId && decoded.role !== 'admin') {

@@ -8,8 +8,6 @@ import type { SmartParlaySlip, GMetricsSingleBetSuggestion } from '../types';
 import { getIsoWeekKey, normalizeMatchId } from './parlaySinglesLedger';
 import {
   hashUserPin,
-  verifyUserPin,
-  isHashedPin,
   timingSafeCompare,
   createSessionJwt,
   sanitizeText,
@@ -377,467 +375,6 @@ export interface LoginResult {
   displayName?: string;
 }
 
-export async function loginAppUser(
-  rawUsername: string,
-  rawPin: string,
-  deviceId: string,
-  deviceName?: string,
-  freeAccessMode = false
-): Promise<LoginResult> {
-  const rawClean = String(rawUsername || '').toLowerCase().trim();
-  const isOwnerEmail =
-    rawClean === 'dgcontreras@gmail.com' ||
-    rawClean === 'dgcontrerasb@gmail.com' ||
-    rawClean.startsWith('dgcontreras') ||
-    rawClean === 'admin' ||
-    rawClean === 'propietario' ||
-    rawClean === 'geovanny';
-  const isOwnerAdmin = isOwnerEmail || rawClean === 'admin';
-  const username = isOwnerAdmin ? 'admin' : normalizeUsername(rawUsername);
-  const pin = String(rawPin || '').trim();
-  const cleanDevice = sanitizeText(String(deviceId || ''), 48).toUpperCase();
-  const friendlyDevName = sanitizeText(String(deviceName || 'Dispositivo Web / Móvil'), 80) || 'Dispositivo Web / Móvil';
-
-  if (!isOwnerAdmin && (!username || username.length < 3)) {
-    return {
-      success: false,
-      code: 'USER_NOT_FOUND',
-      message: 'El nombre de usuario debe tener entre 3 y 20 caracteres (solo letras y números).'
-    };
-  }
-
-  if (!pin) {
-    return {
-      success: false,
-      code: 'INVALID_PIN',
-      message: 'Por favor ingresa tu PIN de acceso.'
-    };
-  }
-
-  const client = getSupabaseClient();
-  const nowMs = Date.now();
-
-  // Acceso de Administrador Propietario restringido exclusivamente a Google OAuth
-  if (isOwnerAdmin) {
-    return {
-      success: false,
-      code: 'UNAUTHORIZED',
-      message: 'El acceso de Administrador ahora es exclusivo mediante "Continuar con Google".'
-    };
-  }
-
-  if (client) {
-    try {
-      const { data, error } = await client
-        .from('sportstats_users')
-        .select('*')
-        .eq('username', username)
-        .maybeSingle();
-
-      if (error) {
-        console.warn('[Supabase User Login] Error:', error.message);
-      }
-
-      if (data) {
-        if (!verifyUserPin(pin, data.pin_hash)) {
-          return {
-            success: false,
-            code: 'INVALID_PIN',
-            message: 'El PIN ingresado no es correcto para este usuario.'
-          };
-        }
-
-        // Migración transparente a hash scrypt con sal si el PIN estaba en texto plano
-        if (!isHashedPin(data.pin_hash)) {
-          const upgradedHash = hashUserPin(pin);
-          await client
-            .from('sportstats_users')
-            .update({ pin_hash: upgradedHash })
-            .eq('id', data.id);
-        }
-
-        const isAdmin = data.role === 'admin';
-        const isExpired = !isAdmin && Boolean(data.expires_at && Number(data.expires_at) < nowMs);
-        const isPromoActive = Boolean(freeAccessMode && !isAdmin);
-        const isPro = isAdmin || isPromoActive || !isExpired;
-
-        let resolvedPlanLabel = data.plan_label;
-        if (isPromoActive && isExpired) {
-          resolvedPlanLabel = 'Acceso Libre Promocional';
-        } else if (!resolvedPlanLabel) {
-          resolvedPlanLabel = isPro ? 'Pase Activo' : 'Plan Vencido';
-        }
-
-        if (!isAdmin) {
-          const deletedSet = getDeletedUsernamesSet();
-          if (
-            deletedSet.has(username) ||
-            data.status === 'deleted' ||
-            data.plan_type === 'DELETED' ||
-            data.notes === '[DELETED]'
-          ) {
-            return {
-              success: false,
-              code: 'USER_NOT_FOUND',
-              message: 'Esta cuenta ha sido eliminada por el administrador.'
-            };
-          }
-
-          // Purga automática por inactividad > 30 días (respeta periodo de gracia y VIP pagado vigente)
-          const graceEpochMs = await getInactivityGraceEpochMs();
-          if (isUserInactiveExpired(data, nowMs, graceEpochMs, freeAccessMode)) {
-            await purgeInactiveUserById(data.id, data.username);
-            return {
-              success: false,
-              code: 'USER_NOT_FOUND',
-              message: 'Tu cuenta fue eliminada automáticamente por más de 30 días sin conexión. Por favor regístrate nuevamente.'
-            };
-          }
-
-          if (data.status === 'pending') {
-            return {
-              success: false,
-              code: 'PENDING_APPROVAL',
-              message: 'Tu cuenta está pendiente de activación por el administrador.'
-            };
-          }
-
-          if (data.status === 'suspended') {
-            return {
-              success: false,
-              code: 'SUSPENDED',
-              message: 'Tu cuenta ha sido suspendida. Contacta al administrador.'
-            };
-          }
-        }
-
-        if (!data.bound_device_id) {
-          await client
-            .from('sportstats_users')
-            .update({
-              bound_device_id: cleanDevice,
-              bound_device_name: friendlyDevName,
-              bound_device_updated_at: new Date().toISOString(),
-              last_active_at: nowMs
-            })
-            .eq('id', data.id);
-
-          data.bound_device_id = cleanDevice;
-          data.bound_device_name = friendlyDevName;
-        } else if (data.bound_device_id !== cleanDevice && !isAdmin) {
-          return {
-            success: false,
-            code: 'DEVICE_LOCKED',
-            boundDeviceName: data.bound_device_name || 'Dispositivo Principal',
-            message: `Esta cuenta ya está vinculada a otro dispositivo (${data.bound_device_name || 'dispositivo principal'}). Para cambiar de equipo solicita la desvinculación a tu administrador.`
-          };
-        } else {
-          await client
-            .from('sportstats_users')
-            .update({
-              last_active_at: nowMs,
-              bound_device_name: friendlyDevName
-            })
-            .eq('id', data.id);
-        }
-
-        const daysRemaining = data.expires_at ? Math.max(0, Math.ceil((data.expires_at - nowMs) / (24 * 60 * 60 * 1000))) : null;
-
-        const resolvedUser: AppUser = {
-          id: data.id,
-          username: data.username,
-          email: data.email || null,
-          displayName: data.display_name || undefined,
-          pin: '[PROTECTED]',
-          role: data.role || 'client',
-          status: (isExpired && !isPromoActive) ? 'expired' : (data.status || 'active'),
-          planType: (isPromoActive && isExpired) ? 'FREE_PROMO' : (data.plan_type || '30D'),
-          planLabel: resolvedPlanLabel,
-          createdAt: Number(data.created_at || nowMs),
-          expiresAt: data.expires_at ? Number(data.expires_at) : null,
-          boundDeviceId: data.bound_device_id,
-          boundDeviceName: data.bound_device_name,
-          boundDeviceUpdatedAt: data.bound_device_updated_at,
-          lastActiveAt: nowMs,
-          whatsappNumber: data.whatsapp_number,
-          notes: data.notes,
-          daysRemaining: isPromoActive ? null : daysRemaining,
-          isExpired: !isPro,
-          isPro,
-          authProvider: (data.auth_provider as any) || 'pin',
-          feedbackBonusClaimed: Boolean(data.feedback_bonus_claimed)
-        };
-
-        const sessionToken = createSessionJwt({
-          userId: resolvedUser.id,
-          username: resolvedUser.username,
-          role: resolvedUser.role,
-          deviceId: cleanDevice,
-          ttlDays: 30,
-        });
-
-        return {
-          success: true,
-          isPro,
-          message: isPro ? 'Autenticación exitosa' : 'Tu plan de acceso ha vencido. Puedes ver marcadores básicos o activar tu plan VIP.',
-          sessionToken,
-          user: resolvedUser
-        };
-      }
-    } catch (err) {
-      console.error('[Supabase User Login Excepción]:', err);
-    }
-  }
-
-  // Fallback en base de datos local del servidor
-  const localUsers = getLocalUsersDb();
-  const localUser = localUsers.find((u) => u.username === username);
-  if (localUser) {
-    if (!verifyUserPin(pin, localUser.pin)) {
-      return {
-        success: false,
-        code: 'INVALID_PIN',
-        message: 'El PIN ingresado no es correcto para este usuario.'
-      };
-    }
-
-    // Actualizar automáticamente a hash scrypt si estaba en texto plano
-    if (!isHashedPin(localUser.pin)) {
-      localUser.pin = hashUserPin(pin);
-      saveLocalUsersDb(localUsers);
-    }
-
-    const isAdmin = localUser.role === 'admin';
-    if (!isAdmin) {
-      if (localUser.status === 'pending') {
-        return {
-          success: false,
-          code: 'PENDING_APPROVAL',
-          message: 'Tu cuenta está pendiente de activación por el administrador.'
-        };
-      }
-      if (localUser.status === 'suspended') {
-        return {
-          success: false,
-          code: 'SUSPENDED',
-          message: 'Tu cuenta ha sido suspendida. Contacta al administrador.'
-        };
-      }
-      if (localUser.expiresAt && localUser.expiresAt < nowMs) {
-        return {
-          success: false,
-          code: 'EXPIRED',
-          message: 'Tu plan de acceso ha vencido. Contacta al administrador para renovar.'
-        };
-      }
-    }
-
-    if (!localUser.boundDeviceId) {
-      localUser.boundDeviceId = cleanDevice;
-      localUser.boundDeviceName = friendlyDevName;
-      localUser.boundDeviceUpdatedAt = new Date().toISOString();
-      localUser.lastActiveAt = nowMs;
-      saveLocalUsersDb(localUsers);
-    } else if (localUser.boundDeviceId !== cleanDevice && !isAdmin) {
-      return {
-        success: false,
-        code: 'DEVICE_LOCKED',
-        boundDeviceName: localUser.boundDeviceName || 'Dispositivo Principal',
-        message: `Esta cuenta ya está vinculada a otro dispositivo (${localUser.boundDeviceName || 'dispositivo principal'}). Para cambiar de equipo solicita la desvinculación a tu administrador.`
-      };
-    } else {
-      localUser.lastActiveAt = nowMs;
-      localUser.boundDeviceName = friendlyDevName;
-      saveLocalUsersDb(localUsers);
-    }
-
-    const daysRemaining = localUser.expiresAt
-      ? Math.max(0, Math.ceil((localUser.expiresAt - nowMs) / (24 * 60 * 60 * 1000)))
-      : null;
-
-    const sessionToken = createSessionJwt({
-      userId: localUser.id,
-      username: localUser.username,
-      role: localUser.role,
-      deviceId: cleanDevice,
-      ttlDays: 30,
-    });
-
-    return {
-      success: true,
-      message: 'Autenticación exitosa',
-      sessionToken,
-      user: {
-        ...localUser,
-        pin: '[PROTECTED]',
-        daysRemaining,
-        isExpired: localUser.expiresAt ? localUser.expiresAt < nowMs : false
-      }
-    };
-  }
-
-  return {
-    success: false,
-    code: 'USER_NOT_FOUND',
-    message: 'El usuario no existe o las credenciales no son válidas.'
-  };
-}
-
-export async function registerAppUserRequest(
-  rawUsername: string,
-  rawPin: string,
-  displayName?: string,
-  whatsapp?: string,
-  deviceId?: string,
-  deviceName?: string
-): Promise<{ success: boolean; code?: string; message: string; username?: string }> {
-  const username = normalizeUsername(rawUsername);
-  const pin = String(rawPin || '').trim();
-  const cleanDeviceId = deviceId ? sanitizeText(String(deviceId), 48).toUpperCase() : null;
-  const friendlyDevName = sanitizeText(String(deviceName || 'Dispositivo Web / Móvil'), 80) || 'Dispositivo Web / Móvil';
-
-  if (!username || username.length < 3) {
-    return {
-      success: false,
-      code: 'INVALID_USERNAME',
-      message: 'El nombre de usuario debe tener entre 3 y 20 caracteres (solo letras de a-z y números).'
-    };
-  }
-
-  if (!pin || pin.length < 4) {
-    return {
-      success: false,
-      code: 'INVALID_PIN',
-      message: 'El PIN debe tener al menos 4 dígitos.'
-    };
-  }
-
-  const client = getSupabaseClient();
-  const nowMs = Date.now();
-  const cleanDisplayName = displayName ? sanitizeText(displayName, 60) : undefined;
-  const cleanWhatsapp = whatsapp ? sanitizePhone(whatsapp) : undefined;
-  const hashedPin = hashUserPin(pin);
-
-  // 1. Guardar siempre en el respaldo local del servidor para garantizar 0 fallos de conexión
-  const localUsers = getLocalUsersDb();
-
-  // Prevención de creación masiva/infinita desde un mismo dispositivo
-  if (cleanDeviceId) {
-    const pendingOnDevice = localUsers.find(
-      (u) => u.boundDeviceId === cleanDeviceId && u.status === 'pending' && u.username !== username
-    );
-    if (pendingOnDevice) {
-      return {
-        success: false,
-        code: 'DEVICE_PENDING_EXISTS',
-        message: `Ya tienes una solicitud pendiente (@${pendingOnDevice.username}) registrada desde este dispositivo. Espera a que el administrador la active o ingresa con tus credenciales.`
-      };
-    }
-  }
-
-  const existingLocal = localUsers.find((u) => u.username === username);
-  if (existingLocal && existingLocal.status === 'active') {
-    return {
-      success: false,
-      code: 'USER_EXISTS',
-      message: 'Este nombre de usuario ya está activo y registrado. Elige otro o inicia sesión.'
-    };
-  }
-
-  const newRecord: AppUser = existingLocal || {
-    id: crypto.randomUUID ? crypto.randomUUID() : `USR-${Date.now().toString(36).toUpperCase()}`,
-    username,
-    displayName: cleanDisplayName,
-    pin: hashedPin,
-    role: 'client',
-    status: 'pending',
-    planType: 'PENDING',
-    planLabel: 'Pendiente de Activación',
-    createdAt: nowMs,
-    expiresAt: null,
-    boundDeviceId: cleanDeviceId,
-    boundDeviceName: friendlyDevName,
-    whatsappNumber: cleanWhatsapp || null,
-    daysRemaining: 0,
-    isExpired: false
-  };
-
-  if (existingLocal) {
-    existingLocal.pin = hashedPin;
-    if (cleanDisplayName) existingLocal.displayName = cleanDisplayName;
-    if (cleanWhatsapp) existingLocal.whatsappNumber = cleanWhatsapp;
-    if (cleanDeviceId) {
-      existingLocal.boundDeviceId = cleanDeviceId;
-      existingLocal.boundDeviceName = friendlyDevName;
-    }
-  } else {
-    localUsers.unshift(newRecord);
-  }
-  saveLocalUsersDb(localUsers);
-
-  // 2. Sincronizar con Supabase si está configurado
-  if (client) {
-    try {
-      const { data: existing } = await client
-        .from('sportstats_users')
-        .select('id, username, status')
-        .eq('username', username)
-        .maybeSingle();
-
-      if (existing) {
-        if (existing.status === 'active') {
-          return {
-            success: false,
-            code: 'USER_EXISTS',
-            message: 'Este nombre de usuario ya está registrado. Elige otro o inicia sesión.'
-          };
-        }
-        // Si estaba en pending, actualizar sus datos de solicitud con PIN hasheado
-        await client
-          .from('sportstats_users')
-          .update({
-            pin_hash: hashedPin,
-            display_name: cleanDisplayName || null,
-            whatsapp_number: cleanWhatsapp || null
-          })
-          .eq('id', existing.id);
-
-        return {
-          success: true,
-          message: 'Solicitud actualizada con éxito. Contacta al administrador para activar tu acceso.',
-          username
-        };
-      }
-
-      const { error } = await client.from('sportstats_users').insert({
-        username,
-        display_name: cleanDisplayName || null,
-        pin_hash: hashedPin,
-        role: 'client',
-        status: 'pending',
-        plan_type: 'PENDING',
-        plan_label: 'Pendiente de Activación',
-        created_at: nowMs,
-        expires_at: null,
-        bound_device_id: null,
-        whatsapp_number: cleanWhatsapp || null
-      });
-
-      if (error) {
-        console.warn('[Supabase Register Fallback Local]:', error.message);
-      }
-    } catch (err) {
-      console.warn('[Supabase Register Excepción Fallback Local]:', err);
-    }
-  }
-
-  return {
-    success: true,
-    message: 'Solicitud creada con éxito. Contacta al administrador para activar tu acceso.',
-    username
-  };
-}
-
 const DELETED_USERS_FILE = IS_VERCEL
   ? path.resolve('/tmp', 'sportstats_deleted_users.json')
   : path.resolve(process.cwd(), 'sportstats_deleted_users.json');
@@ -1174,7 +711,7 @@ export async function adminUpsertAppUser(user: Partial<AppUser>): Promise<boolea
     ? hashUserPin(incomingPin)
     : existingIdx >= 0
     ? localUsers[existingIdx].pin
-    : hashUserPin('1234');
+    : hashUserPin(crypto.randomUUID());
 
   const localRecord: AppUser = {
     id: existingIdx >= 0 ? localUsers[existingIdx].id : (crypto.randomUUID ? crypto.randomUUID() : `USR-${Date.now().toString(36).toUpperCase()}`),
@@ -1816,6 +1353,9 @@ export async function verifyOAuthIdentityToken(
   return { verified: false, error: 'No se pudo certificar la autenticidad del token con ningún proveedor' };
 }
 
+/** La única cuenta que administra la app. */
+const OWNER_EMAIL = 'dgcontrerasb@gmail.com';
+
 export async function loginOrRegisterGoogleUser(
   rawEmail: string,
   rawDisplayName: string,
@@ -1825,9 +1365,7 @@ export async function loginOrRegisterGoogleUser(
   accessToken?: string,
   providerToken?: string,
   clientSubnetHash?: string,
-  freeAccessMode = false,
-  customUsername?: string,
-  customPin?: string
+  freeAccessMode = false
 ): Promise<LoginResult> {
   const email = String(rawEmail || '').toLowerCase().trim();
   if (!email || !email.includes('@')) {
@@ -1876,17 +1414,13 @@ export async function loginOrRegisterGoogleUser(
   const friendlyDevName = sanitizeText(String(deviceName || 'Dispositivo Web / Móvil'), 80);
   const nowMs = Date.now();
 
-  const isOwnerAdmin =
-    email === 'dgcontrerasb@gmail.com' ||
-    email === 'dgcontreras@gmail.com' ||
-    email.startsWith('dgcontreras');
-
-  if (isOwnerAdmin) {
+  if (email === OWNER_EMAIL) {
     const sessionToken = createSessionJwt({
       userId: 'admin-owner',
       username: 'admin',
       role: 'admin',
       deviceId: cleanDevice,
+      authProvider: 'google',
       ttlDays: 30,
     });
 
@@ -1974,15 +1508,6 @@ export async function loginOrRegisterGoogleUser(
 
     if (existingUser) {
 
-      // Si el usuario proporcionó un PIN personalizado durante este registro/vincular, actualizar su hash
-      if (customPin && customPin.trim().length >= 4) {
-        const newPinHash = hashUserPin(customPin.trim());
-        await client.from('sportstats_users').update({
-          pin_hash: newPinHash
-        }).eq('id', existingUser.id);
-        existingUser.pin_hash = newPinHash;
-      }
-
       // En entorno local o dispositivo de pruebas del administrador: auto-vincular sin bloquear
       const isLocalOrDev = process.env.NODE_ENV !== 'production' || !process.env.VERCEL;
       const isAdminTestDevice = isLocalOrDev || cleanDevice.startsWith('DEV-');
@@ -2029,7 +1554,7 @@ export async function loginOrRegisterGoogleUser(
       const sessionToken = createSessionJwt({
         userId: existingUser.id,
         username: existingUser.username,
-        role: existingUser.role || 'client',
+        role: 'client',
         deviceId: cleanDevice,
         authProvider: 'google',
         ttlDays: 30
@@ -2048,7 +1573,7 @@ export async function loginOrRegisterGoogleUser(
           email: existingUser.email,
           displayName: existingUser.display_name || rawDisplayName,
           pin: '[PROTECTED]',
-          role: existingUser.role || 'client',
+          role: 'client',
           status: isExpired ? 'expired' : (existingUser.status || 'active'),
           planType: isPromoActive && !hasExplicitActiveVip ? 'FREE_PROMO' : (existingUser.plan_type || 'GOOGLE_TRIAL'),
           planLabel: resolvedPlanLabel,
@@ -2130,37 +1655,11 @@ export async function loginOrRegisterGoogleUser(
       generatedUsername = `user${Math.floor(100 + Math.random() * 900)}`;
     }
 
-    let chosenUsername = generatedUsername;
-    if (customUsername && customUsername.trim().length >= 3) {
-      const cleanCustom = customUsername.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20);
-      if (cleanCustom.length >= 3) {
-        try {
-          const { data: userWithSameName } = await client
-            .from('sportstats_users')
-            .select('id')
-            .eq('username', cleanCustom)
-            .maybeSingle();
-          if (!userWithSameName) {
-            chosenUsername = cleanCustom;
-          } else {
-            chosenUsername = `${cleanCustom.slice(0, 16)}${Math.floor(10 + Math.random() * 89)}`;
-          }
-        } catch {
-          chosenUsername = cleanCustom;
-        }
-      }
-    }
-
-    let chosenPinHash = 'GOOGLE_OAUTH';
-    if (customPin && customPin.trim().length >= 4) {
-      chosenPinHash = hashUserPin(customPin.trim());
-    }
-
     const newUserData: Record<string, any> = {
-      username: chosenUsername,
+      username: generatedUsername,
       email,
-      display_name: rawDisplayName || chosenUsername,
-      pin_hash: chosenPinHash,
+      display_name: rawDisplayName || generatedUsername,
+      pin_hash: 'GOOGLE_OAUTH',
       role: 'client',
       status: isPro ? 'active' : 'expired',
       plan_type: planType,

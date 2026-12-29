@@ -12,8 +12,6 @@ import {
   upsertSupabaseLicense,
   updateSupabaseLicenseStatus,
   verifyAndConsumeRecoveryOtp,
-  loginAppUser,
-  registerAppUserRequest,
   adminListAppUsers,
   adminResetAppUserDevice,
   adminRenewAppUser,
@@ -5002,45 +5000,6 @@ app.delete('/api/admin/logo', async (req, res) => {
   }
 });
 
-app.post('/api/auth/login', async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-
-  try {
-    const { username, pin, deviceId, deviceName } = req.body || {};
-    const cfg = getAdminConfig();
-    const isFreeMode = cfg.freeAccessMode !== undefined ? Boolean(cfg.freeAccessMode) : true;
-    const result = await loginAppUser(username, pin, deviceId, deviceName, isFreeMode);
-    if (!result.success && (result.code === 'INVALID_PIN' || result.code === 'USER_NOT_FOUND')) {
-      await recordAuthFailure(req);
-    } else if (result.success) {
-      clearAuthFailures(req);
-      if (result.sessionToken) {
-        setSecureSessionCookie(res, result.sessionToken, req);
-      }
-      recordOnlinePresence({
-        username: String(username || '').toLowerCase(),
-        displayName: result.user?.displayName || String(username || ''),
-        deviceId: String(deviceId || ''),
-        deviceInfo: String(deviceName || '')
-      });
-    }
-    return res.json(result);
-  } catch {
-    return res.status(500).json({ success: false, message: 'Error interno en inicio de sesión' });
-  }
-});
-
-app.post('/api/auth/register-request', dataRateLimitMiddleware, async (req, res) => {
-  try {
-    const { username, pin, displayName, whatsapp, deviceId, deviceName } = req.body || {};
-    const result = await registerAppUserRequest(username, pin, displayName, whatsapp, deviceId, deviceName);
-    return res.json(result);
-  } catch {
-    return res.status(500).json({ success: false, message: 'Error al procesar solicitud' });
-  }
-});
-
-
 app.get('/api/auth/session', async (req, res) => {
   const session = extractSessionFromRequest(req);
   if (!session) {
@@ -5093,7 +5052,7 @@ app.get('/api/auth/session', async (req, res) => {
             inactivePurged = true;
           } else {
             latestExpiresAt = dbUser.expires_at ? Number(dbUser.expires_at) : null;
-            latestRole = dbUser.role || session.role;
+            latestRole = 'client'; // el único administrador es 'admin-owner', que no pasa por aquí
             if (dbUser.username) latestUsername = dbUser.username;
             if (dbUser.display_name) latestDisplayName = dbUser.display_name;
             // Actualizar última conexión en Supabase (máx. 1 escritura cada 6h por usuario)
@@ -5172,7 +5131,7 @@ app.get('/api/auth/config', (req, res) => {
 
 app.post('/api/auth/google', async (req, res) => {
   try {
-    const { email, displayName, deviceId, deviceName, fingerprint, accessToken, providerToken, customUsername, customPin } = req.body || {};
+    const { email, displayName, deviceId, deviceName, fingerprint, accessToken, providerToken } = req.body || {};
     const clientIp = getClientIp(req);
     const subnetHash = calculateSubnetHash(clientIp);
     const cfg = getAdminConfig();
@@ -5186,9 +5145,7 @@ app.post('/api/auth/google', async (req, res) => {
       accessToken,
       providerToken,
       subnetHash,
-      isFreeMode,
-      customUsername,
-      customPin
+      isFreeMode
     );
     if (result.success && result.user) {
       if (result.sessionToken) {
@@ -5221,7 +5178,7 @@ app.post('/api/user/redeem-code', async (req, res) => {
       const updatedJwt = createSessionJwt({
         userId: result.user.id || 'client',
         username: result.user.username || 'user',
-        role: (result.user.role === 'admin' ? 'admin' : 'client') as 'admin' | 'client',
+        role: 'client',
         deviceId: cleanDev,
         isVip: true,
         expiresAt: result.user.expiresAt,
