@@ -14572,54 +14572,6 @@ app.get("/api/admin/telemetry", dataRateLimitMiddleware, async (req, res) => {
     serverReady: true
   });
 });
-app.get("/api/market-odds", dataRateLimitMiddleware, async (req, res) => {
-  res.setHeader("Cache-Control", "public, s-maxage=1800, stale-while-revalidate=3600");
-  const sport = sanitizeText(req.query.sport || "soccer_epl", 32);
-  const isVip = Boolean(req.isVipUser);
-  if (!isVip) {
-    return res.json({
-      success: true,
-      isVip: false,
-      source: "zero_trust_masked",
-      sport,
-      odds: [],
-      message: "Las cuotas de mercado en tiempo real requieren suscripci\xF3n VIP activa."
-    });
-  }
-  const oddsKey = getSecretKey("ODDS_API_KEY");
-  const isNBA = sport.includes("nba") || sport.includes("basketball");
-  const cacheKey = isNBA ? "odds_nba_v1" : "odds_soccer";
-  const cached = getCacheItem(cacheKey);
-  const cacheTTL = isNBA ? 10 * 60 * 1e3 : 60 * 60 * 1e3;
-  if (cached && Date.now() - cached.timestamp < cacheTTL) {
-    return res.json({ success: true, source: "persistent_disk_cache", sport: isNBA ? "basketball_nba" : "soccer_epl", odds: cached.data });
-  }
-  if (!oddsKey) {
-    return res.json({ success: false, message: "No The Odds API key configured.", sport, odds: cached?.data || [] });
-  }
-  try {
-    const data = await runSingleFlight(cacheKey, async () => {
-      const targetUrl = isNBA ? `https://api.the-odds-api.com/v4/sports/basketball_nba/odds/?apiKey=${oddsKey}&regions=us,eu&markets=h2h,spreads,totals` : `https://api.the-odds-api.com/v4/sports/soccer_epl/odds/?apiKey=${oddsKey}&regions=eu&markets=h2h`;
-      const apiRes = await fetchWithStrictTimeout(targetUrl, { method: "GET", timeoutMs: 4500 });
-      if (!apiRes.ok) {
-        if (cached) return cached.data;
-        return [];
-      }
-      const fetched = await apiRes.json();
-      setCacheItem(cacheKey, fetched);
-      return fetched;
-    });
-    return res.json({
-      success: true,
-      source: "the_odds_api_coalesced",
-      sport: isNBA ? "basketball_nba" : "soccer_epl",
-      odds: data
-    });
-  } catch {
-    if (cached) return res.json({ success: true, source: "fallback_disk_cache", sport, odds: cached.data });
-    return res.json({ success: false, error: "Error al consultar cuotas externas", odds: [] });
-  }
-});
 app.get("/api/nba/summary", dataRateLimitMiddleware, async (req, res) => {
   res.setHeader("Cache-Control", "public, s-maxage=60, stale-while-revalidate=180");
   const eventId = sanitizeText(req.query.eventId || req.query.id || "", 32);

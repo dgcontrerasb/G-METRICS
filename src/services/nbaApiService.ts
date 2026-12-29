@@ -21,88 +21,6 @@ export function americanToDecimal(americanStr?: string | number): number | undef
   return dec;
 }
 
-const NBA_TEAM_MASCOTS = [
-  'trail blazers',
-  'blazers',
-  'timberwolves',
-  'clippers',
-  'lakers',
-  'spurs',
-  'knicks',
-  'nets',
-  'thunder',
-  'celtics',
-  'mavericks',
-  'nuggets',
-  'warriors',
-  'pelicans',
-  'grizzlies',
-  'hornets',
-  'pistons',
-  'raptors',
-  'wizards',
-  'rockets',
-  'kings',
-  'hawks',
-  'heat',
-  'cavaliers',
-  '76ers',
-  'sixers',
-  'bucks',
-  'bulls',
-  'magic',
-  'pacers',
-  'suns',
-  'jazz'
-];
-
-function extractNBAMascot(normalizedName: string): string | null {
-  const padded = ` ${normalizedName} `;
-  for (const rawMascot of NBA_TEAM_MASCOTS) {
-    if (padded.includes(` ${rawMascot} `)) {
-      if (rawMascot === 'trail blazers') return 'blazers';
-      if (rawMascot === 'sixers') return '76ers';
-      return rawMascot;
-    }
-  }
-  return null;
-}
-
-/**
- * Matches two basketball team names strictly without colliding on shared cities (e.g. LA Clippers vs Los Angeles Lakers).
- */
-export function nbaTeamNamesMatch(teamA: string, teamB: string): boolean {
-  const norm = (s: string) =>
-    (s || '')
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-  const a = norm(teamA);
-  const b = norm(teamB);
-  if (!a || !b) return false;
-  if (a === b) return true;
-
-  const mascotA = extractNBAMascot(a);
-  const mascotB = extractNBAMascot(b);
-  if (mascotA && mascotB) {
-    return mascotA === mascotB;
-  }
-
-  if (a.length >= 6 && b.length >= 6 && (a.includes(b) || b.includes(a))) {
-    return true;
-  }
-
-  const tokensA = a.split(' ');
-  const tokensB = b.split(' ');
-  const lastA = tokensA[tokensA.length - 1] || '';
-  const lastB = tokensB[tokensB.length - 1] || '';
-  return lastA.length >= 5 && lastA === lastB;
-}
-
 function parseWinLossSummary(summary?: string): { wins?: number; losses?: number } {
   if (!summary || typeof summary !== 'string') return {};
   const m = summary.trim().match(/^(\d+)\s*-\s*(\d+)/);
@@ -1887,6 +1805,24 @@ function buildKeyPlayersFromRoster(roster: any, fullTeamName: string): NBAPlayer
   return [...startersProps, ...benchProps];
 }
 
+/** Cuota vigente del marcador de ESPN (`close` es la actual mientras el partido no empieza). */
+export function parseEspnCurrentOdds(board: any): NBAMatchFixture['externalOdds'] {
+  const homeMoneyline = americanToDecimal(board?.moneyline?.home?.close?.odds);
+  const awayMoneyline = americanToDecimal(board?.moneyline?.away?.close?.odds);
+  if (homeMoneyline === undefined || awayMoneyline === undefined) return undefined;
+  return {
+    bookmaker: board.provider?.name || 'DraftKings',
+    homeMoneyline,
+    awayMoneyline,
+    spreadPoint: parseMarketLine(board.pointSpread?.home?.close?.line),
+    homeSpreadOdds: americanToDecimal(board.pointSpread?.home?.close?.odds),
+    awaySpreadOdds: americanToDecimal(board.pointSpread?.away?.close?.odds),
+    totalPoint: parseMarketLine(board.total?.over?.close?.line),
+    overOdds: americanToDecimal(board.total?.over?.close?.odds),
+    underOdds: americanToDecimal(board.total?.under?.close?.odds)
+  };
+}
+
 /**
  * Converts a raw ESPN scoreboard event into a validated NBAMatchFixture
  */
@@ -2482,24 +2418,9 @@ export async function fetchNBAFixtures(
     }
   }
 
-  // 2. Fetch official NBA live & scheduled scoreboard and real market odds from server
+  // 2. Fetch official NBA live & scheduled scoreboard (includes current DraftKings odds)
   try {
-    const [sbRes, oddsRes] = await Promise.allSettled([
-      fetch(`/api/nba/scoreboard?date=${encodeURIComponent(targetDate)}`),
-      fetch('/api/market-odds?sport=basketball_nba')
-    ]);
-
-    let externalOddsList: any[] = [];
-    if (oddsRes.status === 'fulfilled' && oddsRes.value.ok) {
-      try {
-        const oddsJson = await oddsRes.value.json();
-        if (oddsJson.success && Array.isArray(oddsJson.odds)) {
-          externalOddsList = oddsJson.odds;
-        }
-      } catch {
-        // ignore
-      }
-    }
+    const [sbRes] = await Promise.allSettled([fetch(`/api/nba/scoreboard?date=${encodeURIComponent(targetDate)}`)]);
 
     if (sbRes.status === 'fulfilled' && sbRes.value.ok) {
       const json = await sbRes.value.json();
@@ -2512,44 +2433,9 @@ export async function fetchNBAFixtures(
         for (const ev of json.events) {
           const match = convertESPNEventToNBAMatch(ev, targetDate);
           if (match) {
-            // Solo adjuntar cuotas externas cuando el partido aún no comienza (SCHEDULED) y sin colisión de ciudades
-            if (match.status === 'SCHEDULED' && externalOddsList.length > 0) {
-              const foundOdds = externalOddsList.find(
-                (g: any) =>
-                  nbaTeamNamesMatch(match.homeTeam.name, String(g.home_team || '')) &&
-                  nbaTeamNamesMatch(match.awayTeam.name, String(g.away_team || ''))
-              );
-
-              if (foundOdds && Array.isArray(foundOdds.bookmakers) && foundOdds.bookmakers.length > 0) {
-                const bm =
-                  foundOdds.bookmakers.find((b: any) => b.key === 'draftkings' || b.key === 'pinnacle' || b.key === 'fanduel') ||
-                  foundOdds.bookmakers[0];
-
-                const h2h = bm.markets?.find((m: any) => m.key === 'h2h');
-                const spreads = bm.markets?.find((m: any) => m.key === 'spreads');
-                const totals = bm.markets?.find((m: any) => m.key === 'totals');
-
-                const hOutcome = h2h?.outcomes?.find((o: any) => o.name === foundOdds.home_team);
-                const aOutcome = h2h?.outcomes?.find((o: any) => o.name === foundOdds.away_team);
-
-                const hSpread = spreads?.outcomes?.find((o: any) => o.name === foundOdds.home_team);
-                const aSpread = spreads?.outcomes?.find((o: any) => o.name === foundOdds.away_team);
-
-                const overOut = totals?.outcomes?.find((o: any) => o.name === 'Over');
-                const underOut = totals?.outcomes?.find((o: any) => o.name === 'Under');
-
-                match.externalOdds = {
-                  bookmaker: bm.title || 'DraftKings',
-                  homeMoneyline: hOutcome?.price,
-                  awayMoneyline: aOutcome?.price,
-                  spreadPoint: hSpread?.point,
-                  homeSpreadOdds: hSpread?.price,
-                  awaySpreadOdds: aSpread?.price,
-                  totalPoint: overOut?.point,
-                  overOdds: overOut?.price,
-                  underOdds: underOut?.price
-                };
-              }
+            // Cuota vigente de DraftKings, solo antes de empezar el partido
+            if (match.status === 'SCHEDULED' && match.league?.id === 'nba') {
+              match.externalOdds = parseEspnCurrentOdds(ev?.competitions?.[0]?.odds?.[0]);
             }
 
             if (applyPreMatchLockToFixture(match, lockMap)) {

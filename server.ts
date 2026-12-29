@@ -3796,66 +3796,6 @@ app.get('/api/admin/telemetry', dataRateLimitMiddleware, async (req, res) => {
   });
 });
 
-// 2b. The Odds API (Soporta Fútbol EPL y Baloncesto NBA oficial)
-app.get('/api/market-odds', dataRateLimitMiddleware, async (req, res) => {
-  res.setHeader('Cache-Control', 'public, s-maxage=1800, stale-while-revalidate=3600');
-  const sport = sanitizeText((req.query.sport as string) || 'soccer_epl', 32);
-  const isVip = Boolean((req as any).isVipUser);
-
-  // Zero-Trust Masking: Cuotas reales en tiempo real bloqueadas para cuentas sin suscripción VIP activa
-  if (!isVip) {
-    return res.json({
-      success: true,
-      isVip: false,
-      source: 'zero_trust_masked',
-      sport,
-      odds: [],
-      message: 'Las cuotas de mercado en tiempo real requieren suscripción VIP activa.'
-    });
-  }
-  const oddsKey = getSecretKey('ODDS_API_KEY');
-  const isNBA = sport.includes('nba') || sport.includes('basketball');
-  const cacheKey = isNBA ? 'odds_nba_v1' : 'odds_soccer';
-  const cached = getCacheItem<any>(cacheKey);
-
-  // NBA: TTL de 10 minutos para mantener frescura de cuotas y no agotar las 500 solicitudes mensuales
-  const cacheTTL = isNBA ? 10 * 60 * 1000 : 60 * 60 * 1000;
-
-  if (cached && Date.now() - cached.timestamp < cacheTTL) {
-    return res.json({ success: true, source: 'persistent_disk_cache', sport: isNBA ? 'basketball_nba' : 'soccer_epl', odds: cached.data });
-  }
-
-  if (!oddsKey) {
-    return res.json({ success: false, message: 'No The Odds API key configured.', sport, odds: cached?.data || [] });
-  }
-
-  try {
-    const data = await runSingleFlight(cacheKey, async () => {
-      const targetUrl = isNBA
-        ? `https://api.the-odds-api.com/v4/sports/basketball_nba/odds/?apiKey=${oddsKey}&regions=us,eu&markets=h2h,spreads,totals`
-        : `https://api.the-odds-api.com/v4/sports/soccer_epl/odds/?apiKey=${oddsKey}&regions=eu&markets=h2h`;
-
-      const apiRes = await fetchWithStrictTimeout(targetUrl, { method: 'GET', timeoutMs: 4500 });
-      if (!apiRes.ok) {
-        if (cached) return cached.data;
-        return [];
-      }
-      const fetched = await apiRes.json();
-      setCacheItem(cacheKey, fetched);
-      return fetched;
-    });
-    return res.json({
-      success: true,
-      source: 'the_odds_api_coalesced',
-      sport: isNBA ? 'basketball_nba' : 'soccer_epl',
-      odds: data
-    });
-  } catch {
-    if (cached) return res.json({ success: true, source: 'fallback_disk_cache', sport, odds: cached.data });
-    return res.json({ success: false, error: 'Error al consultar cuotas externas', odds: [] });
-  }
-});
-
 // 2b-2. ESPN NBA Match Summary (Boxscore, Lesiones oficiales y PickCenter cuotas reales)
 app.get('/api/nba/summary', dataRateLimitMiddleware, async (req, res) => {
   res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=180');
