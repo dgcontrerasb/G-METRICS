@@ -14,8 +14,7 @@ import {
   FileText,
   Sparkles,
   CheckCircle2,
-  Trash2,
-  ShieldCheck
+  Trash2
 } from 'lucide-react';
 import { MatchFixture, NBAMatchFixture, ParlayPick, GMetricsSingleBetSuggestion, SmartParlaySlip, BettingMarketSuggestion } from '../../types';
 import {
@@ -40,32 +39,10 @@ export interface AdminParlaysBetaTabProps {
   onCloseAdmin: () => void;
 }
 
-const LOCAL_SMART_SLIPS_KEY = 'gmetrics_smart_parlays_slips_v5';
-
-function getStoredSmartSlips(): SmartParlaySlip[] {
+/** Borra las copias del historial que versiones anteriores dejaban en este navegador. */
+function clearStoredSmartSlips(): void {
   try {
-    // Limpia la caché local de versiones antiguas de almacenamiento
-    localStorage.removeItem('gmetrics_smart_parlays_slips_v3');
-    localStorage.removeItem('gmetrics_smart_parlays_slips_v4');
-    const raw = localStorage.getItem(LOCAL_SMART_SLIPS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        return parsed.filter(
-          (s: SmartParlaySlip) => s && s.id && !s.id.includes('seed')
-        );
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return [];
-}
-
-function saveStoredSmartSlips(slips: SmartParlaySlip[]): void {
-  try {
-    const clean = slips.filter((s) => s && !s.id.includes('seed'));
-    localStorage.setItem(LOCAL_SMART_SLIPS_KEY, JSON.stringify(clean));
+    ['v3', 'v4', 'v5'].forEach((v) => localStorage.removeItem(`gmetrics_smart_parlays_slips_${v}`));
   } catch {
     // ignore
   }
@@ -88,11 +65,10 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
   const [singleSportFilter, setSingleSportFilter] = useState<'ALL' | 'SOCCER' | 'NBA'>('ALL');
   const [singleTopLimit, setSingleTopLimit] = useState<5 | 10>(5);
 
-  const [smartSlips, setSmartSlips] = useState<SmartParlaySlip[]>(() => getStoredSmartSlips());
+  const [smartSlips, setSmartSlips] = useState<SmartParlaySlip[]>([]);
   const [singlesHistory, setSinglesHistory] = useState<GMetricsSingleBetSuggestion[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isGeneratingToday, setIsGeneratingToday] = useState<boolean>(false);
-  const [isSealingSingles, setIsSealingSingles] = useState<boolean>(false);
   const [confirmPurge, setConfirmPurge] = useState<boolean>(false);
   const [isPurging, setIsPurging] = useState<boolean>(false);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
@@ -266,7 +242,6 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
             (s: SmartParlaySlip) => s && s.id && !s.id.includes('seed')
           );
           setSmartSlips(clean);
-          saveStoredSmartSlips(clean);
         }
         setSuccessNotice(data.message || 'Parlays reales generados y certificados para hoy.');
         setTimeout(() => setSuccessNotice(null), 4500);
@@ -278,7 +253,6 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
           if (localGenerated.length > 0) {
             const updated = [...localGenerated, ...smartSlips.filter((s) => s.date !== todayStr)];
             setSmartSlips(updated);
-            saveStoredSmartSlips(updated);
             setSuccessNotice(`⚡ Generados ${localGenerated.length} parlays reales en motor local.`);
             setTimeout(() => setSuccessNotice(null), 4500);
           } else {
@@ -297,7 +271,6 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
         if (localGenerated.length > 0) {
           const updated = [...localGenerated, ...smartSlips.filter((s) => s.date !== todayStr)];
           setSmartSlips(updated);
-          saveStoredSmartSlips(updated);
           setSuccessNotice(`⚡ Generados ${localGenerated.length} parlays reales en motor local.`);
           setTimeout(() => setSuccessNotice(null), 4500);
         } else {
@@ -341,12 +314,8 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
             const cleanSlips = data.slips.filter(
               (s: SmartParlaySlip) => s && s.id && !s.id.includes('seed')
             );
-            const localStored = getStoredSmartSlips();
-            const mergedSlips = cleanSlips.length > 0 ? cleanSlips : localStored;
+            const mergedSlips = cleanSlips;
             setSmartSlips(mergedSlips);
-            if (mergedSlips.length > 0) {
-              saveStoredSmartSlips(mergedSlips);
-            }
 
             // Auto-generación con datos reales si no existen boletos para hoy y hay partidos disponibles
             const todayStr = getColombiaDateString(0);
@@ -420,7 +389,6 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
                   if (genData.success && Array.isArray(genData.slips) && genData.slips.length > 0) {
                     const fresh = genData.slips.filter((s: SmartParlaySlip) => s && !s.id.includes('seed'));
                     setSmartSlips(fresh);
-                    saveStoredSmartSlips(fresh);
                   }
                 })
                 .catch(() => {
@@ -429,7 +397,6 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
                     if (localGen.length > 0) {
                       const updated = [...localGen, ...mergedSlips.filter((s: SmartParlaySlip) => s.date !== todayStr)];
                       setSmartSlips(updated);
-                      saveStoredSmartSlips(updated);
                     }
                   } catch {
                     // non-fatal
@@ -446,7 +413,6 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
         const localGenerated = generateSmartParlays(effective, todayStr, effectiveNBAFixtures);
         if (localGenerated.length > 0) {
           setSmartSlips(localGenerated);
-          saveStoredSmartSlips(localGenerated);
         }
       }
     } catch {
@@ -455,7 +421,6 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
       const localGenerated = generateSmartParlays(effective, todayStr, effectiveNBAFixtures);
       if (localGenerated.length > 0) {
         setSmartSlips(localGenerated);
-        saveStoredSmartSlips(localGenerated);
       }
     } finally {
       setIsLoading(false);
@@ -463,6 +428,7 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
   }, [fixtures, effectiveNBAFixtures, getAdminAuthHeaders]);
 
   useEffect(() => {
+    clearStoredSmartSlips();
     fetchSmartParlaysAndMetrics(false);
   }, [fetchSmartParlaysAndMetrics]);
 
@@ -516,68 +482,6 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
   const singleValueBets = useMemo<GMetricsSingleBetSuggestion[]>(() => {
     return generateGMetricsSingleValueBets(effectiveFixtures, false, singleTopLimit, effectiveNBAFixtures);
   }, [effectiveFixtures, singleTopLimit, effectiveNBAFixtures]);
-
-  // Sellado automático pre-partido (insert-only, 1 llamada dedup en sessionStorage) + sellado manual
-  const sealSinglesBatch = useCallback(
-    async (items: GMetricsSingleBetSuggestion[], manual = false) => {
-      if (!items || items.length === 0) return;
-      const scheduledSoccer = new Set(
-        effectiveFixtures.filter((f) => f.status === 'SCHEDULED').map((f) => String(f.id))
-      );
-      const scheduledNBA = new Set(
-        effectiveNBAFixtures.filter((f: NBAMatchFixture) => f.status === 'SCHEDULED').map((f: NBAMatchFixture) => String(f.id))
-      );
-      const eligible = items.filter((s) =>
-        s.sport === 'NBA' ? scheduledNBA.has(String(s.fixtureId)) : scheduledSoccer.has(String(s.fixtureId))
-      );
-      if (eligible.length === 0) {
-        if (manual) {
-          setErrorMsg('No hay partidos pre-partido (SCHEDULED) elegibles para sellar sin contaminar la auditoría.');
-        }
-        return;
-      }
-      const target = eligible;
-
-      const todayStr = getColombiaDateString(0);
-      const cacheKey = `gmetrics_sealed_singles_sig_${todayStr}`;
-      const sig = target.map((t) => `${t.fixtureId}:${t.marketKey}`).sort().join('|');
-      if (!manual && sessionStorage.getItem(cacheKey) === sig) return;
-
-      if (manual) setIsSealingSingles(true);
-      try {
-        const res = await fetch('/api/admin/singles/seal', {
-          method: 'POST',
-          headers: getAdminAuthHeaders(true),
-          body: JSON.stringify({ singles: target })
-        });
-        if (res.ok) {
-          sessionStorage.setItem(cacheKey, sig);
-          const sRes = await fetch('/api/admin/singles/metrics', { headers: getAdminAuthHeaders(false) });
-          if (sRes.ok) {
-            const sJson = await sRes.json();
-            if (sJson.success && Array.isArray(sJson.singles)) {
-              setSinglesHistory(sJson.singles);
-            }
-          }
-          if (manual) {
-            setSuccessNotice(`🔒 Selladas ${target.length} apuestas sencillas en el historial real.`);
-            setTimeout(() => setSuccessNotice(null), 4000);
-          }
-        }
-      } catch {
-        // non-fatal
-      } finally {
-        if (manual) setIsSealingSingles(false);
-      }
-    },
-    [effectiveFixtures, effectiveNBAFixtures, getAdminAuthHeaders]
-  );
-
-  useEffect(() => {
-    if (singleValueBets.length > 0) {
-      sealSinglesBatch(singleValueBets, false);
-    }
-  }, [singleValueBets, sealSinglesBatch]);
 
   const filteredSingles = useMemo(() => {
     const source = singlesViewMode === 'HISTORY' ? periodSinglesHistory : singleValueBets;
@@ -750,7 +654,7 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
               </span>
             </div>
             <span className="text-[10.5px] text-[#8b949e] font-mono block">
-              Sellado Pre-Partido · Liquidación Multi-Liga & Retención 35 Días
+              Sugerencias del día · Ya no se guarda historial
             </span>
           </div>
         </div>
@@ -1153,7 +1057,7 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
 
             {auditSinglesRows.length === 0 ? (
               <div className="p-6 text-center text-[#8b949e] text-xs">
-                Aún no hay apuestas sencillas selladas. Abre la pestaña "Sencillas (+EV)" o pulsa "Sellar Sencillas de Hoy" para empezar a registrarlas.
+                Este historial ya no se guarda: usaba cuotas calculadas por la app, no de una casa.
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -1526,19 +1430,6 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              {singlesViewMode === 'TODAY' && (
-                <button
-                  type="button"
-                  onClick={() => sealSinglesBatch(singleValueBets, true)}
-                  disabled={isSealingSingles || singleValueBets.length === 0}
-                  className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-[#00ff66] border border-emerald-500/40 disabled:opacity-50 font-mono text-[11px] font-bold flex items-center gap-1 cursor-pointer transition"
-                  title="Sellar manualmente las apuestas sencillas de hoy en la base de datos"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>{isSealingSingles ? 'Sellando...' : '🔒 Sellar Sencillas de Hoy'}</span>
-                </button>
-              )}
-
               {/* Botón Descargar Lámina Consolidada */}
               <div className="inline-flex rounded-xl bg-[#0b0e14] p-0.5 border border-[#30363d] text-xs shadow-2xs">
                 <button
@@ -1591,7 +1482,7 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
               <Sparkles className="w-3.5 h-3.5 text-[#d9b114] shrink-0" />
               {singlesViewMode === 'HISTORY'
                 ? 'Historial Sellado Pre-Partido · Eficiencia Real Liquidada contra Marcadores Oficiales'
-                : 'Filtro Anti-Monotonía Activo · Auto-Sellado Pre-Partido en Supabase'}
+                : 'Filtro Anti-Monotonía Activo · No se guardan en el historial'}
             </span>
             <span className="text-[10px] text-[#8b949e] hidden sm:inline">
               100% Datos Cuantitativos Reales
@@ -1601,7 +1492,7 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
           {filteredSingles.length === 0 ? (
             <div className="p-8 rounded-2xl bg-[#0b0e14] border border-[#30363d] text-center text-xs text-[#8b949e]">
               {singlesViewMode === 'HISTORY'
-                ? 'No hay apuestas sencillas selladas aún en este período.'
+                ? 'Este historial ya no se guarda: usaba cuotas calculadas por la app, no de una casa.'
                 : 'No hay apuestas sencillas disponibles para los filtros actuales.'}
             </div>
           ) : (

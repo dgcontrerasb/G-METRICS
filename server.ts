@@ -46,10 +46,8 @@ import {
   loadParlayHistory,
   upsertParlayHistory,
   loadSinglesHistory,
-  sealSinglesHistory,
   updateSinglesSettlement,
   purgeOldParlaysAndSingles,
-  buildCanonicalSingleId,
   upsertModelPredictions,
   fetchRecentModelPredictions,
   fetchModelPredictionCounts,
@@ -78,15 +76,13 @@ import {
   computeParlayEfficiencyStats,
   computeSinglesEfficiencyStats
 } from './src/services/parlaySinglesLedger';
-import { SmartParlaySlip, BettingMarketSuggestion, GMetricsSingleBetSuggestion } from './src/types';
+import { SmartParlaySlip } from './src/types';
 import {
   generateSmartParlays,
-  generateGMetricsSingleValueBets,
   PARLAY_ENGINE_VERSION,
   getCanonicalPickSignature
 } from './src/services/mathEngine';
 import { mapApiSportsFixture } from './src/services/apiService';
-import { convertESPNEventToNBAMatch, americanToDecimal } from './src/services/nbaApiService';
 import { fetchWithStrictTimeout } from './src/services/resilientFetch';
 import {
   securityHeadersMiddleware,
@@ -2264,10 +2260,6 @@ app.get(['/api/upcoming', '/api/matches'], dataRateLimitMiddleware, async (req, 
       return fixtures;
     });
 
-    if (targetDate === todayLocal && resultList.length >= 2 && lastAutoSealDate !== todayLocal) {
-      autoSealDailyParlaysAndSingles(resultList).catch(() => {});
-    }
-
     let filtered = resultList;
     if (query) {
       filtered = resultList.filter((f: any) => {
@@ -2592,11 +2584,6 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
 
     const pending = await fetchPendingModelPredictions(14);
     if (pending.length === 0) {
-      const autoSeal = await autoSealDailyParlaysAndSingles().catch(() => ({
-        parlaysSealed: 0,
-        singlesSealed: 0,
-        skipped: true
-      }));
       return res.json({
         success: true,
         pendingChecked: 0,
@@ -2605,8 +2592,7 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
         skipped: 0,
         purgedOld,
         purgedStalePending,
-        closing: await captureSettledClosingOdds(Date.now() + 5000),
-        autoSeal
+        closing: await captureSettledClosingOdds(Date.now() + 5000)
       });
     }
 
@@ -2793,13 +2779,6 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
     const settled = await updateModelPredictionResultsBatch(wonIds, lostIds);
     const closing = await captureSettledClosingOdds(Date.now() + 5000);
 
-    // Auto-sellado diario garantizado de Parlays y Singles (costo $0, sin crear 3er cron en Vercel Hobby)
-    const autoSeal = await autoSealDailyParlaysAndSingles().catch(() => ({
-      parlaysSealed: 0,
-      singlesSealed: 0,
-      skipped: true
-    }));
-
     return res.json({
       success: true,
       datesChecked: Array.from(new Set([...targetDates, ...nbaDates])),
@@ -2809,8 +2788,7 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
       closing,
       skipped,
       purgedOld,
-      purgedStalePending,
-      autoSeal
+      purgedStalePending
     });
   } catch (err: any) {
     console.error('[Cron settle-model-predictions] error:', err?.message || err);
@@ -5948,136 +5926,6 @@ async function auditPendingParlaysAndSingles(
   }
 }
 
-// Auto-sellado diario de Parlays y Singles en servidor (idempotente, costo $0, sin depender de abrir el panel Admin)
-let lastAutoSealDate = '';
-let autoSealInFlight: Promise<{ parlaysSealed: number; singlesSealed: number; skipped: boolean }> | null = null;
-
-async function autoSealDailyParlaysAndSingles(
-  preloadedRawSoccer?: any[]
-): Promise<{ parlaysSealed: number; singlesSealed: number; skipped: boolean }> {
-  if (!isSupabaseConfigured()) return { parlaysSealed: 0, singlesSealed: 0, skipped: true };
-  const todayStr = getColombiaDateStr(0);
-  if (lastAutoSealDate === todayStr) {
-    return { parlaysSealed: 0, singlesSealed: 0, skipped: true };
-  }
-  if (autoSealInFlight) return autoSealInFlight;
-
-  autoSealInFlight = (async () => {
-    try {
-      const [{ slips }, { singles }] = await Promise.all([
-        loadParlayHistory(3),
-        loadSinglesHistory(3)
-      ]);
-      const hasTodayParlays = slips.some((s) => s.date === todayStr);
-      const hasTodaySingles = singles.some((s) => s.matchDate === todayStr);
-      if (hasTodayParlays && hasTodaySingles) {
-        lastAutoSealDate = todayStr;
-        return { parlaysSealed: 0, singlesSealed: 0, skipped: true };
-      }
-
-      const rawSoccer =
-        Array.isArray(preloadedRawSoccer) && preloadedRawSoccer.length > 0
-          ? preloadedRawSoccer
-          : getCacheItem<any[]>(`upcoming_v13_${todayStr}`)?.data ||
-            (await fetchHybridSoccerFixtures(todayStr, 'America/Bogota').catch(() => []));
-
-      const scheduledSoccer = (Array.isArray(rawSoccer) ? rawSoccer : [])
-        .map((r: any) => (r && r.homeTeam ? r : mapApiSportsFixture(r, todayStr)))
-        .filter((f: any) => f && f.status === 'SCHEDULED' && f.homeTeam?.name && f.awayTeam?.name);
-
-      // NBA oficial de hoy (solo liga NBA para evitar distorsión de ligas universitarias sin cuotas)
-      const espnDateStr = todayStr.replace(/-/g, '');
-      let rawNbaEvents: any[] = getCacheItem<any[]>(`nba_espn_v3_${espnDateStr}`)?.data || [];
-      if (rawNbaEvents.length === 0) {
-        try {
-          const nbaRes = await fetchWithStrictTimeout(
-            `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${espnDateStr}`,
-            { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' }, timeoutMs: 4000 }
-          );
-          if (nbaRes.ok) {
-            const nbaJson = await nbaRes.json();
-            rawNbaEvents = (Array.isArray(nbaJson?.events) ? nbaJson.events : []).map((ev: any) => {
-              ev._sportstatsLeague = { name: 'NBA', country: 'Estados Unidos' };
-              return ev;
-            });
-          }
-        } catch {
-          // non-fatal
-        }
-      }
-
-      const scheduledNBA = rawNbaEvents
-        .filter((ev: any) => !ev?._sportstatsLeague?.name || ev._sportstatsLeague.name === 'NBA')
-        .map((ev: any) => convertESPNEventToNBAMatch(ev, todayStr))
-        .filter((f: any): f is NonNullable<typeof f> => Boolean(f && f.status === 'SCHEDULED'));
-
-      if (scheduledSoccer.length + scheduledNBA.length < 2) {
-        return { parlaysSealed: 0, singlesSealed: 0, skipped: true };
-      }
-
-      let parlaysSealed = 0;
-      let singlesSealed = 0;
-      const now = Date.now();
-      const weekKey = getIsoWeekKey(todayStr);
-
-      if (!hasTodayParlays) {
-        let generated = generateSmartParlays(scheduledSoccer, todayStr, scheduledNBA, 0);
-        const seenPicks = new Set<string>();
-        generated = generated.filter((slip) => {
-          const hasDup = slip.legs.some((l) => {
-            const sig = getCanonicalPickSignature(l.matchName, l.label);
-            if (seenPicks.has(sig)) return true;
-            seenPicks.add(sig);
-            return false;
-          });
-          return !hasDup;
-        });
-        if (generated.length > 0) {
-          const prepared = generated.map((s) => ({
-            ...s,
-            date: todayStr,
-            weekKey: s.weekKey || weekKey,
-            effectiveOdds: s.effectiveOdds ?? s.totalOdds,
-            createdAt: s.createdAt || now
-          }));
-          const ok = await upsertParlayHistory(prepared);
-          if (ok) parlaysSealed = prepared.length;
-        }
-      }
-
-      if (!hasTodaySingles) {
-        const candidates = generateGMetricsSingleValueBets(scheduledSoccer, false, 10, scheduledNBA);
-        const schedSoccerIds = new Set(scheduledSoccer.map((f: any) => String(f.id)));
-        const schedNbaIds = new Set(scheduledNBA.map((f: any) => String(f.id)));
-        const eligible = candidates
-          .filter((s) => (s.sport === 'NBA' ? schedNbaIds.has(String(s.fixtureId)) : schedSoccerIds.has(String(s.fixtureId))))
-          .map((s) => ({
-            ...s,
-            matchDate: todayStr,
-            weekKey,
-            status: 'PENDING' as const,
-            createdAt: now
-          }));
-        if (eligible.length > 0) {
-          singlesSealed = await sealSinglesHistory(eligible);
-        }
-      }
-
-      if ((hasTodayParlays || parlaysSealed > 0) && (hasTodaySingles || singlesSealed > 0)) {
-        lastAutoSealDate = todayStr;
-      }
-      return { parlaysSealed, singlesSealed, skipped: false };
-    } catch (err) {
-      console.warn('[AutoSeal] Error sellando parlays/sencillas del día:', err);
-      return { parlaysSealed: 0, singlesSealed: 0, skipped: true };
-    } finally {
-      autoSealInFlight = null;
-    }
-  })();
-
-  return autoSealInFlight;
-}
-
 // Endpoint GET /api/parlays/metrics (SOLO ADMINISTRADOR - FASE BETA)
 app.get('/api/parlays/metrics', dataRateLimitMiddleware, async (req, res) => {
   if (checkAuthLockout(req, res)) return;
@@ -6198,17 +6046,14 @@ app.post('/api/parlays/generate-day', async (req, res) => {
       createdAt: s.createdAt || now
     }));
 
-    // Al regenerar (force=true), reemplaza SOLO los PENDING de hoy; conserva cualquier boleto de hoy ya liquidado
-    await upsertParlayHistory(generated, force ? todayStr : undefined);
-    const { slips, storageMode } = await loadParlayHistory(35);
-    const stats = computeParlayEfficiencyStats(slips);
+    // Solo se muestran: no se guardan, porque sus cuotas las calcula la app y no son de una casa
+    const stats = computeParlayEfficiencyStats(generated);
 
     return res.json({
       success: true,
-      storageMode,
-      message: `Se generaron exitosamente ${generated.length} parlays reales para la jornada de hoy (${todayStr}) · motor ${PARLAY_ENGINE_VERSION}.`,
+      message: `Se generaron exitosamente ${generated.length} parlays para la jornada de hoy (${todayStr}) · motor ${PARLAY_ENGINE_VERSION}.`,
       generatedCount: generated.length,
-      slips,
+      slips: generated,
       weeklyStats: stats.byWeek,
       monthlyStats: stats.byMonth,
       profileStats: stats.byProfile,
@@ -6262,80 +6107,8 @@ app.post('/api/parlays/purge-seeds', async (req, res) => {
 });
 
 // ============================================================================
-// APUESTAS SENCILLAS (+EV / BANKERS): SELLADO INMUTABLE, MÉTRICAS & PURGA
+// APUESTAS SENCILLAS: MÉTRICAS & PURGA
 // ============================================================================
-app.post('/api/admin/singles/seal', dataRateLimitMiddleware, async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const pin = extractAdminCredential(req);
-  const cfg = getAdminConfig();
-  if (!isValidAdminPin(pin, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: 'No autorizado.' });
-  }
-  clearAuthFailures(req);
-
-  try {
-    const rawList = Array.isArray(req.body?.singles) ? req.body.singles.slice(0, 30) : [];
-    const todayStr = getColombiaDateStr(0);
-    const now = Date.now();
-    const valid: GMetricsSingleBetSuggestion[] = [];
-
-    for (const item of rawList) {
-      if (!item || typeof item !== 'object') continue;
-      const fixtureId = sanitizeText(String(item.fixtureId || ''), 60);
-      const marketKey = sanitizeText(String(item.marketKey || ''), 40);
-      const selectionLabel = sanitizeText(String(item.selectionLabel || ''), 120);
-      const matchTitle = sanitizeText(String(item.matchTitle || ''), 120);
-      const prob = Number(item.probability);
-      const odd = Number(item.estimatedBookieOdd);
-      if (!fixtureId || !marketKey || !selectionLabel || !matchTitle) continue;
-      if (!isFinite(prob) || prob < 20 || prob > 99) continue;
-      if (!isFinite(odd) || odd < 1.05 || odd > 25) continue;
-
-      const matchDate = /^\d{4}-\d{2}-\d{2}$/.test(String(item.matchDate || ''))
-        ? String(item.matchDate)
-        : todayStr;
-      const espnEventId = item.espnEventId ? sanitizeText(String(item.espnEventId), 40) : normalizeMatchId(fixtureId);
-      const betType: 'HIGH_VALUE' | 'BANKER' = item.betType === 'HIGH_VALUE' ? 'HIGH_VALUE' : 'BANKER';
-      const sport: 'SOCCER' | 'NBA' = item.sport === 'NBA' ? 'NBA' : 'SOCCER';
-
-      const singleObj: GMetricsSingleBetSuggestion = {
-        id: '',
-        fixtureId,
-        espnEventId,
-        sport,
-        matchTitle,
-        homeTeamName: sanitizeText(String(item.homeTeamName || ''), 70),
-        awayTeamName: sanitizeText(String(item.awayTeamName || ''), 70),
-        leagueName: sanitizeText(String(item.leagueName || ''), 70),
-        matchDate,
-        matchTime: sanitizeText(String(item.matchTime || ''), 15),
-        weekKey: getIsoWeekKey(matchDate),
-        marketKey,
-        selectionLabel,
-        categoryLabel: sanitizeText(String(item.categoryLabel || ''), 60),
-        betType,
-        probability: Number(prob.toFixed(1)),
-        fairMinOdd: Number(Math.max(1.01, Number(item.fairMinOdd || 100 / prob)).toFixed(2)),
-        estimatedBookieOdd: Number(odd.toFixed(2)),
-        valueEdgePct: Number(Number(item.valueEdgePct || 0).toFixed(1)),
-        recommendedKellyStakePct: Number(Number(item.recommendedKellyStakePct || 0).toFixed(1)),
-        reasoning: '',
-        tacticalFactor: '',
-        status: 'PENDING',
-        createdAt: now
-      };
-      singleObj.id = buildCanonicalSingleId(singleObj);
-      valid.push(singleObj);
-    }
-
-    const sealed = await sealSinglesHistory(valid);
-    return res.json({ success: true, sealed });
-  } catch {
-    return res.status(500).json({ success: false, error: 'Error al sellar apuestas sencillas' });
-  }
-});
-
 app.get('/api/admin/singles/metrics', dataRateLimitMiddleware, async (req, res) => {
   if (checkAuthLockout(req, res)) return;
   const pin = extractAdminCredential(req);
