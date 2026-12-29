@@ -3822,6 +3822,29 @@ async function mergeAndPersistNBAPreMatchSnapshots(espnDateStr: string, events: 
 }
 
 // 0.5 NBA Live & Scheduled Scoreboard endpoint (ESPN 100% gratuito)
+const ESPN_BASKETBALL_HOSTS = [
+  { host: 'site.api.espn.com', timeoutMs: 4000 },
+  { host: 'site.web.api.espn.com', timeoutMs: 3500 }
+];
+
+/** Marcadores de ESPN; si la primera dirección falla prueba la segunda. `null` si fallan las dos. */
+async function fetchEspnBasketballEvents(league: string, query: string): Promise<any[] | null> {
+  for (const { host, timeoutMs } of ESPN_BASKETBALL_HOSTS) {
+    try {
+      const apiRes = await fetchWithStrictTimeout(
+        `https://${host}/apis/site/v2/sports/basketball/${league}/scoreboard?${query}`,
+        { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' }, timeoutMs }
+      );
+      if (!apiRes.ok) continue;
+      const data = await apiRes.json();
+      if (Array.isArray(data?.events)) return data.events;
+    } catch {
+      // probar la siguiente dirección
+    }
+  }
+  return null;
+}
+
 app.get('/api/nba/scoreboard', dataRateLimitMiddleware, async (req, res) => {
   res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=120');
   const dateQuery = (req.query.date as string) || '';
@@ -3854,98 +3877,64 @@ app.get('/api/nba/scoreboard', dataRateLimitMiddleware, async (req, res) => {
   }
 
   try {
-    const rawEvents = await runSingleFlight(cacheKey, async () => {
+    const scoreboard = await runSingleFlight(cacheKey, async () => {
       const endpoints = [
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${espnDateStr}`,
-          league: 'NBA',
-          country: 'Estados Unidos'
-        },
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard?dates=${espnDateStr}&limit=50`,
-          league: 'NCAA Baloncesto',
-          country: 'Estados Unidos'
-        },
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/wnba/scoreboard?dates=${espnDateStr}`,
-          league: 'WNBA',
-          country: 'Estados Unidos'
-        },
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/fiba/scoreboard?dates=${espnDateStr}`,
-          league: 'FIBA Internacional',
-          country: 'Mundial'
-        },
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/womens-college-basketball/scoreboard?dates=${espnDateStr}&limit=50`,
-          league: 'NCAA Femenil',
-          country: 'Estados Unidos'
-        }
+        { path: 'nba', extra: '', league: 'NBA', country: 'Estados Unidos' },
+        { path: 'mens-college-basketball', extra: '&limit=50', league: 'NCAA Baloncesto', country: 'Estados Unidos' },
+        { path: 'wnba', extra: '', league: 'WNBA', country: 'Estados Unidos' },
+        { path: 'fiba', extra: '', league: 'FIBA Internacional', country: 'Mundial' },
+        { path: 'womens-college-basketball', extra: '&limit=50', league: 'NCAA Femenil', country: 'Estados Unidos' }
       ];
 
       const targetRefMs = new Date(`${targetDate}T12:00:00-05:00`).getTime();
 
-      const responses = await Promise.allSettled(
+      const responses = await Promise.all(
         endpoints.map(async (ep) => {
-          let evs: any[] = [];
-          try {
-            const apiRes = await fetchWithStrictTimeout(ep.url, {
-              headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0'
-              },
-              timeoutMs: 4500
-            });
-            if (apiRes.ok) {
-              const data = await apiRes.json();
-              const rawList = Array.isArray(data.events) ? data.events : [];
-              evs = rawList.filter((ev: any) => {
-                if (!ev?.date) return false;
-                const evMs = new Date(ev.date).getTime();
-                if (isNaN(evMs)) return false;
-                return Math.abs(evMs - targetRefMs) <= 36 * 60 * 60 * 1000;
-              });
-            }
-          } catch {
-            // ignore network error on individual league
-          }
-
+          const rawList = await fetchEspnBasketballEvents(ep.path, `dates=${espnDateStr}${ep.extra}`);
+          if (!rawList) return null;
+          const evs = rawList.filter((ev: any) => {
+            const evMs = ev?.date ? new Date(ev.date).getTime() : NaN;
+            return Math.abs(evMs - targetRefMs) <= 36 * 60 * 60 * 1000;
+          });
           evs.forEach((ev: any) => {
-            ev._sportstatsLeague = {
-              name: ep.league,
-              country: ep.country
-            };
+            ev._sportstatsLeague = { name: ep.league, country: ep.country };
           });
           return evs;
         })
       );
 
-      const allEvents: any[] = [];
-      responses.forEach((r) => {
-        if (r.status === 'fulfilled' && Array.isArray(r.value)) {
-          allEvents.push(...r.value);
-        }
-      });
+      const allEvents: any[] = responses.flatMap((evs) => evs || []);
+      const anyFailed = responses.includes(null);
 
-      if (allEvents.length === 0 && cached) {
-        await mergeAndPersistNBAPreMatchSnapshots(espnDateStr, cached.data);
-        return cached.data;
-      }
+      // Una respuesta a medias no reemplaza la última copia buena
+      if (anyFailed && cached) throw new Error('ESPN_INCOMPLETO');
+      // Sin la NBA y sin nada más que mostrar no se puede afirmar que no haya partidos
+      if (responses[0] === null && allEvents.length === 0) throw new Error('ESPN_NO_DISPONIBLE');
+
       await mergeAndPersistNBAPreMatchSnapshots(espnDateStr, allEvents);
-      setCacheItem(cacheKey, allEvents);
-      return allEvents;
+      if (!anyFailed) setCacheItem(cacheKey, allEvents);
+      return { events: allEvents, partial: anyFailed };
     });
 
+    if (scoreboard.partial) res.setHeader('Cache-Control', 'no-store');
     return res.json({
       success: true,
       source: 'espn_official_coalesced',
       date: targetDate,
-      events: rawEvents
+      events: scoreboard.events
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
+    res.setHeader('Cache-Control', 'no-store');
     if (cached) {
       await mergeAndPersistNBAPreMatchSnapshots(espnDateStr, cached.data);
-      return res.json({ success: true, source: 'fallback_disk_cache', date: targetDate, events: cached.data });
+      return res.json({
+        success: true,
+        source: 'fallback_disk_cache',
+        date: targetDate,
+        savedAt: cached.timestamp,
+        events: cached.data
+      });
     }
     return res.json({ success: false, error: msg, events: [] });
   }

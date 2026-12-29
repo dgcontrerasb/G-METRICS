@@ -2132,115 +2132,6 @@ export function convertESPNEventToNBAMatch(ev: any, dateStr: string): NBAMatchFi
   }
 }
 
-/**
- * Generates official upcoming NBA fixtures for today as fallback
- */
-export function generateNBAFixtures(dateStr: string): NBAMatchFixture[] {
-  const timberwolves = NBA_TEAMS.timberwolves;
-  const pacers = NBA_TEAMS.pacers;
-  const grizzlies = NBA_TEAMS.grizzlies;
-  const magic = NBA_TEAMS.magic;
-  const bulls = NBA_TEAMS.bulls;
-  const suns = NBA_TEAMS.suns;
-  const thunder = NBA_TEAMS.thunder;
-  const bucks = NBA_TEAMS.bucks;
-  const warriors = NBA_TEAMS.warriors;
-  const blazers = NBA_TEAMS.blazers;
-
-  return [
-    // 1. Minnesota Timberwolves en Indiana Pacers (18:00 COL)
-    {
-      id: `nba-${dateStr}-wolves-pacers`,
-      date: dateStr,
-      time: '18:00',
-      status: 'SCHEDULED',
-      homeTeam: pacers,
-      awayTeam: timberwolves,
-      arena: {
-        name: 'Gainbridge Fieldhouse',
-        city: 'Indianapolis'
-      },
-      h2h: {
-        totalMatches: 5,
-        homeWins: 3,
-        awayWins: 2
-      }
-    },
-    // 2. Orlando Magic en Memphis Grizzlies (19:00 COL)
-    {
-      id: `nba-${dateStr}-magic-grizzlies`,
-      date: dateStr,
-      time: '19:00',
-      status: 'SCHEDULED',
-      homeTeam: grizzlies,
-      awayTeam: magic,
-      arena: {
-        name: 'FedExForum',
-        city: 'Memphis'
-      },
-      h2h: {
-        totalMatches: 5,
-        homeWins: 3,
-        awayWins: 2
-      }
-    },
-    // 3. Milwaukee Bucks en Oklahoma City Thunder (19:00 COL)
-    {
-      id: `nba-${dateStr}-bucks-thunder`,
-      date: dateStr,
-      time: '19:00',
-      status: 'SCHEDULED',
-      homeTeam: thunder,
-      awayTeam: bucks,
-      arena: {
-        name: 'Paycom Center',
-        city: 'Oklahoma City'
-      },
-      h2h: {
-        totalMatches: 5,
-        homeWins: 3,
-        awayWins: 2
-      }
-    },
-    // 4. Phoenix Suns en Chicago Bulls (19:00 COL)
-    {
-      id: `nba-${dateStr}-suns-bulls`,
-      date: dateStr,
-      time: '19:00',
-      status: 'SCHEDULED',
-      homeTeam: bulls,
-      awayTeam: suns,
-      arena: {
-        name: 'United Center',
-        city: 'Chicago'
-      },
-      h2h: {
-        totalMatches: 5,
-        homeWins: 2,
-        awayWins: 3
-      }
-    },
-    // 5. Golden State Warriors en Portland Trail Blazers (21:00 COL)
-    {
-      id: `nba-${dateStr}-warriors-blazers`,
-      date: dateStr,
-      time: '21:00',
-      status: 'SCHEDULED',
-      homeTeam: blazers,
-      awayTeam: warriors,
-      arena: {
-        name: 'Moda Center',
-        city: 'Portland'
-      },
-      h2h: {
-        totalMatches: 5,
-        homeWins: 2,
-        awayWins: 3
-      }
-    }
-  ];
-}
-
 const NBA_CACHE_PREFIX = 'basketstats_nba_v8_';
 const NBA_PREMATCH_LOCK_PREFIX = 'gmetrics_nba_prematch_lock_v1_';
 const NBA_CACHE_TTL_LIVE = 25 * 1000; // 25 seconds for live matches
@@ -2389,10 +2280,38 @@ function applyPreMatchLockToFixture(
   return false;
 }
 
+export interface NBAFixturesResult {
+  fixtures: NBAMatchFixture[];
+  allFixtures?: NBAMatchFixture[];
+  count: number;
+  isLiveMatchActive: boolean;
+  /** No respondió ninguna fuente y tampoco hay copia guardada */
+  loadFailed?: boolean;
+  /** Hora de la copia guardada, cuando no se pudo actualizar */
+  savedAt?: number;
+}
+
+/** Última copia real de ese día guardada en este dispositivo, aunque ya haya vencido. */
+function readSavedNBAFixtures(targetDate: string): NBAFixturesResult | null {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(`${NBA_CACHE_PREFIX}${targetDate}`) || 'null');
+    if (!Array.isArray(parsed?.fixtures) || parsed.fixtures.length === 0) return null;
+    return {
+      fixtures: parsed.fixtures,
+      allFixtures: Array.isArray(parsed.allFixtures) ? parsed.allFixtures : parsed.fixtures,
+      count: parsed.fixtures.length,
+      isLiveMatchActive: parsed.fixtures.some((f: NBAMatchFixture) => f.status === 'IN_PLAY'),
+      savedAt: parsed.timestamp
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchNBAFixtures(
   dateStr?: string,
   options: { forceRefresh?: boolean } = {}
-): Promise<{ fixtures: NBAMatchFixture[]; allFixtures?: NBAMatchFixture[]; count: number; isLiveMatchActive: boolean }> {
+): Promise<NBAFixturesResult> {
   const targetDate = dateStr || getColombiaDateString(0);
 
   // 1. Check local cache if not forcing refresh
@@ -2460,38 +2379,40 @@ export async function fetchNBAFixtures(
         });
 
         const isLiveMatchActive = parsedList.some(f => f.status === 'IN_PLAY');
+        const savedAt: number | undefined = json.savedAt;
 
-        try {
-          localStorage.setItem(
-            `${NBA_CACHE_PREFIX}${targetDate}`,
-            JSON.stringify({
-              fixtures: parsedList,
-              allFixtures: allParsedList,
-              timestamp: Date.now(),
-              targetDate
-            })
-          );
-        } catch {
-          // ignore
+        // Una copia vieja del servidor no se guarda como si fuera reciente
+        if (!savedAt) {
+          try {
+            localStorage.setItem(
+              `${NBA_CACHE_PREFIX}${targetDate}`,
+              JSON.stringify({
+                fixtures: parsedList,
+                allFixtures: allParsedList,
+                timestamp: Date.now(),
+                targetDate
+              })
+            );
+          } catch {
+            // ignore
+          }
         }
 
         return {
           fixtures: parsedList,
           allFixtures: allParsedList,
           count: parsedList.length,
-          isLiveMatchActive
+          isLiveMatchActive,
+          savedAt
         };
       }
     }
   } catch (err) {
-    console.warn('NBA live scoreboard fetch failed, falling back to schedule:', err);
+    console.warn('No se pudieron actualizar los partidos de baloncesto:', err);
   }
 
-  // 3. Fallback: only if offline or network error
-  const fallback = generateNBAFixtures(targetDate);
-  return {
-    fixtures: fallback,
-    count: fallback.length,
-    isLiveMatchActive: fallback.some(f => f.status === 'IN_PLAY')
-  };
+  // 3. Sin conexión: la última copia real; si no hay, se avisa. Nunca partidos inventados.
+  return (
+    readSavedNBAFixtures(targetDate) || { fixtures: [], count: 0, isLiveMatchActive: false, loadFailed: true }
+  );
 }

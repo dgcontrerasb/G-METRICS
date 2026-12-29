@@ -586,6 +586,7 @@ export default function App() {
 
   // NBA Specific States & Filters
   const [nbaFixtures, setNbaFixtures] = useState<NBAMatchFixture[]>([]);
+  const [nbaLoadIssue, setNbaLoadIssue] = useState<{ failed: boolean; savedAt?: number }>({ failed: false });
   const [isNBALoading, setIsNBALoading] = useState<boolean>(false);
   const [nbaSearchQuery, setNbaSearchQuery] = useState<string>('');
   const [selectedNBAConference, setSelectedNBAConference] = useState<string>('ALL');
@@ -1490,7 +1491,10 @@ export default function App() {
         }
       });
 
-      setNbaFixtures(res.fixtures);
+      if (!res.loadFailed) {
+        setNbaFixtures(res.fixtures);
+        setNbaLoadIssue({ failed: false, savedAt: res.savedAt });
+      }
       if (changedNbaIds.length > 0) {
         triggerLiveFlashEffect(changedNbaIds);
       }
@@ -1799,6 +1803,7 @@ export default function App() {
     try {
       const res = await fetchNBAFixtures(dateStr, { forceRefresh });
       setNbaFixtures(res.fixtures);
+      setNbaLoadIssue({ failed: Boolean(res.loadFailed), savedAt: res.savedAt });
     } catch (err) {
       console.error('Error al cargar partidos de NBA:', err);
     } finally {
@@ -2472,6 +2477,8 @@ export default function App() {
                   <NBAWorkspaceView
                     isNBALoading={isNBALoading}
                     nbaFixtures={nbaFixtures}
+                    loadIssue={nbaLoadIssue}
+                    onRetry={() => loadNBAMatches(currentDate, true)}
                     filteredNBAFixtures={filteredNBAFixtures}
                     nbaAnalysesMap={nbaAnalysesMap}
                     nbaTopPicks={nbaTopPicks}

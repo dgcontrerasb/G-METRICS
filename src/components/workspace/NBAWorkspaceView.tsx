@@ -22,6 +22,9 @@ interface NBATopPickItem {
 interface NBAWorkspaceViewProps {
   isNBALoading: boolean;
   nbaFixtures: NBAMatchFixture[];
+  /** Qué pasó al cargar: no respondió nadie, o se muestra una copia guardada */
+  loadIssue: { failed: boolean; savedAt?: number };
+  onRetry: () => void;
   filteredNBAFixtures: NBAMatchFixture[];
   nbaAnalysesMap: Record<string, NBAAnalysis>;
   nbaTopPicks: NBATopPickItem[];
@@ -52,6 +55,8 @@ interface NBAWorkspaceViewProps {
 export const NBAWorkspaceView: React.FC<NBAWorkspaceViewProps> = React.memo(({
   isNBALoading,
   nbaFixtures,
+  loadIssue,
+  onRetry,
   filteredNBAFixtures,
   nbaAnalysesMap,
   nbaTopPicks,
@@ -165,8 +170,42 @@ export const NBAWorkspaceView: React.FC<NBAWorkspaceViewProps> = React.memo(({
         </div>
       )}
 
+      {!isNBALoading && loadIssue.savedAt && nbaFixtures.length > 0 && (
+        <div role="status" className="flex items-center justify-between gap-3 py-2 text-sm text-[var(--text-muted)] border-b border-[var(--border-hairline)]">
+          <span>
+            Sin conexión con los marcadores. Datos guardados:{' '}
+            {new Date(loadIssue.savedAt).toLocaleString('es-CO', {
+              day: 'numeric',
+              month: 'short',
+              hour: '2-digit',
+              minute: '2-digit',
+              timeZone: 'America/Bogota'
+            })}
+          </span>
+          <button type="button" onClick={onRetry} className="min-h-11 px-2 shrink-0 font-bold text-[var(--brand-gold)] cursor-pointer">
+            Reintentar
+          </button>
+        </div>
+      )}
+
+      {!isNBALoading && loadIssue.failed && (
+        <div role="alert" className="py-14 px-6 text-center space-y-3">
+          <h3 className="text-base font-bold text-[var(--text-primary)]">No pudimos cargar los partidos</h3>
+          <p className="text-sm text-[var(--text-muted)] max-w-sm mx-auto">
+            Los marcadores de baloncesto no responden en este momento. Intenta de nuevo en unos minutos.
+          </p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="min-h-11 px-5 text-sm font-bold border border-[var(--brand-gold)] text-[var(--brand-gold)] rounded-xl cursor-pointer"
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
+
       {/* Empty State */}
-      {!isNBALoading && filteredNBAFixtures.length === 0 && (
+      {!isNBALoading && !loadIssue.failed && filteredNBAFixtures.length === 0 && (
         <div className="py-14 px-6 text-center bg-transparent space-y-3">
           <div className="w-12 h-12 bg-[#0b0e14] border border-[#30363d] rounded-full flex items-center justify-center mx-auto text-[#d9b114] text-xl">
             🏀
@@ -193,7 +232,7 @@ export const NBAWorkspaceView: React.FC<NBAWorkspaceViewProps> = React.memo(({
       )}
 
       {/* TAB 1: 🔥 BALONCESTO TOP PICKS */}
-      {mainTab === 'TOP_PICKS' && !isNBALoading && (
+      {mainTab === 'TOP_PICKS' && !isNBALoading && !loadIssue.failed && (
         <div key="nba-tab-top-picks" className="space-y-3 animate-tab-content">
           <div className="py-3 border-b border-[var(--border-hairline)] bg-transparent text-center space-y-1">
             <div className="inline-flex items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#d9b114]/15 border border-[#d9b114]/40 text-[#d9b114] text-[10px] font-mono uppercase tracking-wider font-bold">
@@ -342,7 +381,7 @@ export const NBAWorkspaceView: React.FC<NBAWorkspaceViewProps> = React.memo(({
       )}
 
       {/* TAB 2: 🔴 NBA EN VIVO */}
-      {mainTab === 'LIVE' && !isNBALoading && (
+      {mainTab === 'LIVE' && !isNBALoading && !loadIssue.failed && (
         <div key="nba-tab-live" className="space-y-3 animate-tab-content">
           <div className="p-3.5 rounded-xl bg-[#161b22] border border-rose-500/30 shadow-md flex items-center justify-between">
             <div className="flex items-center gap-2">
