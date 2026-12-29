@@ -44,7 +44,7 @@ export interface MatchClosingUpdate {
   priced: Array<{ id: number; closing: MarketClosing }>;
 }
 
-function americanPrice(raw: unknown): number | undefined {
+export function americanPrice(raw: unknown): number | undefined {
   const text = String((raw as any)?.american ?? raw ?? '').trim().toUpperCase();
   if (!text) return undefined;
   if (text === 'EVEN' || text === 'EV') return 2;

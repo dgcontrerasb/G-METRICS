@@ -11,7 +11,7 @@ export interface ResilientFetchOptions extends RequestInit {
 export async function fetchWithStrictTimeout<T = any>(
   url: string,
   options: ResilientFetchOptions = {}
-): Promise<{ ok: boolean; status: number; json: () => Promise<T>; text: () => Promise<string> }> {
+): Promise<{ ok: boolean; status: number; json: () => Promise<T>; text: () => Promise<string>; header: (name: string) => string | null }> {
   const { timeoutMs = 4500, headers, ...restOptions } = options;
   const controller = new AbortController();
   const timeoutTimer = setTimeout(() => {
@@ -35,11 +35,12 @@ export async function fetchWithStrictTimeout<T = any>(
       status: response.status,
       json: () => response.json() as Promise<T>,
       text: () => response.text(),
+      header: (name) => response.headers.get(name),
     };
   } catch (err: any) {
     clearTimeout(timeoutTimer);
     if (err.name === 'AbortError' || err.code === 20) {
-      console.warn(`[Upstream Timeout 4.5s]: Petición a ${url.slice(0, 70)}... abortada para proteger Vercel Lambda.`);
+      console.warn(`[Upstream Timeout 4.5s]: Petición a ${url.split('?')[0].slice(0, 70)}... abortada para proteger Vercel Lambda.`);
       throw new Error(`UPSTREAM_TIMEOUT: La API externa superó los ${timeoutMs}ms.`);
     }
     throw err;

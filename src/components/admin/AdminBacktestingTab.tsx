@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { RefreshCw, Activity, CheckCircle2, ChevronDown, History } from 'lucide-react';
 import { plainHonesty, plainMarkets, plainMoney, plainVerdict, type Tone } from '../../services/backtestingPlainSummary';
+import { ValueOddsPanel } from './ValueOddsPanel';
 import { BacktestReport, MIN_MATCHES_FOR_VERDICT, MeanEstimate, ModelPredictionRecord } from '../../services/backtesting';
 
 interface AdminBacktestingTabProps {
@@ -330,6 +331,8 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
           </button>
         </div>
       </div>
+
+      <ValueOddsPanel buildAdminHeaders={buildAdminHeaders} />
 
       {settleInfo && (
         <div className="p-3 rounded-xl bg-[#00ff66]/10 border border-[#00ff66]/30 text-xs text-[#00ff66]">

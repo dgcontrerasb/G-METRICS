@@ -4088,6 +4088,512 @@ async function captureClosingOdds(options) {
   return { matchesChecked, picksPriced };
 }
 
+// src/services/oddsValue.ts
+var DRAFTKINGS_ID = "100";
+var BET365_ID = "2000";
+function fractionalPrice(raw) {
+  const text2 = String(raw?.value ?? "").trim();
+  if (/^(evens?|evs)$/i.test(text2)) return 2;
+  const match = text2.match(/^(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/);
+  if (!match || Number(match[1]) <= 0 || Number(match[2]) <= 0) return void 0;
+  return Number((1 + Number(match[1]) / Number(match[2])).toFixed(4));
+}
+function positiveNumber(raw) {
+  const n = Number(raw ?? NaN);
+  return Number.isFinite(n) && n > 0 ? n : void 0;
+}
+function parsePrematchPrices(payload) {
+  const items = Array.isArray(payload?.items) ? payload.items : [];
+  const byId = (id) => items.find((it) => String(it?.provider?.id) === id);
+  const dk = byId(DRAFTKINGS_ID);
+  const b365 = byId(BET365_ID)?.bettingOdds?.teamOdds;
+  return {
+    draftKings: dk ? {
+      home: americanPrice(dk.homeTeamOdds?.current?.moneyLine),
+      draw: americanPrice(dk.current?.draw),
+      away: americanPrice(dk.awayTeamOdds?.current?.moneyLine),
+      totalLine: positiveNumber(dk.current?.total?.american),
+      over: americanPrice(dk.current?.over),
+      under: americanPrice(dk.current?.under)
+    } : null,
+    bet365: b365 ? {
+      home: fractionalPrice(b365.preMatchFullTimeResultHome),
+      draw: fractionalPrice(b365.preMatchFullTimeResultDraw),
+      away: fractionalPrice(b365.preMatchFullTimeResultAway),
+      homeOrDraw: fractionalPrice(b365.preMatchDoubleChanceHomeOrDraw),
+      homeOrAway: fractionalPrice(b365.preMatchDoubleChanceHomeOrAway),
+      drawOrAway: fractionalPrice(b365.preMatchDoubleChanceDrawOrAway),
+      totalLine: positiveNumber(b365.preMatchOverUnderHandicap?.value),
+      over: fractionalPrice(b365.preMatchGoalLineOver),
+      under: fractionalPrice(b365.preMatchGoalLineUnder)
+    } : null
+  };
+}
+function fairProbabilities(odds) {
+  if (odds.some((o) => !o || o <= 1)) return null;
+  const implied = odds.map((o) => 1 / o);
+  const sum = implied.reduce((a, b) => a + b, 0);
+  if (sum < 0.99 || sum > 1.3) return null;
+  let low = 0.5;
+  let high = 3;
+  for (let i = 0; i < 50; i++) {
+    const k = (low + high) / 2;
+    if (implied.reduce((acc, p) => acc + p ** k, 0) > 1) low = k;
+    else high = k;
+  }
+  const raised = implied.map((p) => p ** low);
+  const total = raised.reduce((a, b) => a + b, 0);
+  return raised.map((p) => p / total);
+}
+function compareAgainst(book, prices, referenceBook, reference) {
+  const out = [];
+  const add = (selection, odd, prob, line2 = null) => {
+    if (!odd || odd <= 1) return;
+    out.push({
+      selection,
+      line: line2,
+      book,
+      odd: Number(odd.toFixed(2)),
+      referenceBook,
+      fairOdd: Number((1 / prob).toFixed(2)),
+      fairProbPct: Number((prob * 100).toFixed(1)),
+      edgePct: Number(((odd * prob - 1) * 100).toFixed(1))
+    });
+  };
+  const result = fairProbabilities([reference.home, reference.draw, reference.away]);
+  if (result) {
+    const [home, draw, away] = result;
+    add("home", prices.home, home);
+    add("draw", prices.draw, draw);
+    add("away", prices.away, away);
+    add("home_or_draw", prices.homeOrDraw, home + draw);
+    add("home_or_away", prices.homeOrAway, home + away);
+    add("draw_or_away", prices.drawOrAway, draw + away);
+  }
+  const line = prices.totalLine;
+  if (line && line === reference.totalLine && line % 1 === 0.5) {
+    const goals2 = fairProbabilities([reference.over, reference.under]);
+    if (goals2) {
+      add("over", prices.over, goals2[0], line);
+      add("under", prices.under, goals2[1], line);
+    }
+  }
+  return out;
+}
+function comparePrices({ draftKings, bet365 }) {
+  if (!draftKings || !bet365) return [];
+  return [
+    ...compareAgainst("DraftKings", draftKings, "Bet365", bet365),
+    ...compareAgainst("Bet365", bet365, "DraftKings", draftKings)
+  ].sort((a, b) => b.edgePct - a.edgePct);
+}
+async function buildValueOddsReport(options) {
+  const queue = options.fixtures.filter((f) => /^\d+$/.test(f.eventId));
+  const total = queue.length;
+  const matches = [];
+  let checked = 0;
+  const worker = async () => {
+    while (queue.length > 0 && Date.now() < options.deadlineMs) {
+      const fixture = queue.shift();
+      const url = `https://sports.core.api.espn.com/v2/sports/soccer/leagues/all/events/${fixture.eventId}/competitions/${fixture.eventId}/odds`;
+      try {
+        const res = await options.fetchJson(url);
+        if (!res.ok && res.status !== 404) continue;
+        const comparisons = res.ok ? comparePrices(parsePrematchPrices(await res.json())) : [];
+        checked += 1;
+        if (comparisons.length > 0) matches.push({ ...fixture, comparisons });
+      } catch {
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: options.concurrency ?? 10 }, worker));
+  matches.sort((a, b) => b.comparisons[0].edgePct - a.comparisons[0].edgePct);
+  return {
+    matchesChecked: checked,
+    matchesWithBothBooks: matches.length,
+    matchesFailed: total - checked,
+    matches,
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+
+// src/services/marketOdds.ts
+var API_BASE = "https://api.the-odds-api.com/v4/sports";
+var SNAPSHOT_TTL_MS = 6 * 60 * 60 * 1e3;
+var FETCH_WINDOW_MS = 30 * 60 * 60 * 1e3;
+var MAX_LEAGUES_PER_REFRESH = 8;
+var MAX_CLOCK_GAP_MS = 30 * 60 * 1e3;
+var REFERENCE_KEY = "pinnacle";
+var EXCHANGES = /* @__PURE__ */ new Set(["betfair_ex_eu", "betfair_ex_uk", "matchbook", "smarkets"]);
+var SPORT_BY_ESPN_LEAGUE = {
+  "700": "soccer_epl",
+  "3914": "soccer_efl_champ",
+  "3915": "soccer_england_league1",
+  "3916": "soccer_england_league2",
+  "3920": "soccer_england_efl_cup",
+  "740": "soccer_spain_la_liga",
+  "3921": "soccer_spain_segunda_division",
+  "3951": "soccer_spain_copa_del_rey",
+  "730": "soccer_italy_serie_a",
+  "3931": "soccer_italy_serie_b",
+  "720": "soccer_germany_bundesliga",
+  "3927": "soccer_germany_bundesliga2",
+  "3954": "soccer_germany_dfb_pokal",
+  "710": "soccer_france_ligue_one",
+  "3926": "soccer_france_ligue_two",
+  "715": "soccer_portugal_primeira_liga",
+  "725": "soccer_netherlands_eredivisie",
+  "735": "soccer_spl",
+  "3901": "soccer_belgium_first_div",
+  "3946": "soccer_turkey_super_league",
+  "21231": "soccer_saudi_arabia_pro_league",
+  "3906": "soccer_australia_aleague",
+  "775": "soccer_uefa_champs_league",
+  "776": "soccer_uefa_europa_league",
+  "20296": "soccer_uefa_europa_conference_league",
+  "2395": "soccer_uefa_nations_league",
+  "783": "soccer_conmebol_copa_libertadores",
+  "5454": "soccer_conmebol_copa_sudamericana",
+  "745": "soccer_argentina_primera_division",
+  "630": "soccer_brazil_campeonato",
+  "4007": "soccer_brazil_serie_b",
+  "640": "soccer_chile_campeonato",
+  "760": "soccer_mexico_ligamx",
+  "770": "soccer_usa_mls",
+  "750": "soccer_japan_j_league",
+  "3960": "soccer_norway_eliteserien",
+  "3945": "soccer_sweden_allsvenskan"
+};
+function creditsAvailableToday(remaining, used, now) {
+  const daysInMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
+  const reserved = (remaining + used) * (daysInMonth - now.getUTCDate()) / daysInMonth;
+  return Math.max(0, Math.floor(remaining - reserved));
+}
+function leaguesToRefresh(fixtures, snapshots, now) {
+  const upcoming = /* @__PURE__ */ new Map();
+  for (const f of fixtures) {
+    const sport = SPORT_BY_ESPN_LEAGUE[f.espnLeagueId];
+    const kickoff = Date.parse(f.kickoffAt);
+    if (sport && kickoff > now && kickoff - now <= FETCH_WINDOW_MS) upcoming.set(sport, (upcoming.get(sport) || 0) + 1);
+  }
+  return Array.from(upcoming.entries()).filter(([sport]) => !(now - (snapshots[sport]?.takenAt ?? 0) < SNAPSHOT_TTL_MS)).sort((a, b) => b[1] - a[1]).map(([sport]) => sport);
+}
+function parseMarketEvents(payload) {
+  if (!Array.isArray(payload)) return [];
+  return payload.map((ev) => ({
+    kickoffAt: String(ev?.commence_time || ""),
+    home: String(ev?.home_team || ""),
+    away: String(ev?.away_team || ""),
+    books: (Array.isArray(ev?.bookmakers) ? ev.bookmakers : []).flatMap((b) => {
+      const market = b?.markets?.find((m) => m?.key === "h2h");
+      const price = (name) => Number(market?.outcomes?.find((o) => o?.name === name)?.price);
+      const book = {
+        key: String(b?.key || ""),
+        title: String(b?.title || b?.key || ""),
+        at: Date.parse(market?.last_update || b?.last_update || ""),
+        home: price(ev?.home_team),
+        draw: price("Draw"),
+        away: price(ev?.away_team)
+      };
+      return book.home > 1 && book.draw > 1 && book.away > 1 && Number.isFinite(book.at) ? [book] : [];
+    })
+  })).filter((ev) => ev.home && ev.away && ev.books.length > 0);
+}
+async function fetchMarketQuota(apiKey, fetchJson) {
+  try {
+    const res = await fetchJson(`${API_BASE}?apiKey=${apiKey}`);
+    const remaining = Number(res.header("x-requests-remaining") ?? NaN);
+    const used = Number(res.header("x-requests-used") ?? NaN);
+    if (!res.ok || !Number.isFinite(remaining) || !Number.isFinite(used)) return null;
+    const sports = await res.json();
+    return {
+      remaining,
+      used,
+      activeSports: Array.isArray(sports) ? sports.filter((s) => s?.active).map((s) => String(s.key)) : []
+    };
+  } catch {
+    return null;
+  }
+}
+async function refreshSnapshots(options) {
+  const { apiKey, fixtures, fetchJson, now } = options;
+  const quota = await fetchMarketQuota(apiKey, fetchJson);
+  const snapshots = Object.fromEntries(
+    Object.entries(options.snapshots).filter(([, snap]) => now - snap.takenAt < SNAPSHOT_TTL_MS)
+  );
+  const wanted = leaguesToRefresh(fixtures, snapshots, now);
+  if (!quota) return { snapshots, quota, changed: false, pendingLeagues: wanted.length };
+  const active = wanted.filter((sport) => quota.activeSports.includes(sport));
+  const allowed = Math.min(MAX_LEAGUES_PER_REFRESH, creditsAvailableToday(quota.remaining, quota.used, new Date(now)));
+  let updated = 0;
+  await Promise.all(
+    active.slice(0, allowed).map(async (sport) => {
+      try {
+        const res = await fetchJson(`${API_BASE}/${sport}/odds/?apiKey=${apiKey}&regions=eu&markets=h2h&oddsFormat=decimal`);
+        const cost = Number(res.header("x-requests-last") ?? 0) || 0;
+        quota.remaining -= cost;
+        quota.used += cost;
+        if (!res.ok) return;
+        snapshots[sport] = { takenAt: now, events: parseMarketEvents(await res.json()) };
+        updated += 1;
+      } catch {
+      }
+    })
+  );
+  return { snapshots, quota, changed: updated > 0, pendingLeagues: active.length - updated };
+}
+var GENERIC_WORDS = /* @__PURE__ */ new Set(["fc", "afc", "cf", "sc", "ac", "cd", "ud", "sd", "rcd", "club", "de", "the"]);
+function teamWords(name) {
+  return name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ø/g, "o").replace(/ß/g, "ss").split(/[^a-z0-9]+/).filter((w) => w && !GENERIC_WORDS.has(w));
+}
+function teamSimilarity(a, b) {
+  const wa = teamWords(a);
+  const wb = teamWords(b);
+  if (wa.length === 0 || wb.length === 0) return 0;
+  if (wa.join(" ") === wb.join(" ")) return 2;
+  const [short, long] = wa.length <= wb.length ? [wa, wb] : [wb, wa];
+  return short.every((w) => long.includes(w)) ? 1 : 0;
+}
+function findMarketEvent(fixture, events) {
+  const kickoff = Date.parse(fixture.kickoffAt);
+  const scored = events.filter((ev) => Math.abs(Date.parse(ev.kickoffAt) - kickoff) <= 30 * 60 * 1e3).map((ev) => ({ ev, home: teamSimilarity(fixture.home, ev.home), away: teamSimilarity(fixture.away, ev.away) })).filter(({ home, away }) => home === 2 || away === 2 || home > 0 && away > 0).sort((a, b) => b.home + b.away - (a.home + a.away));
+  if (scored.length === 0) return null;
+  if (scored[1] && scored[1].home + scored[1].away === scored[0].home + scored[0].away) return null;
+  return scored[0].ev;
+}
+function compareWithReference(event) {
+  const reference = event.books.find((b) => b.key === REFERENCE_KEY);
+  const fair = reference && fairProbabilities([reference.home, reference.draw, reference.away]);
+  if (!reference || !fair) return [];
+  const payers = event.books.filter(
+    (b) => b.key !== REFERENCE_KEY && !EXCHANGES.has(b.key) && Math.abs(b.at - reference.at) <= MAX_CLOCK_GAP_MS
+  );
+  if (payers.length === 0) return [];
+  return ["home", "draw", "away"].map((selection, i) => {
+    const best = payers.reduce((top, b) => Number(b[selection]) > Number(top[selection]) ? b : top);
+    const odd = Number(best[selection]);
+    return {
+      selection,
+      line: null,
+      book: best.title,
+      odd: Number(odd.toFixed(2)),
+      referenceBook: reference.title,
+      fairOdd: Number((1 / fair[i]).toFixed(2)),
+      fairProbPct: Number((fair[i] * 100).toFixed(1)),
+      edgePct: Number(((odd * fair[i] - 1) * 100).toFixed(1)),
+      takenAt: new Date(best.at).toISOString()
+    };
+  });
+}
+function mergeComparisons(current, extra) {
+  const covered = new Set(extra.map((c) => c.line));
+  const kept = current.filter((c) => c.referenceBook === "Pinnacle" || c.line !== null && !covered.has(c.line));
+  return [...kept, ...extra].sort((a, b) => b.edgePct - a.edgePct);
+}
+function addMarketComparisons(matches, fixtures, snapshots) {
+  const byId = new Map(matches.map((m) => [m.eventId, m]));
+  for (const { espnLeagueId, ...fixture } of fixtures) {
+    const events = snapshots[SPORT_BY_ESPN_LEAGUE[espnLeagueId]]?.events;
+    const event = events && findMarketEvent({ ...fixture, espnLeagueId }, events);
+    const extra = event ? compareWithReference(event) : [];
+    if (extra.length === 0) continue;
+    const comparisons = mergeComparisons(byId.get(fixture.eventId)?.comparisons ?? [], extra);
+    byId.set(fixture.eventId, { ...fixture, comparisons });
+  }
+  return Array.from(byId.values()).sort((a, b) => b.comparisons[0].edgePct - a.comparisons[0].edgePct);
+}
+
+// src/services/betplayOdds.ts
+var API_BASE2 = "https://api.oddspapi.io/v4";
+var BETPLAY = "betplay";
+var PINNACLE = "pinnacle+30";
+var LEAGUES_PER_CALL = 5;
+var CALLS_PER_BATCH = 2;
+var WINDOW_MS = 30 * 60 * 60 * 1e3;
+var KEEP_EVENTS_MS = 72 * 60 * 60 * 1e3;
+var TOURNAMENTS_BY_ESPN_LEAGUE = {
+  "650": ["241", "27070", "27072"],
+  "8313": ["1335"],
+  "783": ["384"],
+  "5454": ["480"],
+  "775": ["7"],
+  "776": ["679"],
+  "20296": ["34480"],
+  "2395": ["23755"],
+  "700": ["17"],
+  "3914": ["18"],
+  "3915": ["24"],
+  "3916": ["25"],
+  "3918": ["19"],
+  "3920": ["21"],
+  "740": ["8"],
+  "3921": ["54"],
+  "3951": ["329"],
+  "730": ["23"],
+  "3931": ["53"],
+  "720": ["35"],
+  "3927": ["44"],
+  "3954": ["217"],
+  "710": ["34"],
+  "3926": ["182"],
+  "715": ["238"],
+  "725": ["37"],
+  "735": ["36"],
+  "3901": ["38"],
+  "3946": ["52"],
+  "21231": ["955"],
+  "3906": ["136"],
+  "630": ["325"],
+  "4007": ["390"],
+  "640": ["27665"],
+  "760": ["27464", "27466"],
+  "770": ["242"],
+  "670": ["406"],
+  "660": ["240"],
+  "680": ["278"],
+  "3934": ["693"],
+  "750": ["196"],
+  "3960": ["20"],
+  "3945": ["40"]
+};
+var PRIORITY_LEAGUES = /* @__PURE__ */ new Set(["650", "8313", "783", "5454"]);
+var goals = (id, line) => ({
+  id: String(id),
+  line,
+  outcomes: [[String(id), "over"], [String(id + 1), "under"]]
+});
+var MARKETS = [
+  { id: "101", line: null, outcomes: [["101", "home"], ["102", "draw"], ["103", "away"]] },
+  { id: "104", line: null, outcomes: [["104", "btts_yes"], ["105", "btts_no"]] },
+  goals(108, 1.5),
+  goals(1010, 2.5),
+  goals(1012, 3.5),
+  goals(1014, 4.5)
+];
+function activePrices(fixture, bookmaker, market) {
+  const book = fixture?.bookmakerOdds?.[bookmaker];
+  const data = book?.markets?.[market.id];
+  const isOpen = book?.bookmakerIsActive === true && book.suspended !== true && data?.marketActive === true;
+  return market.outcomes.map(([id]) => {
+    const quote = isOpen ? data.outcomes?.[id]?.players?.["0"] : void 0;
+    const price = Number(quote?.price);
+    return quote?.active === true && price > 1 ? price : void 0;
+  });
+}
+function betplayUrl(raw) {
+  try {
+    const url = new URL(String(raw));
+    const isBetplay = url.hostname === "betplay.com.co" || url.hostname.endsWith(".betplay.com.co");
+    return url.protocol === "https:" && isBetplay ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+function compareBetplay(betplay, pinnacle, now) {
+  const references = new Map(
+    (Array.isArray(pinnacle) ? pinnacle : []).map((f) => [String(f?.fixtureId), f])
+  );
+  const byTournament = /* @__PURE__ */ new Map();
+  for (const fixture of Array.isArray(betplay) ? betplay : []) {
+    const reference = references.get(String(fixture?.fixtureId));
+    const kickoff = Date.parse(fixture?.startTime || "");
+    if (!reference || !(kickoff > now && kickoff - now <= KEEP_EVENTS_MS)) continue;
+    const comparisons = MARKETS.flatMap((market) => {
+      const fair = fairProbabilities(activePrices(reference, PINNACLE, market));
+      if (!fair) return [];
+      return activePrices(fixture, BETPLAY, market).flatMap(
+        (odd, i) => odd === void 0 ? [] : [{
+          selection: market.outcomes[i][1],
+          line: market.line,
+          book: "Betplay",
+          odd: Number(odd.toFixed(2)),
+          referenceBook: "Pinnacle",
+          fairOdd: Number((1 / fair[i]).toFixed(2)),
+          fairProbPct: Number((fair[i] * 100).toFixed(1)),
+          edgePct: Number(((odd * fair[i] - 1) * 100).toFixed(1)),
+          takenAt: new Date(now).toISOString()
+        }]
+      );
+    });
+    if (comparisons.length === 0) continue;
+    const tournament = String(fixture.tournamentId);
+    const event = {
+      kickoffAt: new Date(kickoff).toISOString(),
+      home: String(fixture.participant1Name || reference.participant1Name || ""),
+      away: String(fixture.participant2Name || reference.participant2Name || ""),
+      url: betplayUrl(fixture.bookmakerOdds?.[BETPLAY]?.fixturePath),
+      comparisons
+    };
+    byTournament.set(tournament, [...byTournament.get(tournament) ?? [], event]);
+  }
+  return byTournament;
+}
+function pendingTournaments(fixtures, snapshots, now) {
+  const score = /* @__PURE__ */ new Map();
+  for (const f of fixtures) {
+    const kickoff = Date.parse(f.kickoffAt);
+    if (!(kickoff > now && kickoff - now <= WINDOW_MS)) continue;
+    for (const id of TOURNAMENTS_BY_ESPN_LEAGUE[f.espnLeagueId] ?? []) {
+      score.set(id, (score.get(id) ?? 0) + (PRIORITY_LEAGUES.has(f.espnLeagueId) ? 1e3 : 1));
+    }
+  }
+  return Array.from(score.entries()).filter(([id]) => !snapshots[id]).sort((a, b) => b[1] - a[1]).map(([id]) => id);
+}
+async function fetchQuota(apiKey, fetchJson) {
+  try {
+    const res = await fetchJson(`${API_BASE2}/account?apiKey=${apiKey}`);
+    if (!res.ok) return null;
+    const plan = (await res.json())?.subscriptions?.find((s) => s?.is_active);
+    const limit = Number(plan?.request_limit ?? NaN);
+    const used = Number(plan?.request_count ?? NaN);
+    return Number.isFinite(limit) && Number.isFinite(used) ? { remaining: Math.max(0, limit - used), used } : null;
+  } catch {
+    return null;
+  }
+}
+async function refreshBetplay(options) {
+  const { apiKey, fixtures, fetchJson, now } = options;
+  const snapshots = Object.fromEntries(
+    Object.entries(options.snapshots).filter(([, snap]) => now - snap.takenAt < SNAPSHOT_TTL_MS)
+  );
+  const pending = pendingTournaments(fixtures, snapshots, now);
+  const quota = await fetchQuota(apiKey, fetchJson);
+  const canSpend = quota && creditsAvailableToday(quota.remaining, quota.used, new Date(now)) >= CALLS_PER_BATCH;
+  if (!canSpend || pending.length === 0) return { snapshots, quota, changed: false, pendingLeagues: pending.length };
+  const batch = pending.slice(0, LEAGUES_PER_CALL);
+  const load = async (bookmaker) => {
+    quota.remaining -= 1;
+    quota.used += 1;
+    const res = await fetchJson(
+      `${API_BASE2}/odds-by-tournaments?tournamentIds=${batch.join(",")}&bookmaker=${encodeURIComponent(bookmaker)}&verbosity=3&apiKey=${apiKey}`
+    );
+    if (res.status === 404) return [];
+    if (!res.ok) throw new Error(`OddsPapi ${res.status}`);
+    return res.json();
+  };
+  try {
+    const betplay = await load(BETPLAY);
+    if (Array.isArray(betplay) && betplay.length > 0) await new Promise((resolve) => setTimeout(resolve, 600));
+    const pinnacle = Array.isArray(betplay) && betplay.length > 0 ? await load(PINNACLE) : [];
+    const events = compareBetplay(betplay, pinnacle, now);
+    for (const id of batch) snapshots[id] = { takenAt: now, events: events.get(id) ?? [] };
+    return { snapshots, quota, changed: true, pendingLeagues: pending.length - batch.length };
+  } catch {
+    return { snapshots, quota, changed: false, pendingLeagues: pending.length };
+  }
+}
+function addBetplayComparisons(matches, fixtures, snapshots) {
+  const byId = new Map(matches.map((m) => [m.eventId, m]));
+  for (const { espnLeagueId, ...fixture } of fixtures) {
+    const events = (TOURNAMENTS_BY_ESPN_LEAGUE[espnLeagueId] ?? []).flatMap((id) => snapshots[id]?.events ?? []);
+    const event = findMarketEvent({ ...fixture, espnLeagueId }, events);
+    if (!event) continue;
+    const comparisons = mergeComparisons(byId.get(fixture.eventId)?.comparisons ?? [], event.comparisons);
+    byId.set(fixture.eventId, { ...fixture, comparisons, betplayUrl: event.url });
+  }
+  return Array.from(byId.values()).sort((a, b) => b.comparisons[0].edgePct - a.comparisons[0].edgePct);
+}
+
 // src/services/pickLedger.ts
 var LEDGER_MODEL_VERSION = "gm-2026-11-19a";
 var LEDGER_MAX_SOCCER_PICKS_PER_MATCH = 4;
@@ -8706,12 +9212,13 @@ async function fetchWithStrictTimeout(url, options = {}) {
       ok: response.ok,
       status: response.status,
       json: () => response.json(),
-      text: () => response.text()
+      text: () => response.text(),
+      header: (name) => response.headers.get(name)
     };
   } catch (err) {
     clearTimeout(timeoutTimer);
     if (err.name === "AbortError" || err.code === 20) {
-      console.warn(`[Upstream Timeout 4.5s]: Petici\xF3n a ${url.slice(0, 70)}... abortada para proteger Vercel Lambda.`);
+      console.warn(`[Upstream Timeout 4.5s]: Petici\xF3n a ${url.split("?")[0].slice(0, 70)}... abortada para proteger Vercel Lambda.`);
       throw new Error(`UPSTREAM_TIMEOUT: La API externa super\xF3 los ${timeoutMs}ms.`);
     }
     throw err;
@@ -9927,6 +10434,7 @@ async function fetchEspnSoccerFixtures(targetDate, clientTz = "America/Bogota") 
       const awayRecordSummary = (Array.isArray(awayComp?.records) ? (awayComp.records.find((r) => r?.type === "total") || awayComp.records[0])?.summary : void 0) || void 0;
       mapped.push({
         espnEventId,
+        espnLeagueId,
         liveStats: sbTelemetry?.liveStats,
         liveEvents: sbTelemetry?.liveEvents,
         externalOdds,
@@ -10855,6 +11363,108 @@ app.post("/api/admin/backtesting/closing-odds", async (req, res) => {
     return res.json({ success: true, ...result, remaining });
   } catch {
     return res.status(500).json({ success: false, error: "Error al consultar cuotas de cierre" });
+  }
+});
+var MARKET_SNAPSHOTS_KEY = "value_odds_market_v1";
+var BETPLAY_SNAPSHOTS_KEY = "value_odds_betplay_v1";
+async function loadSharedSnapshots(key) {
+  const remote = isSupabaseConfigured() ? await getSupabaseKvCache(key) : null;
+  return remote?.data ?? getCacheItem(key)?.data ?? {};
+}
+async function saveSharedSnapshots(key, snapshots) {
+  setCacheItem(key, snapshots);
+  if (isSupabaseConfigured()) await setSupabaseKvCache(key, snapshots);
+}
+function describeSource(source) {
+  if (!source?.quota) return null;
+  const { remaining, used } = source.quota;
+  return { remaining, spendableToday: creditsAvailableToday(remaining, used, /* @__PURE__ */ new Date()), pendingLeagues: source.pendingLeagues };
+}
+async function buildAdminValueOdds() {
+  const deadlineMs = Date.now() + 8e3;
+  const days = await Promise.all([0, 1, 2].map((offset) => fetchEspnSoccerFixtures(getColombiaDateStr(offset))));
+  const byId = /* @__PURE__ */ new Map();
+  for (const f of days.flat()) {
+    if (!f?.espnEventId || String(f.fixture?.status?.short) !== "NS") continue;
+    byId.set(String(f.espnEventId), {
+      eventId: String(f.espnEventId),
+      espnLeagueId: String(f.espnLeagueId || ""),
+      kickoffAt: String(f.fixture.date || ""),
+      league: String(f.league?.name || ""),
+      home: String(f.teams?.home?.name || ""),
+      away: String(f.teams?.away?.name || ""),
+      homeLogo: String(f.teams?.home?.logo || ""),
+      awayLogo: String(f.teams?.away?.logo || "")
+    });
+  }
+  const fixtures = Array.from(byId.values());
+  const apiKey = getSecretKey("ODDS_API_KEY");
+  const betplayKey = getSecretKey("ODDSPAPI_KEY");
+  const [espn, market, betplay] = await Promise.all([
+    buildValueOddsReport({
+      fixtures: fixtures.map(({ espnLeagueId: _league, ...fixture }) => fixture),
+      fetchJson: (url) => fetchWithStrictTimeout(url, { timeoutMs: 3e3 }),
+      deadlineMs
+    }),
+    apiKey ? loadSharedSnapshots(MARKET_SNAPSHOTS_KEY).then(
+      (snapshots) => refreshSnapshots({
+        apiKey,
+        fixtures,
+        snapshots,
+        now: Date.now(),
+        fetchJson: (url) => fetchWithStrictTimeout(url, { timeoutMs: 4500 })
+      })
+    ) : null,
+    betplayKey ? loadSharedSnapshots(BETPLAY_SNAPSHOTS_KEY).then(
+      (snapshots) => refreshBetplay({
+        apiKey: betplayKey,
+        fixtures,
+        snapshots,
+        now: Date.now(),
+        fetchJson: (url) => fetchWithStrictTimeout(url, { timeoutMs: 4500 })
+      })
+    ) : null
+  ]);
+  await Promise.all([
+    market?.changed ? saveSharedSnapshots(MARKET_SNAPSHOTS_KEY, market.snapshots) : null,
+    betplay?.changed ? saveSharedSnapshots(BETPLAY_SNAPSHOTS_KEY, betplay.snapshots) : null
+  ]);
+  let matches = espn.matches;
+  if (market) matches = addMarketComparisons(matches, fixtures, market.snapshots);
+  if (betplay) matches = addBetplayComparisons(matches, fixtures, betplay.snapshots);
+  const betplayStatus = describeSource(betplay);
+  const hasMoreBetplay = Boolean(betplay?.changed && betplayStatus.pendingLeagues > 0 && betplayStatus.spendableToday >= 2);
+  return {
+    report: {
+      ...espn,
+      matches,
+      matchesWithBothBooks: matches.length,
+      market: describeSource(market),
+      betplay: betplayStatus
+    },
+    complete: espn.matchesChecked > 0 && espn.matchesFailed === 0 && !hasMoreBetplay
+  };
+}
+app.get("/api/admin/value-odds", async (req, res) => {
+  if (checkAuthLockout(req, res)) return;
+  if (!isValidAdminPin(extractAdminCredential(req), getAdminConfig())) {
+    await recordAuthFailure(req);
+    return res.status(403).json({ success: false, error: "No autorizado" });
+  }
+  clearAuthFailures(req);
+  try {
+    const cacheKey = "admin_value_odds_v3";
+    const cached = getCacheItem(cacheKey);
+    const isFresh = cached && Date.now() - cached.timestamp < 5 * 60 * 1e3;
+    const report = isFresh ? cached.data : await runSingleFlight(cacheKey, async () => {
+      const built = await buildAdminValueOdds();
+      if (built.complete) setCacheItem(cacheKey, built.report);
+      return built.report;
+    });
+    const matches = report.matches.filter((m) => Date.parse(m.kickoffAt) > Date.now());
+    return res.json({ success: true, ...report, matches });
+  } catch {
+    return res.status(500).json({ success: false, error: "Error al comparar cuotas" });
   }
 });
 app.get("/api/admin/backtesting/summary", async (req, res) => {
