@@ -75,7 +75,7 @@ export const AdminMonitorTab: React.FC<AdminMonitorTabProps> = ({
     return [
       `📊 DIAGNÓSTICO G METRICS (${nowStr})`,
       `⚽ Fútbol: ESPN (Activo) | Football-Data: ${footballDataStatus} | Supabase: ${serverTelemetry?.supabasePersistence ? 'Activa' : 'Local'}`,
-      `🏀 NBA: The Odds API (${serverTelemetry?.oddsApi ? 'Activa' : 'Sin clave'}) | ESPN (${espnPulses} pulsos)`,
+      `🏀 NBA: ESPN (${espnPulses} pulsos) | Cuotas con valor: The Odds API (${serverTelemetry?.oddsApi ? 'Con clave' : 'Sin clave'})`,
       `🟢 Online: ${onlineNow} (${onlineUsersFormatted}) | Récord: ${peakUsers} (${peakTimeStr})`,
       `⚡ Caché: ${cacheHitRate}% (${cacheHits} hits / ${cacheMisses} misses)`
     ].join('\n');
@@ -144,7 +144,7 @@ export const AdminMonitorTab: React.FC<AdminMonitorTabProps> = ({
           </span>
           <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#1f1d1a] border border-[#38342e]">
             <span className="text-[#b0a798]">🏀 NBA Telemetría:</span>
-            <span className="text-sky-400 font-bold">{serverTelemetry?.oddsApi ? 'Activa' : 'ESPN Oficial'}</span>
+            <span className="text-sky-400 font-bold">ESPN Oficial</span>
           </span>
           <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#1f1d1a] border border-[#38342e]">
             <span className="text-[#b0a798]">🗄️ Supabase:</span>

@@ -70,6 +70,9 @@ import {
   evaluateModelPredictionOutcome
 } from './src/services/backtesting';
 import { captureClosingOdds } from './src/services/closingOdds';
+import { buildValueOddsReport, type ValueOddsReport } from './src/services/oddsValue';
+import { addBetplayComparisons, refreshBetplay, type BetplaySnapshots } from './src/services/betplayOdds';
+import { addMarketComparisons, creditsAvailableToday, refreshSnapshots, type MarketFixture, type MarketSnapshots } from './src/services/marketOdds';
 import { validateLedgerPickShape, settleLedgerPick, computeLedgerMarketStats, LEDGER_MAX_SOCCER_PICKS_PER_MATCH } from './src/services/pickLedger';
 import {
   NormalizedFinishedMatch,
@@ -1600,6 +1603,7 @@ async function fetchEspnSoccerFixtures(
 
       mapped.push({
         espnEventId,
+        espnLeagueId,
         liveStats: sbTelemetry?.liveStats,
         liveEvents: sbTelemetry?.liveEvents,
         externalOdds,
@@ -2693,6 +2697,142 @@ app.post('/api/admin/backtesting/closing-odds', async (req, res) => {
     return res.json({ success: true, ...result, remaining });
   } catch {
     return res.status(500).json({ success: false, error: 'Error al consultar cuotas de cierre' });
+  }
+});
+
+interface ValueOddsSource {
+  remaining: number;
+  spendableToday: number;
+  pendingLeagues: number;
+}
+
+interface AdminValueOdds extends ValueOddsReport {
+  /** Cupo de cada servicio; null si no hay clave o no respondió. */
+  market: ValueOddsSource | null;
+  betplay: ValueOddsSource | null;
+}
+
+const MARKET_SNAPSHOTS_KEY = 'value_odds_market_v1';
+const BETPLAY_SNAPSHOTS_KEY = 'value_odds_betplay_v1';
+
+async function loadSharedSnapshots<T>(key: string): Promise<T> {
+  // Supabase manda: así el local y el publicado no pagan dos veces la misma liga
+  const remote = isSupabaseConfigured() ? await getSupabaseKvCache<T>(key) : null;
+  return remote?.data ?? getCacheItem<T>(key)?.data ?? ({} as T);
+}
+
+async function saveSharedSnapshots<T>(key: string, snapshots: T): Promise<void> {
+  setCacheItem(key, snapshots);
+  if (isSupabaseConfigured()) await setSupabaseKvCache(key, snapshots);
+}
+
+function describeSource(
+  source: { quota: { remaining: number; used: number } | null; pendingLeagues: number } | null
+): ValueOddsSource | null {
+  if (!source?.quota) return null;
+  const { remaining, used } = source.quota;
+  return { remaining, spendableToday: creditsAvailableToday(remaining, used, new Date()), pendingLeagues: source.pendingLeagues };
+}
+
+async function buildAdminValueOdds(): Promise<{ report: AdminValueOdds; complete: boolean }> {
+  const deadlineMs = Date.now() + 8000;
+  const days = await Promise.all([0, 1, 2].map((offset) => fetchEspnSoccerFixtures(getColombiaDateStr(offset))));
+  const byId = new Map<string, MarketFixture>();
+  for (const f of days.flat()) {
+    if (!f?.espnEventId || String(f.fixture?.status?.short) !== 'NS') continue;
+    byId.set(String(f.espnEventId), {
+      eventId: String(f.espnEventId),
+      espnLeagueId: String(f.espnLeagueId || ''),
+      kickoffAt: String(f.fixture.date || ''),
+      league: String(f.league?.name || ''),
+      home: String(f.teams?.home?.name || ''),
+      away: String(f.teams?.away?.name || ''),
+      homeLogo: String(f.teams?.home?.logo || ''),
+      awayLogo: String(f.teams?.away?.logo || '')
+    });
+  }
+  const fixtures = Array.from(byId.values());
+  const apiKey = getSecretKey('ODDS_API_KEY');
+
+  const betplayKey = getSecretKey('ODDSPAPI_KEY');
+
+  const [espn, market, betplay] = await Promise.all([
+    buildValueOddsReport({
+      fixtures: fixtures.map(({ espnLeagueId: _league, ...fixture }) => fixture),
+      fetchJson: (url) => fetchWithStrictTimeout(url, { timeoutMs: 3000 }),
+      deadlineMs
+    }),
+    apiKey
+      ? loadSharedSnapshots<MarketSnapshots>(MARKET_SNAPSHOTS_KEY).then((snapshots) =>
+          refreshSnapshots({
+            apiKey,
+            fixtures,
+            snapshots,
+            now: Date.now(),
+            fetchJson: (url) => fetchWithStrictTimeout(url, { timeoutMs: 4500 })
+          })
+        )
+      : null,
+    betplayKey
+      ? loadSharedSnapshots<BetplaySnapshots>(BETPLAY_SNAPSHOTS_KEY).then((snapshots) =>
+          refreshBetplay({
+            apiKey: betplayKey,
+            fixtures,
+            snapshots,
+            now: Date.now(),
+            fetchJson: (url) => fetchWithStrictTimeout(url, { timeoutMs: 4500 })
+          })
+        )
+      : null
+  ]);
+
+  await Promise.all([
+    market?.changed ? saveSharedSnapshots(MARKET_SNAPSHOTS_KEY, market.snapshots) : null,
+    betplay?.changed ? saveSharedSnapshots(BETPLAY_SNAPSHOTS_KEY, betplay.snapshots) : null
+  ]);
+  let matches = espn.matches;
+  if (market) matches = addMarketComparisons(matches, fixtures, market.snapshots);
+  if (betplay) matches = addBetplayComparisons(matches, fixtures, betplay.snapshots);
+  const betplayStatus = describeSource(betplay);
+  // Betplay va por grupos: si aún quedan ligas y hay cupo, la próxima actualización sigue con ellas
+  const hasMoreBetplay = Boolean(betplay?.changed && betplayStatus!.pendingLeagues > 0 && betplayStatus!.spendableToday >= 2);
+  return {
+    report: {
+      ...espn,
+      matches,
+      matchesWithBothBooks: matches.length,
+      market: describeSource(market),
+      betplay: betplayStatus
+    },
+    complete: espn.matchesChecked > 0 && espn.matchesFailed === 0 && !hasMoreBetplay
+  };
+}
+
+// Busca cuotas que paguen más de lo justo hoy y los dos días siguientes
+app.get('/api/admin/value-odds', async (req, res) => {
+  if (checkAuthLockout(req, res)) return;
+  if (!isValidAdminPin(extractAdminCredential(req), getAdminConfig())) {
+    await recordAuthFailure(req);
+    return res.status(403).json({ success: false, error: 'No autorizado' });
+  }
+  clearAuthFailures(req);
+  try {
+    const cacheKey = 'admin_value_odds_v3';
+    const cached = getCacheItem<AdminValueOdds>(cacheKey);
+    const isFresh = cached && Date.now() - cached.timestamp < 5 * 60 * 1000;
+    const report = isFresh
+      ? cached.data
+      : await runSingleFlight(cacheKey, async () => {
+          const built = await buildAdminValueOdds();
+          // Una consulta incompleta no se guarda: la siguiente vuelve a intentarlo
+          if (built.complete) setCacheItem(cacheKey, built.report);
+          return built.report;
+        });
+    // La copia puede tener unos minutos: los partidos ya empezados se quitan
+    const matches = report.matches.filter((m) => Date.parse(m.kickoffAt) > Date.now());
+    return res.json({ success: true, ...report, matches });
+  } catch {
+    return res.status(500).json({ success: false, error: 'Error al comparar cuotas' });
   }
 });
 
@@ -3976,66 +4116,6 @@ app.get('/api/admin/telemetry', dataRateLimitMiddleware, async (req, res) => {
     supabasePersistence: isSupabaseConfigured(),
     serverReady: true
   });
-});
-
-// 2b. The Odds API (Soporta Fútbol EPL y Baloncesto NBA oficial)
-app.get('/api/market-odds', dataRateLimitMiddleware, async (req, res) => {
-  res.setHeader('Cache-Control', 'public, s-maxage=1800, stale-while-revalidate=3600');
-  const sport = sanitizeText((req.query.sport as string) || 'soccer_epl', 32);
-  const isVip = Boolean((req as any).isVipUser);
-
-  // Zero-Trust Masking: Cuotas reales en tiempo real bloqueadas para cuentas sin suscripción VIP activa
-  if (!isVip) {
-    return res.json({
-      success: true,
-      isVip: false,
-      source: 'zero_trust_masked',
-      sport,
-      odds: [],
-      message: 'Las cuotas de mercado en tiempo real requieren suscripción VIP activa.'
-    });
-  }
-  const oddsKey = getSecretKey('ODDS_API_KEY');
-  const isNBA = sport.includes('nba') || sport.includes('basketball');
-  const cacheKey = isNBA ? 'odds_nba_v1' : 'odds_soccer';
-  const cached = getCacheItem<any>(cacheKey);
-
-  // NBA: TTL de 10 minutos para mantener frescura de cuotas y no agotar las 500 solicitudes mensuales
-  const cacheTTL = isNBA ? 10 * 60 * 1000 : 60 * 60 * 1000;
-
-  if (cached && Date.now() - cached.timestamp < cacheTTL) {
-    return res.json({ success: true, source: 'persistent_disk_cache', sport: isNBA ? 'basketball_nba' : 'soccer_epl', odds: cached.data });
-  }
-
-  if (!oddsKey) {
-    return res.json({ success: false, message: 'No The Odds API key configured.', sport, odds: cached?.data || [] });
-  }
-
-  try {
-    const data = await runSingleFlight(cacheKey, async () => {
-      const targetUrl = isNBA
-        ? `https://api.the-odds-api.com/v4/sports/basketball_nba/odds/?apiKey=${oddsKey}&regions=us,eu&markets=h2h,spreads,totals`
-        : `https://api.the-odds-api.com/v4/sports/soccer_epl/odds/?apiKey=${oddsKey}&regions=eu&markets=h2h`;
-
-      const apiRes = await fetchWithStrictTimeout(targetUrl, { method: 'GET', timeoutMs: 4500 });
-      if (!apiRes.ok) {
-        if (cached) return cached.data;
-        return [];
-      }
-      const fetched = await apiRes.json();
-      setCacheItem(cacheKey, fetched);
-      return fetched;
-    });
-    return res.json({
-      success: true,
-      source: 'the_odds_api_coalesced',
-      sport: isNBA ? 'basketball_nba' : 'soccer_epl',
-      odds: data
-    });
-  } catch {
-    if (cached) return res.json({ success: true, source: 'fallback_disk_cache', sport, odds: cached.data });
-    return res.json({ success: false, error: 'Error al consultar cuotas externas', odds: [] });
-  }
 });
 
 // 2b-2. ESPN NBA Match Summary (Boxscore, Lesiones oficiales y PickCenter cuotas reales)
