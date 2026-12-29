@@ -236,13 +236,8 @@ export function buildGMetricsAdminParlaysWithAnalyzer(
       ) ||
       rankedPicks.find(
         (p) =>
-          p.category === 'CORNERS' &&
-          p.probability >= 78 &&
-          p.fairOdd >= 1.22
-      ) ||
-      rankedPicks.find(
-        (p) =>
           p.category !== 'CARDS' &&
+          p.category !== 'CORNERS' &&
           p.category !== 'SHOTS' &&
           p.category !== '1X2' &&
           p.probability >= 70 &&
@@ -276,7 +271,7 @@ export function buildGMetricsAdminParlaysWithAnalyzer(
     const lowFatigueDistortion =
       analysis.fatigue.awayPenaltyPercent <= 9.0 && analysis.fatigue.homePenaltyPercent <= 7.5;
     const lowVolatility =
-      !(derbyOrRivalry && (bestPick.category === '1X2' || bestPick.category === 'CORNERS')) &&
+      !(derbyOrRivalry && bestPick.category === '1X2') &&
       !(analysis.refereeCards.rigor === 'Severo' && bestPick.category === '1X2');
     const bayesianSolid = bayes.lowerCredibleBound >= 64;
     const fatigueImmunityApproved = lowFatigueDistortion && lowVolatility && bayesianSolid;
@@ -403,7 +398,7 @@ export function buildGMetricsAdminParlaysWithAnalyzer(
     const comboTrio2 = buildSuggestion(
       'gmetrics_trio_tactical',
       'Trío Táctico Multi-Mercado (3 Selecciones)',
-      'Combinada de 3 partidos enfocada en Córners, Goles Seguros y Doble Oportunidad.',
+      'Combinada de 3 partidos enfocada en Goles Seguros y Doble Oportunidad.',
       '⚡ Multi-Mercado · 3 Partidos',
       [approvedPool[1], approvedPool[3], approvedPool[4]]
     );
@@ -423,7 +418,7 @@ export function buildGMetricsAdminParlaysWithAnalyzer(
     const comboDuo2 = buildSuggestion(
       'gmetrics_duo_tactical',
       'Dúo Táctico (2 Selecciones)',
-      'Mercados secundarios (Córners, Goles Seguros y Doble Oportunidad) inmunes al empate.',
+      'Mercados secundarios (Goles Seguros y Doble Oportunidad) inmunes al empate.',
       '🛡️ Estabilidad · 2 Partidos',
       [approvedPool[2], approvedPool[3]]
     );
@@ -462,7 +457,7 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
   const sourceFixtures = activeFixtures.length > 0 ? activeFixtures : (fixtures || []);
 
   interface CandidateSingle extends GMetricsSingleBetSuggestion {
-    categoryFamily: 'OUTCOME' | 'GOALS' | 'BTTS' | 'CORNERS' | 'BASKETBALL_TOTAL' | 'BASKETBALL_MONEYLINE' | 'BASKETBALL_SPREAD' | 'BASKETBALL_PLAYER_PROP';
+    categoryFamily: 'OUTCOME' | 'GOALS' | 'BTTS' | 'BASKETBALL_TOTAL' | 'BASKETBALL_MONEYLINE' | 'BASKETBALL_SPREAD' | 'BASKETBALL_PLAYER_PROP';
     bayesianLcb?: number;
   }
 
@@ -698,35 +693,7 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
       }, 'SAFE_GOALS');
     }
 
-    if (analysis.cornersMarket.over75 >= 74 && analysis.cornersMarket.expectedTotalCorners >= 10.3) {
-      const prob = analysis.cornersMarket.over75;
-      const price = priceSelection(prob);
-
-      addSingle({
-        id: `${fixture.id}_single_banker_corners_over75`,
-        fixtureId: fixture.id,
-        sport: 'SOCCER',
-        matchTitle,
-        homeTeamName: homeName,
-        awayTeamName: awayName,
-        leagueName: league.name,
-        matchDate: fixture.date,
-        matchTime: fixture.time,
-        marketKey: 'CORNERS_OVER_75',
-        selectionLabel: 'Más de 7.5 Córners',
-        categoryLabel: 'Córners Conservadores',
-        categoryFamily: 'CORNERS',
-        betType: 'BANKER',
-        probability: prob,
-        fairMinOdd: price.fairMinOdd,
-        estimatedBookieOdd: price.odd,
-        hasRealOdds: price.hasRealOdds,
-        valueEdgePct: price.valueEdgePct,
-        recommendedKellyStakePct: price.kellyStakePct,
-        reasoning: `Línea elástica con margen de seguridad amplio (${analysis.cornersMarket.expectedTotalCorners.toFixed(1)} córners esperados vs 8 requeridos).`,
-        tacticalFactor: 'Ritmo sostenido de juego exterior'
-      }, 'CORNERS');
-    }
+    // Los córners salieron de las sugerencias: prometían 89% de acierto y dieron 55% (nov-dic 2026).
   }
 
   // Integración de Bankers NBA
@@ -778,7 +745,6 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
 
     const distinctFixtures = new Set(scoredPool.map((s) => s.fixtureId)).size;
     const maxPerFixture = distinctFixtures >= limit ? 1 : Math.max(1, Math.ceil(limit / Math.max(1, distinctFixtures)));
-    const maxCorners = limit <= 5 ? 1 : 2;
     const maxOtherFamily = limit <= 5 ? 2 : 4;
 
     const selected: CandidateSingle[] = [];
@@ -791,8 +757,7 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
 
       const famCount = familyCounts.get(cand.categoryFamily) || 0;
       if (strictFamily) {
-        if (cand.categoryFamily === 'CORNERS' && famCount >= maxCorners) return false;
-        if (cand.categoryFamily !== 'CORNERS' && famCount >= maxOtherFamily) return false;
+        if (famCount >= maxOtherFamily) return false;
       }
       return true;
     };
@@ -810,7 +775,6 @@ export function buildGMetricsSingleValueBetsWithAnalyzer(
       for (const cand of scoredPool) {
         if (selected.length >= limit) break;
         if (selected.some((s) => s.id === cand.id)) continue;
-        if (cand.categoryFamily === 'CORNERS' && (familyCounts.get('CORNERS') || 0) >= maxCorners) continue;
         if (canSelect(cand, true, false)) {
           selected.push(cand);
           fixtureCounts.set(cand.fixtureId, (fixtureCounts.get(cand.fixtureId) || 0) + 1);

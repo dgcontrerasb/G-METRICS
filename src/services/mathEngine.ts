@@ -1081,7 +1081,7 @@ export function extractMatchBettingMarketSuggestions(
   analysis?: MatchAnalysis
 ): BettingMarketSuggestion[] {
   const matchAnalysis = analysis || calculateMatchAnalysis(fixture);
-  const { dixonColes, goalsMarket, cornersMarket, refereeCards, shotsAndPlayers, halfGoals } = matchAnalysis;
+  const { dixonColes, goalsMarket, refereeCards, shotsAndPlayers, halfGoals } = matchAnalysis;
   const homeName = fixture.homeTeam?.name || 'Local';
   const awayName = fixture.awayTeam?.name || 'Visitante';
 
@@ -1174,10 +1174,7 @@ export function extractMatchBettingMarketSuggestions(
     addCandidate(BetMarketCategory.TOTAL_GOALS, `Menos de 2.5 Goles`, goalsMarket.under25 / 100);
   }
 
-  // 4. MERCADO TOTAL_CORNERS_MATCH (Calibrado con Negative Binomial r=14: >= 74% y >= 10.4 esp. equivale al antiguo >=84%)
-  if (cornersMarket.over75 >= 74 && cornersMarket.expectedTotalCorners >= 10.4) {
-    addCandidate(BetMarketCategory.TOTAL_CORNERS_MATCH, `Más de 7.5 Córners`, cornersMarket.over75 / 100);
-  }
+  // Los córners salieron de los parlays: prometían 89% de acierto y dieron 55% (nov-dic 2026).
 
   // Nota cuantitativa v9: Se excluyen BTTS (46.7% real), DRAW_NO_BET (50.0% real), 1X2 sin cuota real (50.0% real),
   // TOTAL_CARDS, PLAYER_SHOTS_ON_TARGET y HALF_WITH_MOST_GOALS de candidatos de Parlay por evidencia de backtesting.

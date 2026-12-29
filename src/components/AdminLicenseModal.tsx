@@ -29,6 +29,7 @@ import { AdminFeedbackTab } from './admin/AdminFeedbackTab';
 import { AdminUsersTab } from './admin/AdminUsersTab';
 import { AdminSecurityTab } from './admin/AdminSecurityTab';
 import { AdminBacktestingTab } from './admin/AdminBacktestingTab';
+import { AdminTodayTab } from './admin/AdminTodayTab';
 
 interface AdminLicenseModalProps {
   isOpen: boolean;
@@ -84,7 +85,7 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
   const [pinInput, setPinInput] = useState('');
 
   const [activeTab, setActiveTab] = useState<
-    'USERS' | 'PARLAYS_BETA' | 'MONITOR' | 'AUDIT' | 'BACKTESTING' | 'FEEDBACK' | 'CONFIG'
+    'TODAY' | 'USERS' | 'PARLAYS_BETA' | 'MONITOR' | 'AUDIT' | 'BACKTESTING' | 'FEEDBACK' | 'CONFIG'
   >('USERS');
 
   // Server Telemetry & Diagnostic Monitor State
@@ -429,6 +430,17 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
           {/* Pinned Responsive Tabs Bar (Sin cortes, espacio amplio para todas las pestañas) */}
           <div className="sticky top-0 z-20 border-b border-[#30363d] bg-[#0b0e14] px-3 sm:px-5 pt-1.5 pb-0 flex items-center gap-1 sm:gap-2 text-xs font-semibold overflow-x-auto scrollbar-thin shrink-0 pr-6">
             <button
+              onClick={() => setActiveTab('TODAY')}
+              className={`px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer text-xs ${
+                activeTab === 'TODAY'
+                  ? 'border-[#d9b114] text-white bg-[#161b22] font-bold shadow-2xs'
+                  : 'border-transparent text-[#8b949e] hover:text-white'
+              }`}
+            >
+              <Ticket className="w-3.5 h-3.5 text-[#d9b114]" />
+              <span>¿Qué hago hoy?</span>
+            </button>
+            <button
               onClick={() => setActiveTab('USERS')}
               className={`px-3 py-2 rounded-t-xl transition border-b-2 flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer text-xs ${
                 activeTab === 'USERS'
@@ -518,6 +530,8 @@ export const AdminLicenseModal: React.FC<AdminLicenseModalProps> = ({
 
           {/* Tab Content Body (Scrollable independently) */}
           <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4 bg-[#0b0e14]/50 text-white">
+            {activeTab === 'TODAY' && <AdminTodayTab buildAdminHeaders={buildAdminHeaders} />}
+
             {/* TAB 0: SUPABASE USERS */}
             {activeTab === 'USERS' && (
               <AdminUsersTab

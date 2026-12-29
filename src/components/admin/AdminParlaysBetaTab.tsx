@@ -768,7 +768,12 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
         </span>
       </div>
 
-      {/* 3. Tarjetas KPI Contextuales Reales (Parlays o Sencillas según pestaña) */}
+      <p role="note" className="p-3 rounded-xl border border-[#d9b114] bg-[#161b22] text-sm text-[#f5f0e6]">
+        <strong>Esta ganancia no es real.</strong> Se calculó con cuotas de la app, casi siempre más altas que las de una
+        casa. No la uses para apostar: mira «¿Qué hago hoy?», que usa cuotas de Betplay.
+      </p>
+
+      {/* 3. Tarjetas KPI (Parlays o Sencillas según pestaña), con cuotas calculadas por la app */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <div className="p-3.5 rounded-2xl bg-[#161b22] border border-[#30363d] shadow-2xs flex items-center justify-between">
           <div className="space-y-0.5">
@@ -797,7 +802,7 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
         <div className="p-3.5 rounded-2xl bg-[#161b22] border border-[#30363d] shadow-2xs flex items-center justify-between">
           <div className="space-y-0.5">
             <span className="text-[10px] font-mono font-bold text-[#8b949e] uppercase tracking-wider">
-              Cuota Promedio Real
+              Cuota Promedio Calculada
             </span>
             <div className="flex items-baseline gap-1.5">
               <span className="text-xl sm:text-2xl font-black font-mono text-[#d9b114]">
@@ -821,7 +826,7 @@ export const AdminParlaysBetaTab: React.FC<AdminParlaysBetaTabProps> = ({
         <div className="p-3.5 rounded-2xl bg-[#161b22] border border-[#30363d] shadow-2xs flex items-center justify-between">
           <div className="space-y-0.5">
             <span className="text-[10px] font-mono font-bold text-[#8b949e] uppercase tracking-wider">
-              Rendimiento Neto Real
+              Rendimiento Calculado
             </span>
             <div className="flex items-baseline gap-1.5">
               <span className={`text-xl sm:text-2xl font-black font-mono ${activeKpi.netYieldUnits >= 0 ? 'text-[#00ff66]' : 'text-rose-400'}`}>

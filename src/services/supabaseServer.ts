@@ -2661,6 +2661,59 @@ export async function loadPermanentFeedbackList(): Promise<any[] | null> {
 
 
 // =========================================================================
+// APUESTAS DE PRÁCTICA ("¿Qué hago hoy?"): una fila por apuesta
+// Los limpiadores solo borran 'kv-cache', así que estas filas no caducan.
+// =========================================================================
+const PRACTICE_THEME = 'practice-pick';
+const practiceRowId = (id: string) => `practice_v1:${id}`;
+
+/** Lanza error si no se puede leer: no debe confundirse con una lista vacía. */
+export async function listPracticeRows<T>(): Promise<T[]> {
+  const { data, error } = await getSupabaseClient()!
+    .from('sportstats_config')
+    .select('custom_logo_url')
+    .eq('color_theme', PRACTICE_THEME)
+    .order('updated_at', { ascending: false })
+    .limit(1000);
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((row: any) => JSON.parse(row.custom_logo_url) as T);
+}
+
+/** Si ya estaba anotada, conserva la cuota de la primera vez. */
+export async function insertPracticeRow(id: string, pick: unknown): Promise<void> {
+  const { error } = await getSupabaseClient()!.from('sportstats_config').upsert(
+    {
+      id: practiceRowId(id),
+      admin_pin: 'PRACTICE_LOCK',
+      support_name: 'Apuesta de práctica',
+      custom_logo_url: JSON.stringify(pick),
+      color_theme: PRACTICE_THEME,
+      updated_at: new Date().toISOString()
+    },
+    { onConflict: 'id', ignoreDuplicates: true }
+  );
+  if (error) throw new Error(error.message);
+}
+
+export async function updatePracticeRow(id: string, pick: unknown): Promise<void> {
+  const { error } = await getSupabaseClient()!
+    .from('sportstats_config')
+    .update({ custom_logo_url: JSON.stringify(pick) })
+    .eq('id', practiceRowId(id))
+    .eq('color_theme', PRACTICE_THEME);
+  if (error) throw new Error(error.message);
+}
+
+export async function deletePracticeRow(id: string): Promise<void> {
+  const { error } = await getSupabaseClient()!
+    .from('sportstats_config')
+    .delete()
+    .eq('id', practiceRowId(id))
+    .eq('color_theme', PRACTICE_THEME);
+  if (error) throw new Error(error.message);
+}
+
+// =========================================================================
 // PICK LEDGER: acceso a datos (solo backend, usa service role)
 // =========================================================================
 export interface PickLedgerDbRow {
