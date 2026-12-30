@@ -66,13 +66,17 @@ import {
   evaluateModelPredictionOutcome
 } from './src/services/backtesting';
 import { captureClosingOdds } from './src/services/closingOdds';
-import { buildValueOddsReport, type ValueOddsReport } from './src/services/oddsValue';
+import { BASKETBALL_PREFIX, buildValueOddsReport, type ValueOddsReport } from './src/services/oddsValue';
 import {
+  MAX_PRICE_AGE_MS,
   chooseRecommended,
   comparedToday,
   eventsToSettle,
   parseFinalScore,
   settlePick,
+  sportOf,
+  type AnyForecast,
+  type BetSport,
   type MatchScore,
   type PracticePick
 } from './src/services/todaySignals';
@@ -2734,10 +2738,36 @@ function describeSource(
   return { remaining, spendableToday: creditsAvailableToday(remaining, used, new Date()), pendingLeagues: source.pendingLeagues };
 }
 
-async function buildAdminValueOdds(): Promise<{ report: AdminValueOdds; complete: boolean }> {
+/** Los próximos partidos de la NBA; si ESPN no responde, ese día queda sin NBA. */
+async function upcomingNbaFixtures(): Promise<MarketFixture[]> {
+  const days = await Promise.all(
+    [0, 1].map((offset) => fetchEspnBasketballEvents('nba', `dates=${getColombiaDateStr(offset).replace(/-/g, '')}`))
+  );
+  return days.flatMap((events) => events ?? []).flatMap((ev): MarketFixture[] => {
+    const teams: any[] = ev?.competitions?.[0]?.competitors ?? [];
+    const home = teams.find((t) => t?.homeAway === 'home')?.team;
+    const away = teams.find((t) => t?.homeAway === 'away')?.team;
+    if (!ev?.id || !home || !away || ev.status?.type?.state !== 'pre') return [];
+    return [{
+      eventId: `${BASKETBALL_PREFIX}${ev.id}`,
+      espnLeagueId: 'NBA',
+      kickoffAt: String(ev.date || ''),
+      league: 'NBA',
+      home: String(home.displayName || ''),
+      away: String(away.displayName || ''),
+      homeLogo: String(home.logo || ''),
+      awayLogo: String(away.logo || '')
+    }];
+  });
+}
+
+async function buildAdminValueOdds(maxAgeMs?: number): Promise<{ report: AdminValueOdds; complete: boolean }> {
   const deadlineMs = Date.now() + 8000;
-  const days = await Promise.all([0, 1, 2].map((offset) => fetchEspnSoccerFixtures(getColombiaDateStr(offset))));
-  const byId = new Map<string, MarketFixture>();
+  const [nba, ...days] = await Promise.all([
+    upcomingNbaFixtures(),
+    ...[0, 1, 2].map((offset) => fetchEspnSoccerFixtures(getColombiaDateStr(offset)))
+  ]);
+  const byId = new Map<string, MarketFixture>(nba.map((f) => [f.eventId, f]));
   for (const f of days.flat()) {
     if (!f?.espnEventId || String(f.fixture?.status?.short) !== 'NS') continue;
     byId.set(String(f.espnEventId), {
@@ -2780,6 +2810,7 @@ async function buildAdminValueOdds(): Promise<{ report: AdminValueOdds; complete
             fixtures,
             snapshots,
             now: Date.now(),
+            maxAgeMs,
             fetchJson: (url) => fetchWithStrictTimeout(url, { timeoutMs: 4500 })
           })
         )
@@ -2811,13 +2842,14 @@ async function buildAdminValueOdds(): Promise<{ report: AdminValueOdds; complete
 const VALUE_ODDS_CACHE_KEY = 'admin_value_odds_v3';
 
 /** Informe de cuotas con valor, guardado 5 minutos y sin los partidos ya empezados. */
-async function getAdminValueOdds(): Promise<AdminValueOdds> {
-  const cached = getCacheItem<AdminValueOdds>(VALUE_ODDS_CACHE_KEY);
+async function getAdminValueOdds(maxAgeMs?: number): Promise<AdminValueOdds> {
+  // Quien pide cuotas más recientes no se conforma con la copia
+  const cached = maxAgeMs ? null : getCacheItem<AdminValueOdds>(VALUE_ODDS_CACHE_KEY);
   const isFresh = cached && Date.now() - cached.timestamp < 5 * 60 * 1000;
   const report = isFresh
     ? cached.data
-    : await runSingleFlight(VALUE_ODDS_CACHE_KEY, async () => {
-        const built = await buildAdminValueOdds();
+    : await runSingleFlight(`${VALUE_ODDS_CACHE_KEY}_${maxAgeMs ?? ''}`, async () => {
+        const built = await buildAdminValueOdds(maxAgeMs);
         // Una consulta incompleta no se guarda: la siguiente vuelve a intentarlo
         if (built.complete) setCacheItem(VALUE_ODDS_CACHE_KEY, built.report);
         return built.report;
@@ -2888,12 +2920,15 @@ async function settlePractice(picks: PracticePick[]): Promise<PracticePick[]> {
   const scores = new Map<string, MatchScore>();
   await Promise.all(
     eventsToSettle(picks, Date.now()).slice(0, 25).map(async (eventId) => {
+      const sport = sportOf(eventId);
+      const path = sport === 'B' ? 'basketball/nba' : 'soccer/all';
+      const id = eventId.replace(BASKETBALL_PREFIX, '');
       try {
         const res = await fetchWithStrictTimeout(
-          `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${eventId}`,
+          `https://site.api.espn.com/apis/site/v2/sports/${path}/summary?event=${id}`,
           { timeoutMs: 4500 }
         );
-        const score = res.ok ? parseFinalScore(await res.json()) : null;
+        const score = res.ok ? parseFinalScore(await res.json(), sport) : null;
         if (score) scores.set(eventId, score);
       } catch {
         // Sin respuesta: sigue pendiente y se reintenta la próxima vez
@@ -2908,32 +2943,47 @@ async function settlePractice(picks: PracticePick[]): Promise<PracticePick[]> {
 }
 
 /** Betplay se consulta por grupos de ligas: sigue hasta revisarlas todas o gastar lo de hoy. */
-async function checkAllBetplayLeagues(): Promise<AdminValueOdds> {
-  let odds = await getAdminValueOdds();
+async function checkAllBetplayLeagues(maxAgeMs?: number): Promise<AdminValueOdds> {
+  let odds = await getAdminValueOdds(maxAgeMs);
   for (let round = 1; round < 3; round++) {
     const before = odds.betplay;
     if (!before || before.pendingLeagues === 0 || before.spendableToday < 2) break;
-    odds = await getAdminValueOdds();
+    odds = await getAdminValueOdds(maxAgeMs);
     if (!odds.betplay || odds.betplay.pendingLeagues >= before.pendingLeagues) break;
   }
   return odds;
 }
 
+/** Los pronósticos guardados de hoy, por partido. */
+async function forecastsOfToday(sport: BetSport): Promise<Map<string, AnyForecast>> {
+  const day = getColombiaDateStr(0);
+  const list =
+    sport === 'B'
+      ? await attachForecasts((await loadBasketballDay(day)).events, basketballEntry)
+      : await attachForecasts(await fetchHybridSoccerFixtures(day, 'America/Bogota'), soccerEntry);
+  return new Map(
+    list
+      .filter((item) => item.forecast)
+      .map((item) => [sport === 'B' ? `${BASKETBALL_PREFIX}${item.id}` : String(item.espnEventId), item.forecast])
+  );
+}
+
 /** Revisa las cuotas y guarda las recomendadas de hoy que falten. */
-async function recommendToday() {
+async function recommendToday(maxAgeMs?: number) {
   return runSingleFlight('recommend_today', async () => {
-    const odds = await checkAllBetplayLeagues();
-    const matches = comparedToday(odds.matches, Date.now());
-    if (matches.length > 0) {
-      const fixtures = await fetchHybridSoccerFixtures(getColombiaDateStr(0), 'America/Bogota');
-      await attachForecasts(fixtures, soccerEntry);
-      const forecasts = new Map(
-        fixtures.filter((f) => f.espnEventId && f.forecast).map((f) => [String(f.espnEventId), f.forecast])
-      );
-      const chosen = chooseRecommended({ matches, forecasts, saved: await loadPractice(), now: Date.now() });
-      if (chosen.length > 0) await insertPractice(chosen);
-    }
-    return { matchesCompared: matches.length, betplay: odds.betplay };
+    const odds = await checkAllBetplayLeagues(maxAgeMs);
+    const choose = async (sport: BetSport): Promise<number> => {
+      const matches = comparedToday(odds.matches, sport, Date.now());
+      if (matches.length > 0) {
+        const [forecasts, saved] = await Promise.all([forecastsOfToday(sport), loadPractice()]);
+        const chosen = chooseRecommended({ sport, matches, forecasts, saved, now: Date.now() });
+        if (chosen.length > 0) await insertPractice(chosen);
+      }
+      return matches.length;
+    };
+    // Un deporte que falla no deja sin recomendadas al otro: null = no se pudo revisar
+    const [soccer, basketball] = await Promise.all([choose('S').catch(() => null), choose('B').catch(() => null)]);
+    return { matchesCompared: { S: soccer, B: basketball }, betplay: odds.betplay };
   });
 }
 
@@ -2944,11 +2994,12 @@ app.get('/api/admin/today', async (req, res) => {
   return res.json({ success: true, today, picks });
 });
 
-// Cada mañana elige las recomendadas y pone los resultados, aunque nadie abra el panel
+// Mañana y tarde: elige las recomendadas y pone los resultados, aunque nadie abra el panel.
+// La vuelta de la tarde es sobre todo por la NBA, cuyos precios completos salen más tarde.
 app.get('/api/cron/recommend-bets', async (req, res) => {
   if (!isCronOrAdmin(req)) return res.status(403).json({ success: false, error: 'No autorizado' });
   try {
-    const { matchesCompared } = await recommendToday();
+    const { matchesCompared } = await recommendToday(MAX_PRICE_AGE_MS);
     await settlePractice(await loadPractice());
     return res.json({ success: true, matchesCompared });
   } catch {

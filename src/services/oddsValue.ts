@@ -33,7 +33,7 @@ export interface MatchPrices {
 
 export interface PriceComparison {
   selection: ValueSelection;
-  /** Línea de goles; null en los demás mercados. */
+  /** Línea de goles o puntos; null en los demás mercados. */
   line: number | null;
   /** Casa que paga la cuota evaluada. */
   book: string;
@@ -74,8 +74,16 @@ export const MIN_VALUE_PCT = 2;
 /** Una diferencia mayor suele ser una cuota atrasada o equivocada, no un regalo. */
 export const SUSPICIOUS_VALUE_PCT = 10;
 
+/** Los partidos de baloncesto llevan `B:` delante de su número de ESPN. */
+export const BASKETBALL_PREFIX = 'B:';
+export const isBasketball = (eventId: string): boolean => eventId.startsWith(BASKETBALL_PREFIX);
+
 /** Nombre de la apuesta en lenguaje sencillo. */
-export function selectionLabel(c: Pick<PriceComparison, 'selection' | 'line'>, m: Pick<ValueMatch, 'home' | 'away'>): string {
+export function selectionLabel(
+  c: Pick<PriceComparison, 'selection' | 'line'>,
+  m: Pick<ValueMatch, 'eventId' | 'home' | 'away'>
+): string {
+  const unit = isBasketball(m.eventId) ? 'puntos' : 'goles';
   switch (c.selection) {
     case 'home': return `Gana ${m.home}`;
     case 'draw': return 'Empate';
@@ -83,8 +91,8 @@ export function selectionLabel(c: Pick<PriceComparison, 'selection' | 'line'>, m
     case 'home_or_draw': return `${m.home} o empate`;
     case 'home_or_away': return 'Gana cualquiera (sin empate)';
     case 'draw_or_away': return `${m.away} o empate`;
-    case 'over': return `Más de ${c.line} goles`;
-    case 'under': return `Menos de ${c.line} goles`;
+    case 'over': return `Más de ${c.line} ${unit}`;
+    case 'under': return `Menos de ${c.line} ${unit}`;
     case 'btts_yes': return 'Ambos anotan: Sí';
     case 'btts_no': return 'Ambos anotan: No';
   }

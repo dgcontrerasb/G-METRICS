@@ -3336,11 +3336,11 @@ function closingForMarket(market, closing) {
   return none;
 }
 var BASKETBALL_LEAGUES = ["nba", "mens-college-basketball", "womens-college-basketball", "wnba", "fiba"];
-async function fetchMatchClosing(eventId, isBasketball, fetchJson) {
+async function fetchMatchClosing(eventId, isBasketball2, fetchJson) {
   const unresolved = { resolved: false, closing: null, kickoffAt: null };
   if (!/^\d+$/.test(eventId)) return { resolved: true, closing: null, kickoffAt: null };
-  const sport = isBasketball ? "basketball" : "soccer";
-  const leagues = isBasketball ? BASKETBALL_LEAGUES : ["all"];
+  const sport = isBasketball2 ? "basketball" : "soccer";
+  const leagues = isBasketball2 ? BASKETBALL_LEAGUES : ["all"];
   for (const league of leagues) {
     const base = `https://sports.core.api.espn.com/v2/sports/${sport}/leagues/${league}/events/${eventId}`;
     try {
@@ -3388,7 +3388,10 @@ async function captureClosingOdds(options) {
 // src/services/oddsValue.ts
 var MIN_VALUE_PCT = 2;
 var SUSPICIOUS_VALUE_PCT = 10;
+var BASKETBALL_PREFIX = "B:";
+var isBasketball = (eventId) => eventId.startsWith(BASKETBALL_PREFIX);
 function selectionLabel(c, m) {
+  const unit = isBasketball(m.eventId) ? "puntos" : "goles";
   switch (c.selection) {
     case "home":
       return `Gana ${m.home}`;
@@ -3403,9 +3406,9 @@ function selectionLabel(c, m) {
     case "draw_or_away":
       return `${m.away} o empate`;
     case "over":
-      return `M\xE1s de ${c.line} goles`;
+      return `M\xE1s de ${c.line} ${unit}`;
     case "under":
-      return `Menos de ${c.line} goles`;
+      return `Menos de ${c.line} ${unit}`;
     case "btts_yes":
       return "Ambos anotan: S\xED";
     case "btts_no":
@@ -3541,6 +3544,7 @@ async function buildValueOddsReport(options) {
 }
 
 // src/services/todaySignals.ts
+var sportOf = (eventId) => isBasketball(eventId) ? "B" : "S";
 var isRecommended = (pick) => "day" in pick;
 var MAX_PER_DAY = 3;
 var BASE_PARTS = 20;
@@ -3550,7 +3554,21 @@ var MAX_DISAGREEMENT = 10;
 var MAX_PRICE_AGE_MS = 2 * 60 * 60 * 1e3;
 var RESULT_WAIT_MS = 2 * 60 * 60 * 1e3;
 var colombiaDay = (at) => new Date(at).toLocaleDateString("en-CA", { timeZone: "America/Bogota" });
-function forecastChance(forecast, { selection, line }) {
+var NBA_POINTS_SPREAD = 13.5;
+function basketballChance(forecast, { selection, line }) {
+  if (selection === "home") return forecast.win[0];
+  if (selection === "away") return forecast.win[1];
+  const points = forecast.trial?.pts;
+  if (!points || line === null || selection !== "over" && selection !== "under") return null;
+  const [ourLine, overProb] = points;
+  const p = Math.min(0.99, Math.max(0.01, overProb / 100));
+  const shifted = Math.log(p / (1 - p)) + (ourLine - line) * 1.7 / NBA_POINTS_SPREAD;
+  const over = 100 / (1 + Math.exp(-shifted));
+  return selection === "over" ? over : 100 - over;
+}
+function forecastChance(forecast, bet) {
+  if ("trial" in forecast) return basketballChance(forecast, bet);
+  const { selection, line } = bet;
   const [home, draw, away] = ["win_home", "draw", "win_away"].map(
     (key) => forecast.win.options.find(([k]) => k === key)?.[2] ?? NaN
   );
@@ -3573,24 +3591,24 @@ function forecastChance(forecast, { selection, line }) {
   return Number.isFinite(result) ? result : null;
 }
 var strength = (c) => c.edgePct / (c.odd - 1);
-function comparedToday(matches, now) {
+function comparedToday(matches, sport, now) {
   return matches.filter(
-    (m) => Date.parse(m.kickoffAt) > now && colombiaDay(m.kickoffAt) === colombiaDay(now) && m.comparisons.some((c) => c.book === "Betplay")
+    (m) => sportOf(m.eventId) === sport && Date.parse(m.kickoffAt) > now && colombiaDay(m.kickoffAt) === colombiaDay(now) && m.comparisons.some((c) => c.book === "Betplay")
   );
 }
 function chooseRecommended(options) {
-  const { matches, forecasts, now } = options;
+  const { sport, matches, forecasts, now } = options;
   const day = colombiaDay(now);
-  const savedToday = options.saved.filter(isRecommended).filter((p) => p.day === day);
+  const savedToday = options.saved.filter(isRecommended).filter((p) => p.day === day && sportOf(p.legs[0].eventId) === sport);
   const usedIds = new Set(savedToday.map((p) => p.id));
   const usedEvents = new Set(savedToday.map((p) => p.legs[0].eventId));
-  const freeIds = Array.from({ length: MAX_PER_DAY }, (_, i) => `rec:S:${day}:${i + 1}`).filter((id) => !usedIds.has(id));
+  const freeIds = Array.from({ length: MAX_PER_DAY }, (_, i) => `rec:${sport}:${day}:${i + 1}`).filter((id) => !usedIds.has(id));
   const isGood = (match, c) => {
     const forecast = forecasts.get(match.eventId);
     const ours = forecast ? forecastChance(forecast, c) : null;
     return c.book === "Betplay" && c.edgePct >= MIN_VALUE_PCT && c.edgePct < SUSPICIOUS_VALUE_PCT && c.odd <= MAX_ODD && now - Date.parse(c.takenAt ?? "") <= MAX_PRICE_AGE_MS && ours !== null && ours >= c.fairProbPct - MAX_DISAGREEMENT;
   };
-  return comparedToday(matches, now).filter((m) => !usedEvents.has(m.eventId)).flatMap((match) => {
+  return comparedToday(matches, sport, now).filter((m) => !usedEvents.has(m.eventId)).flatMap((match) => {
     const price = match.comparisons.filter((c) => isGood(match, c)).sort((a, b) => strength(b) - strength(a))[0];
     return price ? [{ match, price }] : [];
   }).sort((a, b) => strength(b.price) - strength(a.price)).slice(0, freeIds.length).map(({ match, price }, i) => {
@@ -3626,7 +3644,7 @@ function chooseRecommended(options) {
     };
   });
 }
-function parseFinalScore(payload) {
+function parseFinalScore(payload, sport = "S") {
   const competition = payload?.header?.competitions?.[0];
   const status = competition?.status?.type;
   const name = String(status?.name || "");
@@ -3634,9 +3652,10 @@ function parseFinalScore(payload) {
   if (status?.completed !== true) return null;
   const goalsOf = (side) => {
     const team = (competition.competitors ?? []).find((c) => c?.homeAway === side);
+    const score = Number.parseInt(team?.score, 10);
+    if (sport === "B") return score > 0 ? score : null;
     const halves = (Array.isArray(team?.linescores) ? team.linescores : []).slice(0, 2).map((l) => Number.parseInt(l?.displayValue ?? l?.value, 10));
     if (halves.length === 2 && halves.every(Number.isInteger)) return halves[0] + halves[1];
-    const score = Number.parseInt(team?.score, 10);
     return name === "STATUS_FULL_TIME" && Number.isInteger(score) ? score : null;
   };
   const home = goalsOf("home");
@@ -3920,9 +3939,10 @@ var TOURNAMENTS_BY_ESPN_LEAGUE = {
   "3934": ["693"],
   "750": ["196"],
   "3960": ["20"],
-  "3945": ["40"]
+  "3945": ["40"],
+  NBA: ["132"]
 };
-var PRIORITY_LEAGUES = /* @__PURE__ */ new Set(["650", "8313", "783", "5454"]);
+var PRIORITY_LEAGUES = /* @__PURE__ */ new Set(["650", "8313", "783", "5454", "NBA"]);
 var goals = (id, line) => ({
   id: String(id),
   line,
@@ -3936,6 +3956,9 @@ var MARKETS = [
   goals(1012, 3.5),
   goals(1014, 4.5)
 ];
+var BASKETBALL_SPORT_ID = 11;
+var NBA_WINNER = { id: "111", line: null, outcomes: [["111", "home"], ["112", "away"]] };
+var NBA_TOTALS = Array.from({ length: 80 }, (_, i) => goals(11166 + 2 * i, 180.5 + i));
 function activePrices(fixture, bookmaker, market) {
   const book = fixture?.bookmakerOdds?.[bookmaker];
   const data = book?.markets?.[market.id];
@@ -3945,6 +3968,14 @@ function activePrices(fixture, bookmaker, market) {
     const price = Number(quote?.price);
     return quote?.active === true && price > 1 ? price : void 0;
   });
+}
+function marketsOf(reference) {
+  if (Number(reference?.sportId) !== BASKETBALL_SPORT_ID) return MARKETS;
+  const [main] = NBA_TOTALS.flatMap((market) => {
+    const [over, under] = activePrices(reference, PINNACLE, market);
+    return over && under ? [{ market, gap: Math.abs(over - under) }] : [];
+  }).sort((a, b) => a.gap - b.gap);
+  return main ? [NBA_WINNER, main.market] : [NBA_WINNER];
 }
 function betplayUrl(raw) {
   try {
@@ -3964,7 +3995,7 @@ function compareBetplay(betplay, pinnacle, now) {
     const reference = references.get(String(fixture?.fixtureId));
     const kickoff = Date.parse(fixture?.startTime || "");
     if (!reference || !(kickoff > now && kickoff - now <= KEEP_EVENTS_MS)) continue;
-    const comparisons = MARKETS.flatMap((market) => {
+    const comparisons = marketsOf(reference).flatMap((market) => {
       const fair = fairProbabilities(activePrices(reference, PINNACLE, market));
       if (!fair) return [];
       return activePrices(fixture, BETPLAY, market).flatMap(
@@ -3994,7 +4025,7 @@ function compareBetplay(betplay, pinnacle, now) {
   }
   return byTournament;
 }
-function pendingTournaments(fixtures, snapshots, now) {
+function pendingTournaments(fixtures, snapshots, now, maxAgeMs) {
   const score = /* @__PURE__ */ new Map();
   for (const f of fixtures) {
     const kickoff = Date.parse(f.kickoffAt);
@@ -4003,7 +4034,7 @@ function pendingTournaments(fixtures, snapshots, now) {
       score.set(id, (score.get(id) ?? 0) + (PRIORITY_LEAGUES.has(f.espnLeagueId) ? 1e3 : 1));
     }
   }
-  return Array.from(score.entries()).filter(([id]) => !snapshots[id]).sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  return Array.from(score.entries()).filter(([id]) => !(now - (snapshots[id]?.takenAt ?? 0) < maxAgeMs)).sort((a, b) => b[1] - a[1]).map(([id]) => id);
 }
 async function fetchQuota(apiKey, fetchJson) {
   try {
@@ -4022,7 +4053,7 @@ async function refreshBetplay(options) {
   const snapshots = Object.fromEntries(
     Object.entries(options.snapshots).filter(([, snap]) => now - snap.takenAt < SNAPSHOT_TTL_MS)
   );
-  const pending = pendingTournaments(fixtures, snapshots, now);
+  const pending = pendingTournaments(fixtures, snapshots, now, options.maxAgeMs ?? SNAPSHOT_TTL_MS);
   const quota = await fetchQuota(apiKey, fetchJson);
   const canSpend = quota && creditsAvailableToday(quota.remaining, quota.used, new Date(now)) >= CALLS_PER_BATCH;
   if (!canSpend || pending.length === 0) return { snapshots, quota, changed: false, pendingLeagues: pending.length };
@@ -10486,10 +10517,34 @@ function describeSource(source) {
   const { remaining, used } = source.quota;
   return { remaining, spendableToday: creditsAvailableToday(remaining, used, /* @__PURE__ */ new Date()), pendingLeagues: source.pendingLeagues };
 }
-async function buildAdminValueOdds() {
+async function upcomingNbaFixtures() {
+  const days = await Promise.all(
+    [0, 1].map((offset) => fetchEspnBasketballEvents("nba", `dates=${getColombiaDateStr(offset).replace(/-/g, "")}`))
+  );
+  return days.flatMap((events) => events ?? []).flatMap((ev) => {
+    const teams = ev?.competitions?.[0]?.competitors ?? [];
+    const home = teams.find((t) => t?.homeAway === "home")?.team;
+    const away = teams.find((t) => t?.homeAway === "away")?.team;
+    if (!ev?.id || !home || !away || ev.status?.type?.state !== "pre") return [];
+    return [{
+      eventId: `${BASKETBALL_PREFIX}${ev.id}`,
+      espnLeagueId: "NBA",
+      kickoffAt: String(ev.date || ""),
+      league: "NBA",
+      home: String(home.displayName || ""),
+      away: String(away.displayName || ""),
+      homeLogo: String(home.logo || ""),
+      awayLogo: String(away.logo || "")
+    }];
+  });
+}
+async function buildAdminValueOdds(maxAgeMs) {
   const deadlineMs = Date.now() + 8e3;
-  const days = await Promise.all([0, 1, 2].map((offset) => fetchEspnSoccerFixtures(getColombiaDateStr(offset))));
-  const byId = /* @__PURE__ */ new Map();
+  const [nba, ...days] = await Promise.all([
+    upcomingNbaFixtures(),
+    ...[0, 1, 2].map((offset) => fetchEspnSoccerFixtures(getColombiaDateStr(offset)))
+  ]);
+  const byId = new Map(nba.map((f) => [f.eventId, f]));
   for (const f of days.flat()) {
     if (!f?.espnEventId || String(f.fixture?.status?.short) !== "NS") continue;
     byId.set(String(f.espnEventId), {
@@ -10527,6 +10582,7 @@ async function buildAdminValueOdds() {
         fixtures,
         snapshots,
         now: Date.now(),
+        maxAgeMs,
         fetchJson: (url) => fetchWithStrictTimeout(url, { timeoutMs: 4500 })
       })
     ) : null
@@ -10552,11 +10608,11 @@ async function buildAdminValueOdds() {
   };
 }
 var VALUE_ODDS_CACHE_KEY = "admin_value_odds_v3";
-async function getAdminValueOdds() {
-  const cached = getCacheItem(VALUE_ODDS_CACHE_KEY);
+async function getAdminValueOdds(maxAgeMs) {
+  const cached = maxAgeMs ? null : getCacheItem(VALUE_ODDS_CACHE_KEY);
   const isFresh = cached && Date.now() - cached.timestamp < 5 * 60 * 1e3;
-  const report = isFresh ? cached.data : await runSingleFlight(VALUE_ODDS_CACHE_KEY, async () => {
-    const built = await buildAdminValueOdds();
+  const report = isFresh ? cached.data : await runSingleFlight(`${VALUE_ODDS_CACHE_KEY}_${maxAgeMs ?? ""}`, async () => {
+    const built = await buildAdminValueOdds(maxAgeMs);
     if (built.complete) setCacheItem(VALUE_ODDS_CACHE_KEY, built.report);
     return built.report;
   });
@@ -10610,12 +10666,15 @@ async function settlePractice(picks) {
   const scores = /* @__PURE__ */ new Map();
   await Promise.all(
     eventsToSettle(picks, Date.now()).slice(0, 25).map(async (eventId) => {
+      const sport = sportOf(eventId);
+      const path3 = sport === "B" ? "basketball/nba" : "soccer/all";
+      const id = eventId.replace(BASKETBALL_PREFIX, "");
       try {
         const res = await fetchWithStrictTimeout(
-          `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${eventId}`,
+          `https://site.api.espn.com/apis/site/v2/sports/${path3}/summary?event=${id}`,
           { timeoutMs: 4500 }
         );
-        const score = res.ok ? parseFinalScore(await res.json()) : null;
+        const score = res.ok ? parseFinalScore(await res.json(), sport) : null;
         if (score) scores.set(eventId, score);
       } catch {
       }
@@ -10627,30 +10686,37 @@ async function settlePractice(picks) {
   }
   return settled;
 }
-async function checkAllBetplayLeagues() {
-  let odds = await getAdminValueOdds();
+async function checkAllBetplayLeagues(maxAgeMs) {
+  let odds = await getAdminValueOdds(maxAgeMs);
   for (let round = 1; round < 3; round++) {
     const before = odds.betplay;
     if (!before || before.pendingLeagues === 0 || before.spendableToday < 2) break;
-    odds = await getAdminValueOdds();
+    odds = await getAdminValueOdds(maxAgeMs);
     if (!odds.betplay || odds.betplay.pendingLeagues >= before.pendingLeagues) break;
   }
   return odds;
 }
-async function recommendToday() {
+async function forecastsOfToday(sport) {
+  const day = getColombiaDateStr(0);
+  const list3 = sport === "B" ? await attachForecasts((await loadBasketballDay(day)).events, basketballEntry) : await attachForecasts(await fetchHybridSoccerFixtures(day, "America/Bogota"), soccerEntry);
+  return new Map(
+    list3.filter((item) => item.forecast).map((item) => [sport === "B" ? `${BASKETBALL_PREFIX}${item.id}` : String(item.espnEventId), item.forecast])
+  );
+}
+async function recommendToday(maxAgeMs) {
   return runSingleFlight("recommend_today", async () => {
-    const odds = await checkAllBetplayLeagues();
-    const matches = comparedToday(odds.matches, Date.now());
-    if (matches.length > 0) {
-      const fixtures = await fetchHybridSoccerFixtures(getColombiaDateStr(0), "America/Bogota");
-      await attachForecasts(fixtures, soccerEntry);
-      const forecasts = new Map(
-        fixtures.filter((f) => f.espnEventId && f.forecast).map((f) => [String(f.espnEventId), f.forecast])
-      );
-      const chosen = chooseRecommended({ matches, forecasts, saved: await loadPractice(), now: Date.now() });
-      if (chosen.length > 0) await insertPractice(chosen);
-    }
-    return { matchesCompared: matches.length, betplay: odds.betplay };
+    const odds = await checkAllBetplayLeagues(maxAgeMs);
+    const choose = async (sport) => {
+      const matches = comparedToday(odds.matches, sport, Date.now());
+      if (matches.length > 0) {
+        const [forecasts, saved] = await Promise.all([forecastsOfToday(sport), loadPractice()]);
+        const chosen = chooseRecommended({ sport, matches, forecasts, saved, now: Date.now() });
+        if (chosen.length > 0) await insertPractice(chosen);
+      }
+      return matches.length;
+    };
+    const [soccer, basketball] = await Promise.all([choose("S").catch(() => null), choose("B").catch(() => null)]);
+    return { matchesCompared: { S: soccer, B: basketball }, betplay: odds.betplay };
   });
 }
 app.get("/api/admin/today", async (req, res) => {
@@ -10662,7 +10728,7 @@ app.get("/api/admin/today", async (req, res) => {
 app.get("/api/cron/recommend-bets", async (req, res) => {
   if (!isCronOrAdmin(req)) return res.status(403).json({ success: false, error: "No autorizado" });
   try {
-    const { matchesCompared } = await recommendToday();
+    const { matchesCompared } = await recommendToday(MAX_PRICE_AGE_MS);
     await settlePractice(await loadPractice());
     return res.json({ success: true, matchesCompared });
   } catch {

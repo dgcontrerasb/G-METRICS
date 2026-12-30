@@ -7,6 +7,8 @@ import {
   colombiaDay,
   followBase,
   isRecommended,
+  sportOf,
+  type BetSport,
   type PracticePick,
   type RecommendedPick
 } from '../../services/todaySignals';
@@ -17,10 +19,12 @@ interface AdminTodayTabProps {
 }
 
 interface Today {
-  matchesCompared: number;
+  /** Partidos comparados por deporte; null si no se pudo revisar. */
+  matchesCompared: Record<BetSport, number | null>;
   betplay: { remaining: number; spendableToday: number; pendingLeagues: number } | null;
 }
 
+const SPORTS: { id: BetSport; name: string }[] = [{ id: 'S', name: 'Fútbol' }, { id: 'B', name: 'NBA' }];
 const BASES = [DEFAULT_BASE, 50_000, 100_000];
 const STATUS_TEXT = { pending: 'Esperando resultado', won: 'Ganada', lost: 'Perdida', void: 'Anulada' } as const;
 
@@ -87,23 +91,19 @@ const PickCard: React.FC<{ pick: RecommendedPick; stake: number }> = ({ pick, st
   );
 };
 
-function headline(today: Today | null, count: number): { title: string; text: string } {
-  if (count > 0) {
-    return {
-      title: count === 1 ? '1 para hoy' : `${count} para hoy`,
-      text: 'Betplay paga por ellas un poco más de lo justo y nuestro pronóstico no dice lo contrario. Ya quedaron guardadas: no tienes que anotar nada.'
-    };
-  }
-  if (!today || (today.matchesCompared === 0 && !today.betplay)) {
-    return { title: 'No pude revisar', text: 'Las cuotas no respondieron. Toca actualizar en un momento.' };
-  }
-  if (today.matchesCompared === 0) {
-    return { title: 'Hoy no hay ninguna', text: 'No quedan partidos de hoy con cuota de Betplay para comparar.' };
-  }
-  return {
-    title: 'Hoy no hay ninguna',
-    text: `Revisé ${today.matchesCompared === 1 ? '1 partido' : `${today.matchesCompared} partidos`} y ninguno vale la pena. Es lo normal muchos días: no apostar también es una buena decisión.`
-  };
+function headline(count: number): { title: string; text: string } {
+  return count === 0
+    ? { title: 'Hoy no hay ninguna', text: 'Es lo normal muchos días: no apostar también es una buena decisión.' }
+    : {
+        title: `${count} para hoy`,
+        text: 'Betplay paga un poco más de lo justo y nuestro pronóstico no dice lo contrario. Ya se guardan solas: no tienes que anotar nada.'
+      };
+}
+
+function noneText(compared: number | null): string {
+  if (compared === null) return 'No pude revisar las cuotas. Toca actualizar en un momento.';
+  if (compared === 0) return 'No hay partidos de hoy por empezar con cuota para comparar.';
+  return `Revisé ${compared === 1 ? '1 partido y no vale' : `${compared} partidos y ninguno vale`} la pena.`;
 }
 
 const HowMuch: React.FC<{ base: number; onBase: (base: number) => void }> = ({ base, onBase }) => (
@@ -148,12 +148,18 @@ const PickList: React.FC<{ picks: PracticePick[]; stakeOf: (pick: PracticePick) 
 );
 
 const AccountView: React.FC<{ picks: PracticePick[]; base: number }> = ({ picks, base }) => {
-  const recommended = picks.filter(isRecommended);
+  const [sport, setSport] = useState<BetSport>('S');
+  const recommended = picks.filter(isRecommended).filter((p) => sportOf(p.legs[0].eventId) === sport);
   const older = picks.filter((p) => !isRecommended(p));
   const account = followBase(recommended, base);
   const change = account.balance - base;
   return (
     <>
+      <div className="td-bases two">
+        {SPORTS.map(({ id, name }) => (
+          <button key={id} type="button" aria-pressed={id === sport} onClick={() => setSport(id)}>{name}</button>
+        ))}
+      </div>
       <h3 className="td-big">{account.settled === 0 ? 'Empieza de cero' : `Quedan ${money(account.balance)}`}</h3>
       <p className="td-lead">
         {account.settled === 0
@@ -177,7 +183,7 @@ const AccountView: React.FC<{ picks: PracticePick[]; base: number }> = ({ picks,
   );
 };
 
-/** Hasta 3 apuestas de fútbol al día, guardadas solas, y su cuenta con dinero de práctica. */
+/** Hasta 3 apuestas de fútbol y 3 de la NBA al día, guardadas solas, y su cuenta con dinero de práctica. */
 export const AdminTodayTab: React.FC<AdminTodayTabProps> = ({ buildAdminHeaders }) => {
   const [view, setView] = useState<'today' | 'account'>('today');
   const [today, setToday] = useState<Today | null>(null);
@@ -210,7 +216,9 @@ export const AdminTodayTab: React.FC<AdminTodayTabProps> = ({ buildAdminHeaders 
     .filter(isRecommended)
     .filter((p) => p.day === colombiaDay(Date.now()))
     .sort((a, b) => a.legs[0].kickoffAt.localeCompare(b.legs[0].kickoffAt));
-  const { title, text } = headline(today, todayPicks.length);
+  const { title, text } = today || todayPicks.length > 0
+    ? headline(todayPicks.length)
+    : { title: 'No pude revisar', text: 'Las cuotas no respondieron. Toca actualizar en un momento.' };
   const hasData = Boolean(today || picks);
 
   return (
@@ -239,7 +247,16 @@ export const AdminTodayTab: React.FC<AdminTodayTabProps> = ({ buildAdminHeaders 
           {Boolean(today?.betplay?.pendingLeagues) && (
             <p className="td-say flush">Quedaron ligas sin revisar para no agotar las consultas del mes.</p>
           )}
-          {todayPicks.map((pick) => <PickCard key={pick.id} pick={pick} stake={base / BASE_PARTS} />)}
+          {SPORTS.map(({ id, name }) => {
+            const list = todayPicks.filter((p) => sportOf(p.legs[0].eventId) === id);
+            return (
+              <React.Fragment key={id}>
+                <h3 className="td-sec">{name}</h3>
+                {list.length === 0 && <p className="td-lead">{noneText(today?.betplay ? today.matchesCompared[id] : null)}</p>}
+                {list.map((pick) => <PickCard key={pick.id} pick={pick} stake={base / BASE_PARTS} />)}
+              </React.Fragment>
+            );
+          })}
           <HowMuch base={base} onBase={setBase} />
           <p className="td-say flush">Recomendada no quiere decir segura: varias van a fallar. Todavía estamos comprobando si a la larga ganan.</p>
         </>

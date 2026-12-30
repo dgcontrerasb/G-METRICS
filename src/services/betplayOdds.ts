@@ -82,10 +82,11 @@ const TOURNAMENTS_BY_ESPN_LEAGUE: Record<string, string[]> = {
   '3934': ['693'],
   '750': ['196'],
   '3960': ['20'],
-  '3945': ['40']
+  '3945': ['40'],
+  NBA: ['132']
 };
 /** Van primero aunque tengan menos partidos: son las que más interesan aquí. */
-const PRIORITY_LEAGUES = new Set(['650', '8313', '783', '5454']);
+const PRIORITY_LEAGUES = new Set(['650', '8313', '783', '5454', 'NBA']);
 
 interface MarketSpec {
   id: string;
@@ -108,6 +109,11 @@ const MARKETS: MarketSpec[] = [
   goals(1014, 4.5)
 ];
 
+const BASKETBALL_SPORT_ID = 11;
+const NBA_WINNER: MarketSpec = { id: '111', line: null, outcomes: [['111', 'home'], ['112', 'away']] };
+/** Puntos totales con prórroga, de 180.5 a 259.5: el número del mercado sube de dos en dos. */
+const NBA_TOTALS = Array.from({ length: 80 }, (_, i) => goals(11166 + 2 * i, 180.5 + i));
+
 function activePrices(fixture: any, bookmaker: string, market: MarketSpec): Array<number | undefined> {
   const book = fixture?.bookmakerOdds?.[bookmaker];
   const data = book?.markets?.[market.id];
@@ -117,6 +123,19 @@ function activePrices(fixture: any, bookmaker: string, market: MarketSpec): Arra
     const price = Number(quote?.price);
     return quote?.active === true && price > 1 ? price : undefined;
   });
+}
+
+/**
+ * En la NBA solo se miran el ganador y la línea principal de puntos, la más pareja en Pinnacle.
+ * En las demás líneas alguna casa suele ir atrasada y aparecen ventajas que no existen.
+ */
+function marketsOf(reference: any): MarketSpec[] {
+  if (Number(reference?.sportId) !== BASKETBALL_SPORT_ID) return MARKETS;
+  const [main] = NBA_TOTALS.flatMap((market) => {
+    const [over, under] = activePrices(reference, PINNACLE, market);
+    return over && under ? [{ market, gap: Math.abs(over - under) }] : [];
+  }).sort((a, b) => a.gap - b.gap);
+  return main ? [NBA_WINNER, main.market] : [NBA_WINNER];
 }
 
 /** Solo se enlaza a Betplay: la dirección llega de un tercero. */
@@ -141,7 +160,7 @@ export function compareBetplay(betplay: any, pinnacle: any, now: number): Map<st
     const kickoff = Date.parse(fixture?.startTime || '');
     if (!reference || !(kickoff > now && kickoff - now <= KEEP_EVENTS_MS)) continue;
 
-    const comparisons = MARKETS.flatMap((market): PriceComparison[] => {
+    const comparisons = marketsOf(reference).flatMap((market): PriceComparison[] => {
       const fair = fairProbabilities(activePrices(reference, PINNACLE, market));
       if (!fair) return [];
       return activePrices(fixture, BETPLAY, market).flatMap((odd, i) =>
@@ -174,7 +193,7 @@ export function compareBetplay(betplay: any, pinnacle: any, now: number): Map<st
   return byTournament;
 }
 
-function pendingTournaments(fixtures: MarketFixture[], snapshots: BetplaySnapshots, now: number): string[] {
+function pendingTournaments(fixtures: MarketFixture[], snapshots: BetplaySnapshots, now: number, maxAgeMs: number): string[] {
   const score = new Map<string, number>();
   for (const f of fixtures) {
     const kickoff = Date.parse(f.kickoffAt);
@@ -184,7 +203,7 @@ function pendingTournaments(fixtures: MarketFixture[], snapshots: BetplaySnapsho
     }
   }
   return Array.from(score.entries())
-    .filter(([id]) => !snapshots[id])
+    .filter(([id]) => !(now - (snapshots[id]?.takenAt ?? 0) < maxAgeMs))
     .sort((a, b) => b[1] - a[1])
     .map(([id]) => id);
 }
@@ -212,12 +231,14 @@ export async function refreshBetplay(options: {
   snapshots: BetplaySnapshots;
   fetchJson: JsonFetcher;
   now: number;
+  /** Con cuántas horas de vieja se vuelve a pedir una liga. */
+  maxAgeMs?: number;
 }): Promise<{ snapshots: BetplaySnapshots; quota: BetplayQuota | null; changed: boolean; pendingLeagues: number }> {
   const { apiKey, fixtures, fetchJson, now } = options;
   const snapshots: BetplaySnapshots = Object.fromEntries(
     Object.entries(options.snapshots).filter(([, snap]) => now - snap.takenAt < SNAPSHOT_TTL_MS)
   );
-  const pending = pendingTournaments(fixtures, snapshots, now);
+  const pending = pendingTournaments(fixtures, snapshots, now, options.maxAgeMs ?? SNAPSHOT_TTL_MS);
   const quota = await fetchQuota(apiKey, fetchJson);
   const canSpend = quota && creditsAvailableToday(quota.remaining, quota.used, new Date(now)) >= CALLS_PER_BATCH;
   if (!canSpend || pending.length === 0) return { snapshots, quota, changed: false, pendingLeagues: pending.length };

@@ -1,13 +1,15 @@
 /**
  * Apuestas recomendadas (panel privado)
  * ---------------------------------------------------------------------------
- * Elige hasta 3 apuestas de fútbol al día: Betplay paga más de lo justo y nuestro pronóstico,
+ * Elige hasta 3 apuestas de fútbol y 3 de la NBA al día: Betplay paga más de lo justo y nuestro pronóstico,
  * guardado antes del partido, no dice lo contrario. Quedan anotadas solas con su cuota y se
  * lleva la cuenta con dinero de práctica.
  */
+import type { BasketballForecast } from './basketballTopics';
 import {
   MIN_VALUE_PCT,
   SUSPICIOUS_VALUE_PCT,
+  isBasketball,
   selectionLabel,
   type PriceComparison,
   type ValueMatch,
@@ -55,8 +57,13 @@ export interface RecommendedPick extends PracticePick {
   betplayUrl: string | null;
 }
 
+/** Fútbol o baloncesto. */
+export type BetSport = 'S' | 'B';
+export const sportOf = (eventId: string): BetSport => (isBasketball(eventId) ? 'B' : 'S');
+
 export const isRecommended = (pick: PracticePick): pick is RecommendedPick => 'day' in pick;
 
+/** Por deporte. */
 export const MAX_PER_DAY = 3;
 /** Con menos apuestas terminadas, ganar o perder puede ser solo suerte. */
 export const PRACTICE_GOAL = 300;
@@ -67,14 +74,35 @@ export const DEFAULT_BASE = 20_000;
 const MAX_ODD = 3.5;
 /** Nuestro pronóstico contradice la apuesta si le da estos puntos menos que el mercado. */
 const MAX_DISAGREEMENT = 10;
-const MAX_PRICE_AGE_MS = 2 * 60 * 60 * 1000;
+export const MAX_PRICE_AGE_MS = 2 * 60 * 60 * 1000;
 const RESULT_WAIT_MS = 2 * 60 * 60 * 1000;
 
 export const colombiaDay = (at: string | number) =>
   new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
 
+type Bet = Pick<PriceComparison, 'selection' | 'line'>;
+export type AnyForecast = SoccerForecast | BasketballForecast;
+
+/** Cuánto suele alejarse el total de puntos de la NBA de lo esperado: el mismo valor que usa su cálculo. */
+const NBA_POINTS_SPREAD = 13.5;
+
+function basketballChance(forecast: BasketballForecast, { selection, line }: Bet): number | null {
+  if (selection === 'home') return forecast.win[0];
+  if (selection === 'away') return forecast.win[1];
+  const points = forecast.trial?.pts;
+  if (!points || line === null || (selection !== 'over' && selection !== 'under')) return null;
+  // Lo guardado es para nuestra línea: se lleva a la de la casa con la curva logística equivalente
+  const [ourLine, overProb] = points;
+  const p = Math.min(0.99, Math.max(0.01, overProb / 100));
+  const shifted = Math.log(p / (1 - p)) + ((ourLine - line) * 1.7) / NBA_POINTS_SPREAD;
+  const over = 100 / (1 + Math.exp(-shifted));
+  return selection === 'over' ? over : 100 - over;
+}
+
 /** Probabilidad que da nuestro pronóstico a una apuesta; null si no la calcula. */
-export function forecastChance(forecast: SoccerForecast, { selection, line }: Pick<PriceComparison, 'selection' | 'line'>): number | null {
+export function forecastChance(forecast: AnyForecast, bet: Bet): number | null {
+  if ('trial' in forecast) return basketballChance(forecast, bet);
+  const { selection, line } = bet;
   const [home, draw, away] = ['win_home', 'draw', 'win_away'].map(
     (key) => forecast.win.options.find(([k]) => k === key)?.[2] ?? NaN
   );
@@ -99,30 +127,32 @@ export function forecastChance(forecast: SoccerForecast, { selection, line }: Pi
 /** Ventaja repartida entre lo que se arriesga: a igual ventaja, prefiere la que acierta más veces. */
 const strength = (c: PriceComparison) => c.edgePct / (c.odd - 1);
 
-/** Partidos de hoy con cuota de Betplay que aún no empiezan. */
-export function comparedToday(matches: ValueMatch[], now: number): ValueMatch[] {
+/** Partidos de hoy de un deporte con cuota de Betplay que aún no empiezan. */
+export function comparedToday(matches: ValueMatch[], sport: BetSport, now: number): ValueMatch[] {
   return matches.filter(
     (m) =>
+      sportOf(m.eventId) === sport &&
       Date.parse(m.kickoffAt) > now &&
       colombiaDay(m.kickoffAt) === colombiaDay(now) &&
       m.comparisons.some((c) => c.book === 'Betplay')
   );
 }
 
-/** Las apuestas nuevas que se pueden recomendar hoy, sin pasar de 3 con las ya guardadas. */
+/** Las apuestas nuevas de un deporte que se pueden recomendar hoy, sin pasar de 3 con las ya guardadas. */
 export function chooseRecommended(options: {
+  sport: BetSport;
   matches: ValueMatch[];
-  forecasts: Map<string, SoccerForecast>;
+  forecasts: Map<string, AnyForecast>;
   saved: PracticePick[];
   now: number;
 }): RecommendedPick[] {
-  const { matches, forecasts, now } = options;
+  const { sport, matches, forecasts, now } = options;
   const day = colombiaDay(now);
-  const savedToday = options.saved.filter(isRecommended).filter((p) => p.day === day);
+  const savedToday = options.saved.filter(isRecommended).filter((p) => p.day === day && sportOf(p.legs[0].eventId) === sport);
   const usedIds = new Set(savedToday.map((p) => p.id));
   const usedEvents = new Set(savedToday.map((p) => p.legs[0].eventId));
   // El número va en el id: aunque dos visitas elijan a la vez, no pueden guardarse más de 3
-  const freeIds = Array.from({ length: MAX_PER_DAY }, (_, i) => `rec:S:${day}:${i + 1}`).filter((id) => !usedIds.has(id));
+  const freeIds = Array.from({ length: MAX_PER_DAY }, (_, i) => `rec:${sport}:${day}:${i + 1}`).filter((id) => !usedIds.has(id));
 
   const isGood = (match: ValueMatch, c: PriceComparison): boolean => {
     const forecast = forecasts.get(match.eventId);
@@ -138,7 +168,7 @@ export function chooseRecommended(options: {
     );
   };
 
-  return comparedToday(matches, now)
+  return comparedToday(matches, sport, now)
     .filter((m) => !usedEvents.has(m.eventId))
     .flatMap((match) => {
       // Una sola por partido: dos apuestas del mismo partido suelen ganar o perder juntas
@@ -175,11 +205,11 @@ export function chooseRecommended(options: {
     });
 }
 
-/** Goles a los 90 minutos, que son los que cuentan para la casa; 'void' si no se jugó. */
+/** Goles a los 90 minutos o puntos con prórroga, que son los que cuentan para la casa; 'void' si no se jugó. */
 export type MatchScore = { home: number; away: number } | 'void';
 
 /** Lee `/summary?event=` de ESPN. Devuelve null si aún no hay resultado seguro. */
-export function parseFinalScore(payload: any): MatchScore | null {
+export function parseFinalScore(payload: any, sport: BetSport = 'S'): MatchScore | null {
   const competition = payload?.header?.competitions?.[0];
   const status = competition?.status?.type;
   const name = String(status?.name || '');
@@ -188,12 +218,13 @@ export function parseFinalScore(payload: any): MatchScore | null {
 
   const goalsOf = (side: 'home' | 'away'): number | null => {
     const team = (competition.competitors ?? []).find((c: any) => c?.homeAway === side);
+    const score = Number.parseInt(team?.score, 10);
+    if (sport === 'B') return score > 0 ? score : null;
     const halves = (Array.isArray(team?.linescores) ? team.linescores : [])
       .slice(0, 2)
       .map((l: any) => Number.parseInt(l?.displayValue ?? l?.value, 10));
     if (halves.length === 2 && halves.every(Number.isInteger)) return halves[0] + halves[1];
     // Sin goles por tiempo, el marcador solo sirve si no hubo prórroga
-    const score = Number.parseInt(team?.score, 10);
     return name === 'STATUS_FULL_TIME' && Number.isInteger(score) ? score : null;
   };
   const home = goalsOf('home');

@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PriceComparison, ValueMatch } from '../src/services/oddsValue';
+import type { BasketballForecast } from '../src/services/basketballTopics';
 import type { SoccerForecast } from '../src/services/soccerTopics';
 import {
   chooseRecommended,
@@ -31,7 +32,7 @@ const forecast = (home: number, draw: number, away: number): SoccerForecast => (
   btts: ['btts_no', null, 55]
 });
 const choose = (matches: ValueMatch[], saved: PracticePick[] = [], ours = forecast(18, 24, 58), now = NOW) =>
-  chooseRecommended({ matches, forecasts: new Map(matches.map((m) => [m.eventId, ours])), saved, now });
+  chooseRecommended({ sport: 'S', matches, forecasts: new Map(matches.map((m) => [m.eventId, ours])), saved, now });
 const score = (home: number, away: number) => ({ home, away });
 
 describe('elegir las recomendadas', () => {
@@ -52,7 +53,7 @@ describe('elegir las recomendadas', () => {
 
   it('no recomienda si nuestro pronóstico la contradice o no existe', () => {
     assert.equal(choose([match('1', [price()])], [], forecast(30, 25, 45)).length, 0);
-    assert.equal(chooseRecommended({ matches: [match('1', [price()])], forecasts: new Map(), saved: [], now: NOW }).length, 0);
+    assert.equal(chooseRecommended({ sport: 'S', matches: [match('1', [price()])], forecasts: new Map(), saved: [], now: NOW }).length, 0);
   });
 
   it('guarda como mucho 3 al día, una por partido, y no repite', () => {
@@ -73,6 +74,33 @@ describe('elegir las recomendadas', () => {
       [50, 80, 55, 45, 45]
     );
     assert.equal(forecastChance({ ...f, goals: { options: [], best: 0 } }, { selection: 'over', line: 2.5 }), null);
+  });
+});
+
+describe('NBA', () => {
+  const ours: BasketballForecast = { win: [40, 60], score: [110, 114], trial: { pts: [224.5, 50, 224], thr: [24.5, 50, 25], q1: [55.5, 50, 56], h1: [111.5, 50, 112] } };
+  const total = price({ selection: 'under', line: 230.5, odd: 1.95, fairProbPct: 53, edgePct: 3.3 });
+  const matches = [match('B:9', [total]), match('9', [price()])];
+
+  it('se elige aparte del fútbol, con sus palabras y su propio cupo', () => {
+    const saved = choose([match('9', [price()])]);
+    const picks = chooseRecommended({ sport: 'B', matches, forecasts: new Map([['B:9', ours]]), saved, now: NOW });
+    assert.deepEqual(picks.map((p) => [p.id, p.legs[0].label]), [['rec:B:2026-12-29:1', 'Menos de 230.5 puntos']]);
+    const settle = (h: number, a: number) => settlePick(picks[0], new Map([['B:9', score(h, a)]])).status;
+    assert.deepEqual([settle(110, 112), settle(120, 112)], ['won', 'lost']);
+  });
+
+  it('lleva nuestro total de puntos a la línea de la casa', () => {
+    const chance = (selection: PriceComparison['selection'], line: number | null = null) => Math.round(forecastChance(ours, { selection, line })!);
+    assert.deepEqual([chance('home'), chance('away'), chance('over', 224.5), chance('over', 230.5), chance('under', 230.5)], [40, 60, 50, 32, 68]);
+    assert.equal(forecastChance({ ...ours, trial: null }, { selection: 'over', line: 224.5 }), null);
+  });
+
+  it('cuenta el marcador final completo, con prórroga', () => {
+    const team = (homeAway: string, points: string) => ({ homeAway, score: points, linescores: Array(5).fill({ displayValue: '20' }) });
+    const payload = (completed: boolean) => ({ header: { competitions: [{ status: { type: { name: 'STATUS_FINAL', completed } }, competitors: [team('home', '121'), team('away', '118')] }] } });
+    assert.deepEqual(parseFinalScore(payload(true), 'B'), score(121, 118));
+    assert.equal(parseFinalScore(payload(false), 'B'), null);
   });
 });
 

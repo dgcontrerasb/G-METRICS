@@ -45,6 +45,22 @@ describe('Betplay contra Pinnacle', () => {
     assert.ok(!event.comparisons.some((c) => c.selection.startsWith('btts')));
   });
 
+  it('en la NBA solo compara el ganador y la línea de puntos más pareja', () => {
+    const nba = (book: string, markets: Record<string, unknown>) => feed(book, markets).map((f) => ({ ...f, sportId: 11, tournamentId: 132 }));
+    const reference = nba('pinnacle+30', {
+      '111': market({ '111': 2.08, '112': 1.819 }),
+      '11254': market({ '11254': 1.92, '11255': 1.94 }),
+      '11272': market({ '11272': 2.6, '11273': 1.5 })
+    });
+    const prices = nba('betplay', {
+      '111': market({ '111': 2.2, '112': 1.73 }),
+      '11254': market({ '11254': 1.91, '11255': 1.9 }),
+      '11272': market({ '11272': 3.2, '11273': 1.4 })
+    });
+    const [event] = compareBetplay(prices, reference, NOW).get('132')!;
+    assert.deepEqual(event.comparisons.map((c) => [c.selection, c.line]), [['home', null], ['away', null], ['over', 224.5], ['under', 224.5]]);
+  });
+
   it('descarta cuotas suspendidas y enlaces que no son de Betplay', () => {
     const closed = feed('betplay', { '101': market({ '101': 9, '102': 9, '103': 9 }) }, { suspended: true });
     assert.equal(compareBetplay(closed, pinnacle, NOW).size, 0);

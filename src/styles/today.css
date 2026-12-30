@@ -44,6 +44,7 @@
 .td .td-act .lost { color: var(--gx-wine); border-color: currentColor; }
 
 .td-bases { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.td-bases.two { grid-template-columns: 1fr 1fr; margin: 0 0 20px; }
 .td .td-bases button { text-align: center; padding: 4px; min-height: 48px; border: 1px solid var(--gx-ln); border-radius: 9px; font-weight: 700; color: var(--gx-mut); }
 .td .td-bases [aria-pressed="true"] { border-color: var(--gx-gold); color: var(--gx-ink); }
 .td .td-rules { margin-top: 8px; }
