@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { groupByBasketLeague } from '../src/components/basket/leagues';
 import { parseBasketballCenter } from '../src/services/basketballCenter';
-import { buildBasketballPicks, gameClock } from '../src/services/basketballTopics';
+import { basketballForecast, buildBasketballPicks, gameClock } from '../src/services/basketballTopics';
 import { calculateNBAAnalysis } from '../src/services/nbaEngine';
 import type { NBAMatchFixture } from '../src/types';
 
@@ -17,7 +17,11 @@ const game = (over: Record<string, unknown> = {}): NBAMatchFixture => ({
 }) as unknown as NBAMatchFixture;
 const quarter = (home: number, away: number, isCompleted = true) => ({ home, away, isCompleted, isCurrent: !isCompleted });
 const quarters = { q1: quarter(40, 38), q2: quarter(30, 30), q3: quarter(30, 20), q4: quarter(30, 20) };
-const picksOf = (f: NBAMatchFixture) => buildBasketballPicks(f, calculateNBAAnalysis(f));
+/** Como en la app: el pronóstico se guarda sin empezar y luego se comprueba con el partido jugado. */
+const picksOf = (f: NBAMatchFixture) => {
+  const before = { ...f, status: 'SCHEDULED', currentScore: undefined, quarters: undefined } as NBAMatchFixture;
+  return buildBasketballPicks({ ...f, forecast: { ...basketballForecast(before, calculateNBAAnalysis(before)), at: 1 } }, calculateNBAAnalysis(f))!;
+};
 
 const summary = (state = 'post') => ({
   header: { id: '9', competitions: [{

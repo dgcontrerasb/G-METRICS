@@ -2,7 +2,7 @@ import test from 'node:test';
 import { mapApiSportsFixture } from '../src/services/apiService';
 import assert from 'node:assert/strict';
 import { extractFootballDataReferee, parseEspnMatchHistory, rewindTeamContext } from '../src/services/matchHistory';
-import { buildMatchPicks, finalDataOf, offInfo, teamColor } from '../src/services/soccerTopics';
+import { buildMatchPicks, finalDataOf, offInfo, soccerForecast, teamColor } from '../src/services/soccerTopics';
 import { groupByLeague } from '../src/components/soccer/leagueLook';
 import { calculateMatchAnalysis } from '../src/services/mathEngine';
 import type { MatchFixture } from '../src/types';
@@ -47,15 +47,16 @@ const fixture = (extra: object): MatchFixture =>
 
 test('un partido sin jugar no marca nada como cumplido', () => {
   const f = fixture({});
-  const data = buildMatchPicks(f, calculateMatchAnalysis(f));
+  const data = buildMatchPicks(f, calculateMatchAnalysis(f))!;
   assert.ok(data.list.every((x) => x.hit === null && x.topic !== 'Recomendado'));
   assert.ok(data.list.every((p) => p.hit === null));
 });
 
 test('sin estadísticas publicadas, córners y tarjetas no cuentan', () => {
-  const f = fixture({ status: 'FINISHED', currentScore: { home: 2, away: 1, minute: 90 } });
+  const forecast = soccerForecast(calculateMatchAnalysis(fixture({})));
+  const f = fixture({ status: 'FINISHED', currentScore: { home: 2, away: 1, minute: 90 }, forecast });
   assert.deepEqual(finalDataOf(f), { home: 2, away: 1, corners: null, cards: null });
-  const { picks, topics } = buildMatchPicks(f, calculateMatchAnalysis(f));
+  const { picks, topics } = buildMatchPicks(f, calculateMatchAnalysis(f))!;
   assert.equal(picks.corners.hit, null);
   assert.equal(picks.cards.hit, null);
   assert.deepEqual(topics.win.options.map((o) => o.hit), [true, false, false]);
@@ -102,6 +103,6 @@ test('un partido cancelado, aplazado o suspendido se marca y no cuenta en los ac
     }, '2026-12-27')!;
     assert.equal(f.status, status);
     assert.equal(offInfo(f)?.label, label);
-    assert.equal(buildMatchPicks(f, calculateMatchAnalysis(f)).picks.rec.hit, null);
+    assert.equal(buildMatchPicks(f, calculateMatchAnalysis(f))!.picks.rec.hit, null);
   }
 });

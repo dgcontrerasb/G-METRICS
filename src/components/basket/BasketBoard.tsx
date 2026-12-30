@@ -9,7 +9,7 @@ import { calculateNBAAnalysis } from '../../services/nbaEngine';
 import type { NBAAnalysis, NBAMatchFixture } from '../../types';
 import type { MainTab, SoccerView } from '../soccer/SoccerBoard';
 import {
-  Crest, DayHits, DayPicker, ExportBar, FeaturedCard, HitBar, LeagueSection, Mark, matchCount, pct, tally
+  Crest, DayHits, DayPicker, ExportBar, FeaturedCard, HitBar, LeagueSection, Mark, matchCount, NO_HITS, pct, tally
 } from '../soccer/shared';
 import { basketLeague, groupByBasketLeague } from './leagues';
 
@@ -41,7 +41,7 @@ interface Props {
 
 const GameRow: React.FC<{
   f: NBAMatchFixture;
-  pick: { label: string; short?: string; prob: number; hit: boolean | null };
+  pick: { label: string; short?: string; prob: number; hit: boolean | null } | null;
   active: boolean;
   updated: boolean;
   picking: boolean;
@@ -77,10 +77,12 @@ const GameRow: React.FC<{
         <time className={live ? 'live' : ''} aria-label={clock.label}>{clock.period ? <>{clock.period}{clock.time && <><br />{clock.time}</>}</> : clock.label}</time>
       )}
       <span>{side('home')}{side('away')}</span>
-      <span className="gx-pk">
-        <span className="gx-d">{pct(pick.prob)}<Mark hit={pick.hit} /></span>
-        <small>{pick.short || pick.label}</small>
-      </span>
+      {!pick ? <span className="gx-pk"><small>Sin pronóstico guardado</small></span> : (
+        <span className="gx-pk">
+          <span className="gx-d">{pct(pick.prob)}<Mark hit={pick.hit} /></span>
+          <small>{pick.short || pick.label}</small>
+        </span>
+      )}
     </button>
   );
 };
@@ -93,8 +95,8 @@ const HitsView: React.FC<{ onOpenAudit: () => void }> = ({ onOpenAudit }) => {
     Promise.all([-1, 0].map((day) => fetchNBAFixtures(getColombiaDateString(day)).then((r) => r.fixtures).catch(() => []))).then((days) => {
       if (!alive) return;
       const seen = new Set<string>();
-      setList(days.flat().filter((f) => isFinishedGame(f) && !seen.has(f.id) && seen.add(f.id))
-        .map((f) => ({ f, picks: buildBasketballPicks(f, calculateNBAAnalysis(f)) })));
+      setList(days.flat().filter((f) => f.forecast && isFinishedGame(f) && !seen.has(f.id) && seen.add(f.id))
+        .map((f) => ({ f, picks: buildBasketballPicks(f, calculateNBAAnalysis(f))! })));
     });
     return () => { alive = false; };
   }, []);
@@ -128,10 +130,10 @@ const HitsView: React.FC<{ onOpenAudit: () => void }> = ({ onOpenAudit }) => {
           )}
         </>
       ) : (
-        <div className="gx-blank"><h3>Todavía no hay resultados</h3><p>Aparecerán cuando terminen los partidos.</p></div>
+        <div className="gx-blank"><h3>{NO_HITS.title}</h3><p>{NO_HITS.text}</p></div>
       )}
-      <p className="gx-note">Verde: cumplido. Burdeos: no cumplido. Los aciertos se cuentan solo con el ganador.</p>
-      <button type="button" className="gx-btn alt" style={{ width: '100%' }} onClick={onOpenAudit}>Ver los últimos 7 días</button>
+      <p className="gx-note">Verde: cumplido. Burdeos: no cumplido. Los aciertos se cuentan solo con el ganador que guardamos antes de cada partido.</p>
+      <button type="button" className="gx-btn alt" style={{ width: '100%' }} onClick={onOpenAudit}>Ver los últimos 5 días</button>
     </>
   );
 };
@@ -156,14 +158,14 @@ export const BasketBoard: React.FC<Props> = (p) => {
     [p.fixtures, onlyLive, analysesMap]
   );
   // Los pronósticos de prueba solo existen en la NBA; sin partidos de la NBA queda solo el ganador.
-  const hasTrial = items.some((x) => x.picks.trial);
+  const hasTrial = items.some((x) => x.picks?.trial);
   const topic = hasTrial ? chosenTopic : 'win';
-  const shown = useMemo(() => items.filter((x) => topicPick(x.picks, topic)), [items, topic]);
+  const shown = useMemo(() => items.filter((x) => topic === 'win' || topicPick(x.picks, topic) || (!x.picks && isNBA(x.f))), [items, topic]);
   const byId = useMemo(() => new Map(items.map((x) => [x.f.id, x])), [items]);
   const blocks = useMemo(() => groupByBasketLeague(shown.map((x) => x.f)), [shown]);
   const featured = useMemo(
-    () => [...items].sort((a, b) =>
-      Number(isFinishedGame(a.f)) - Number(isFinishedGame(b.f)) || Number(isNBA(b.f)) - Number(isNBA(a.f)) || b.picks.win.prob - a.picks.win.prob
+    () => items.flatMap(({ f, picks }) => (picks ? [{ f, win: picks.win }] : [])).sort((a, b) =>
+      Number(isFinishedGame(a.f)) - Number(isFinishedGame(b.f)) || Number(isNBA(b.f)) - Number(isNBA(a.f)) || b.win.prob - a.win.prob
     ).slice(0, 6),
     [items]
   );
@@ -181,7 +183,7 @@ export const BasketBoard: React.FC<Props> = (p) => {
     <GameRow
       key={f.id}
       f={f}
-      pick={topicPick(byId.get(f.id)!.picks, topic)!}
+      pick={topicPick(byId.get(f.id)!.picks, topic)}
       active={!picking && activeId === f.id}
       updated={p.updatedIds.has(f.id)}
       picking={picking}
@@ -215,17 +217,17 @@ export const BasketBoard: React.FC<Props> = (p) => {
           {view === 'favorites' && <div className="gx-sec"><h2>Tus favoritos</h2></div>}
           {view === 'games' && !searching && !onlyLive && items.length > 0 && (
             <>
-              <DayHits hits={items.map((x) => x.picks.win.hit)} />
-              <div className="gx-sec"><h2>Recomendados</h2><span>Desliza para ver más</span></div>
+              <DayHits hits={items.map((x) => x.picks?.win.hit ?? null)} />
+              {featured.length > 0 && <div className="gx-sec"><h2>Recomendados</h2><span>Desliza para ver más</span></div>}
               <div className="gx-car">
-                {featured.map(({ f, picks }) => (
+                {featured.map(({ f, win }) => (
                   <FeaturedCard
                     key={f.id}
                     league={basketLeague(f)}
                     home={{ ...f.homeTeam, name: gameTeamName(f, 'home') }}
                     away={{ ...f.awayTeam, name: gameTeamName(f, 'away') }}
                     middle={(isLiveGame(f) || isFinishedGame(f)) && f.currentScore ? `${f.currentScore.home} - ${f.currentScore.away}` : f.time}
-                    pick={picks.win}
+                    pick={win}
                     active={activeId === f.id}
                     onClick={() => open(f.id, 'win')}
                   />
@@ -267,7 +269,7 @@ export const BasketBoard: React.FC<Props> = (p) => {
               </div>
               {byProb ? (
                 <div className="gx-lg">
-                  {[...shown].sort((a, b) => topicPick(b.picks, topic)!.prob - topicPick(a.picks, topic)!.prob).map((x, i) => row(x.f, i === 0))}
+                  {[...shown].sort((a, b) => (topicPick(b.picks, topic)?.prob ?? -1) - (topicPick(a.picks, topic)?.prob ?? -1)).map((x, i) => row(x.f, i === 0))}
                 </div>
               ) : blocks.map((b, i) => {
                 const closed = shut[b.key] ?? (i > 1 && !searching && !b.fixtures.some(isLiveGame));
@@ -278,7 +280,7 @@ export const BasketBoard: React.FC<Props> = (p) => {
                     place={b.league.country}
                     closed={closed}
                     onToggle={() => setShut((s) => ({ ...s, [b.key]: !closed }))}
-                    hits={topic === 'win' ? b.fixtures.map((f) => byId.get(f.id)!.picks.win.hit) : []}
+                    hits={topic === 'win' ? b.fixtures.map((f) => byId.get(f.id)!.picks?.win.hit ?? null) : []}
                     count={b.fixtures.length}
                   >
                     {b.fixtures.map((f, j) => row(f, i === 0 && j === 0))}

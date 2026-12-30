@@ -547,6 +547,7 @@ export function mapApiSportsFixture(raw: any, fallbackTargetDate: string): Match
     sourceProviders: Array.isArray(raw.sourceProviders) ? raw.sourceProviders.map(String) : undefined,
     footballDataCrossCheck: raw.footballDataCrossCheck || undefined,
     externalOdds: raw.externalOdds || undefined,
+    forecast: raw.forecast || undefined,
     date: matchDate,
     time: kickoff,
     startTimestamp: matchTimestampMs > 0 ? matchTimestampMs : undefined,
@@ -674,7 +675,7 @@ function sortFixturesByPriority(list: MatchFixture[]): MatchFixture[] {
   });
 }
 
-const UPCOMING_CACHE_PREFIX = 'futbolstats_upcoming_v17_';
+const UPCOMING_CACHE_PREFIX = 'futbolstats_upcoming_v18_';
 const UPCOMING_CACHE_TTL_MS = 5 * 60 * 1000;
 const UPCOMING_LIVE_CACHE_TTL_MS = 20 * 1000; // 20 segundos cuando hay partidos en vivo o por iniciar
 
@@ -832,7 +833,7 @@ export function saveLocalUpcomingCache(dateStr: string, fixtures: MatchFixture[]
   }
 }
 
-const SESSION_CACHE_PREFIX = 'sportstats_session_fixtures_v5_';
+const SESSION_CACHE_PREFIX = 'sportstats_session_fixtures_v6_';
 const SESSION_CACHE_TTL_MS = 20 * 1000; // 20 segundos para mantener tiempo real en vivo
 
 function getSessionFixturesCache(dateStr: string): MatchFixture[] | null {

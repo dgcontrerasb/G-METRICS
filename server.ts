@@ -58,7 +58,9 @@ import {
   listPracticeRows,
   insertPracticeRow,
   updatePracticeRow,
-  deletePracticeRow
+  deletePracticeRow,
+  readForecastRows,
+  insertForecastRows
 } from './src/services/supabaseServer';
 import {
   buildBacktestReport,
@@ -81,6 +83,7 @@ import {
 import { addBetplayComparisons, refreshBetplay, type BetplaySnapshots } from './src/services/betplayOdds';
 import { addMarketComparisons, creditsAvailableToday, refreshSnapshots, type MarketFixture, type MarketSnapshots } from './src/services/marketOdds';
 import { validateLedgerPickShape, settleLedgerPick, computeLedgerMarketStats, LEDGER_MAX_SOCCER_PICKS_PER_MATCH } from './src/services/pickLedger';
+import { basketballEntry, createForecastStore, soccerEntry, type SavedForecast } from './src/services/forecastStore';
 import { normalizeMatchId } from './src/services/matchId';
 import { fetchWithStrictTimeout } from './src/services/resilientFetch';
 import {
@@ -448,6 +451,21 @@ async function runSingleFlight<T>(key: string, fn: () => Promise<T>): Promise<T>
   inFlightRequests.set(key, promise);
   return promise;
 }
+
+// Pronósticos guardados antes de cada partido. Solo la app publicada escribe en la base de datos;
+// en un computador de desarrollo se leen los publicados y los nuevos quedan en el disco.
+const LOCAL_FORECASTS = '__gmetrics_local_forecasts_v1__';
+const localForecasts = () => getCacheItem<Record<string, SavedForecast>>(LOCAL_FORECASTS)?.data || {};
+const attachForecasts = createForecastStore({
+  read: async (ids) => {
+    const remote = isSupabaseConfigured() ? await readForecastRows<SavedForecast>(ids) : {};
+    return IS_VERCEL ? remote : { ...localForecasts(), ...remote };
+  },
+  insert: async (rows) => {
+    if (!IS_VERCEL) setCacheItem(LOCAL_FORECASTS, { ...rows, ...localForecasts() });
+    else if (isSupabaseConfigured()) await insertForecastRows(rows);
+  }
+});
 
 function getSecretKey(keyName: string): string {
   const envVal = process.env[keyName];
@@ -2302,6 +2320,7 @@ app.get(['/api/upcoming', '/api/matches'], dataRateLimitMiddleware, async (req, 
       const activeList = filterActiveUpcomingFixtures(cached.data, targetDate, clientTz);
       if (activeList.length > 0) {
         serverCacheHits++;
+        await attachForecasts(activeList, soccerEntry);
         return res.json({
           success: true,
           source: 'persistent_disk_cache',
@@ -2323,7 +2342,7 @@ app.get(['/api/upcoming', '/api/matches'], dataRateLimitMiddleware, async (req, 
       return fixtures;
     });
 
-    let filtered = resultList;
+    let filtered = await attachForecasts(resultList, soccerEntry);
     if (query) {
       filtered = resultList.filter((f: any) => {
         const hName = (f.teams?.home?.name || '').toLowerCase();
@@ -2345,7 +2364,7 @@ app.get(['/api/upcoming', '/api/matches'], dataRateLimitMiddleware, async (req, 
       return res.json({
         success: true,
         source: 'fallback_disk_cache',
-        fixtures: cached.data
+        fixtures: await attachForecasts(cached.data, soccerEntry)
       });
     }
     return res.json({ success: false, error: msg, fixtures: [] });
@@ -2362,7 +2381,7 @@ app.get('/api/finished-today', dataRateLimitMiddleware, async (req, res) => {
     const cached = getCacheItem<any[]>(cacheKey);
     if (cached && Date.now() - cached.timestamp < 2 * 60 * 1000) {
       serverCacheHits++;
-      return res.json({ success: true, date: targetDate, fixtures: cached.data });
+      return res.json({ success: true, date: targetDate, fixtures: await attachForecasts(cached.data, soccerEntry) });
     }
     const fixtures = await runSingleFlight(cacheKey, async () => {
       const [finished, footballData] = await Promise.all([
@@ -2384,7 +2403,7 @@ app.get('/api/finished-today', dataRateLimitMiddleware, async (req, res) => {
       setCacheItem(cacheKey, list);
       return list;
     });
-    return res.json({ success: true, date: targetDate, fixtures });
+    return res.json({ success: true, date: targetDate, fixtures: await attachForecasts(fixtures, soccerEntry) });
   } catch (err: unknown) {
     return res.json({ success: false, fixtures: [], error: err instanceof Error ? err.message : String(err) });
   }
@@ -2979,6 +2998,14 @@ app.get('/api/admin/backtesting/summary', async (req, res) => {
   }
 });
 
+async function saveComingForecasts(): Promise<void> {
+  const days = [getColombiaDateStr(0), getColombiaDateStr(1)];
+  await Promise.allSettled(days.flatMap((day) => [
+    fetchHybridSoccerFixtures(day, 'America/Bogota').then((list) => attachForecasts(list, soccerEntry)),
+    loadBasketballDay(day).then(({ events }) => attachForecasts(events, basketballEntry))
+  ]));
+}
+
 // Cron diario gratuito (Vercel Hobby) o disparo manual de Admin para liquidar `actual_result` en `model_predictions`
 app.get('/api/cron/settle-model-predictions', async (req, res) => {
   const cronSecret = (process.env.CRON_SECRET || '').trim();
@@ -2997,6 +3024,9 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
   if (!isVercelCron && !isAdminAuth && !isVercelHeader) {
     return res.status(403).json({ success: false, error: 'No autorizado' });
   }
+
+  // Aunque nadie abra la app, los partidos del día quedan con su pronóstico guardado antes de empezar.
+  await saveComingForecasts();
 
   if (!isSupabaseConfigured()) {
     return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0 });
@@ -3241,8 +3271,8 @@ app.get('/api/audit-finished', dataRateLimitMiddleware, async (_req, res) => {
     return res.json({
       success: true,
       source: 'audit_cache_dia_vencido',
-      fixtures: cachedAudit.data.fixtures,
-      nbaEvents: cachedAudit.data.nbaEvents || []
+      fixtures: await attachForecasts(cachedAudit.data.fixtures, soccerEntry),
+      nbaEvents: await attachForecasts(cachedAudit.data.nbaEvents || [], basketballEntry)
     });
   }
 
@@ -3451,8 +3481,8 @@ app.get('/api/audit-finished', dataRateLimitMiddleware, async (_req, res) => {
     return res.json({
       success: true,
       source: 'espn_prime_and_secondary_finished_dia_vencido',
-      fixtures: auditPayload.fixtures,
-      nbaEvents: auditPayload.nbaEvents
+      fixtures: await attachForecasts(auditPayload.fixtures, soccerEntry),
+      nbaEvents: await attachForecasts(auditPayload.nbaEvents, basketballEntry)
     });
   } catch (err: unknown) {
     return res.json({
@@ -4002,6 +4032,50 @@ async function fetchEspnBasketballEvents(league: string, query: string): Promise
   return null;
 }
 
+/** Los partidos de baloncesto de un día, recién consultados. `partial`: algún torneo no respondió. */
+function loadBasketballDay(targetDate: string): Promise<{ events: any[]; partial: boolean }> {
+  const espnDateStr = targetDate.replace(/-/g, '');
+  const cacheKey = `nba_sb_v3_${espnDateStr}`;
+  return runSingleFlight(cacheKey, async () => {
+    const endpoints = [
+      { path: 'nba', extra: '', league: 'NBA', country: 'Estados Unidos' },
+      { path: 'mens-college-basketball', extra: '&limit=50', league: 'NCAA Baloncesto', country: 'Estados Unidos' },
+      { path: 'wnba', extra: '', league: 'WNBA', country: 'Estados Unidos' },
+      { path: 'fiba', extra: '', league: 'FIBA Internacional', country: 'Mundial' },
+      { path: 'womens-college-basketball', extra: '&limit=50', league: 'NCAA Femenil', country: 'Estados Unidos' }
+    ];
+
+    const targetRefMs = new Date(`${targetDate}T12:00:00-05:00`).getTime();
+
+    const responses = await Promise.all(
+      endpoints.map(async (ep) => {
+        const rawList = await fetchEspnBasketballEvents(ep.path, `dates=${espnDateStr}${ep.extra}`);
+        if (!rawList) return null;
+        const evs = rawList.filter((ev: any) => {
+          const evMs = ev?.date ? new Date(ev.date).getTime() : NaN;
+          return Math.abs(evMs - targetRefMs) <= 36 * 60 * 60 * 1000;
+        });
+        evs.forEach((ev: any) => {
+          ev._sportstatsLeague = { name: ep.league, country: ep.country };
+        });
+        return evs;
+      })
+    );
+
+    const allEvents: any[] = responses.flatMap((evs) => evs || []);
+    const anyFailed = responses.includes(null);
+
+    // Una respuesta a medias no reemplaza la última copia buena
+    if (anyFailed && getCacheItem(cacheKey)) throw new Error('ESPN_INCOMPLETO');
+    // Sin la NBA y sin nada más que mostrar no se puede afirmar que no haya partidos
+    if (responses[0] === null && allEvents.length === 0) throw new Error('ESPN_NO_DISPONIBLE');
+
+    await mergeAndPersistNBAPreMatchSnapshots(espnDateStr, allEvents);
+    if (!anyFailed) setCacheItem(cacheKey, allEvents);
+    return { events: allEvents, partial: anyFailed };
+  });
+}
+
 app.get('/api/nba/scoreboard', dataRateLimitMiddleware, async (req, res) => {
   res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=120');
   const dateQuery = (req.query.date as string) || '';
@@ -4029,56 +4103,19 @@ app.get('/api/nba/scoreboard', dataRateLimitMiddleware, async (req, res) => {
       success: true,
       source: 'persistent_disk_cache',
       date: targetDate,
-      events: cached.data
+      events: await attachForecasts(cached.data, basketballEntry)
     });
   }
 
   try {
-    const scoreboard = await runSingleFlight(cacheKey, async () => {
-      const endpoints = [
-        { path: 'nba', extra: '', league: 'NBA', country: 'Estados Unidos' },
-        { path: 'mens-college-basketball', extra: '&limit=50', league: 'NCAA Baloncesto', country: 'Estados Unidos' },
-        { path: 'wnba', extra: '', league: 'WNBA', country: 'Estados Unidos' },
-        { path: 'fiba', extra: '', league: 'FIBA Internacional', country: 'Mundial' },
-        { path: 'womens-college-basketball', extra: '&limit=50', league: 'NCAA Femenil', country: 'Estados Unidos' }
-      ];
-
-      const targetRefMs = new Date(`${targetDate}T12:00:00-05:00`).getTime();
-
-      const responses = await Promise.all(
-        endpoints.map(async (ep) => {
-          const rawList = await fetchEspnBasketballEvents(ep.path, `dates=${espnDateStr}${ep.extra}`);
-          if (!rawList) return null;
-          const evs = rawList.filter((ev: any) => {
-            const evMs = ev?.date ? new Date(ev.date).getTime() : NaN;
-            return Math.abs(evMs - targetRefMs) <= 36 * 60 * 60 * 1000;
-          });
-          evs.forEach((ev: any) => {
-            ev._sportstatsLeague = { name: ep.league, country: ep.country };
-          });
-          return evs;
-        })
-      );
-
-      const allEvents: any[] = responses.flatMap((evs) => evs || []);
-      const anyFailed = responses.includes(null);
-
-      // Una respuesta a medias no reemplaza la última copia buena
-      if (anyFailed && cached) throw new Error('ESPN_INCOMPLETO');
-      // Sin la NBA y sin nada más que mostrar no se puede afirmar que no haya partidos
-      if (responses[0] === null && allEvents.length === 0) throw new Error('ESPN_NO_DISPONIBLE');
-
-      await mergeAndPersistNBAPreMatchSnapshots(espnDateStr, allEvents);
-      if (!anyFailed) setCacheItem(cacheKey, allEvents);
-      return { events: allEvents, partial: anyFailed };
-    });
+    const scoreboard = await loadBasketballDay(targetDate);
 
     if (scoreboard.partial) res.setHeader('Cache-Control', 'no-store');
     return res.json({
       success: true,
       source: 'espn_official_coalesced',
       date: targetDate,
-      events: scoreboard.events
+      events: await attachForecasts(scoreboard.events, basketballEntry)
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -4090,7 +4127,7 @@ app.get('/api/nba/scoreboard', dataRateLimitMiddleware, async (req, res) => {
         source: 'fallback_disk_cache',
         date: targetDate,
         savedAt: cached.timestamp,
-        events: cached.data
+        events: await attachForecasts(cached.data, basketballEntry)
       });
     }
     return res.json({ success: false, error: msg, events: [] });

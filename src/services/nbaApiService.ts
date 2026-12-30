@@ -933,6 +933,7 @@ export function convertESPNEventToNBAMatch(ev: any, dateStr: string): NBAMatchFi
     return {
       id: `nba-espn-${ev.id}`,
       espnEventId: String(ev.id),
+      forecast: ev.forecast || undefined,
       homeEspnId: String(homeComp.team?.id || ''),
       awayEspnId: String(awayComp.team?.id || ''),
       date: dateStr,
@@ -979,7 +980,7 @@ export function convertESPNEventToNBAMatch(ev: any, dateStr: string): NBAMatchFi
   }
 }
 
-const NBA_CACHE_PREFIX = 'basketstats_nba_v9_';
+const NBA_CACHE_PREFIX = 'basketstats_nba_v10_';
 const NBA_PREMATCH_LOCK_PREFIX = 'gmetrics_nba_prematch_lock_v1_';
 const NBA_CACHE_TTL_LIVE = 25 * 1000; // 25 seconds for live matches
 const NBA_CACHE_TTL_SCHEDULED = 5 * 60 * 1000; // 5 minutes for scheduled/completed

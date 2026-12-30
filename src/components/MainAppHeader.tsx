@@ -163,7 +163,7 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
               {option(<FileSpreadsheet />, `Descargar Excel${what}`, () => onDownloadExcel(hasSelection), visibleCount === 0)}
               {option(<FileText />, `Descargar PDF${what}`, () => onDownloadPDF(hasSelection), visibleCount === 0)}
               {hasSelection && option(<X />, 'Quitar la selección', onClearSelection)}
-              {option(<History />, 'Resultados de los últimos 7 días', onOpenAudit)}
+              {option(<History />, 'Resultados de los últimos 5 días', onOpenAudit)}
               {option(<Sparkles />, 'Recorrido por la app', onOpenTour)}
             </div>
           )}

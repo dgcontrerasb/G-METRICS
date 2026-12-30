@@ -11,7 +11,7 @@ const STEPS: Step[] = [
   { target: 'days', title: 'Cambia de día', text: 'Mira los partidos de ayer, de hoy y de los próximos tres días.' },
   { target: 'match', title: 'Mira el pronóstico', text: 'El porcentaje dice qué tan probable es. Toca un partido para ver las razones, la cancha, los datos y los jugadores.' },
   { target: 'hits', title: 'Comprueba los aciertos', text: 'En Cumplidos ves cuántos pronósticos acertaron y cuántos fallaron.' },
-  { target: 'more', title: 'Descargas y más', text: 'Aquí bajas los partidos en Excel o PDF y ves los resultados de los últimos 7 días. También puedes repetir este recorrido.' }
+  { target: 'more', title: 'Descargas y más', text: 'Aquí bajas los partidos en Excel o PDF y ves los resultados de los últimos 5 días. También puedes repetir este recorrido.' }
 ];
 
 const GAP = 14;

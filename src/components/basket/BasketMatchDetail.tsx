@@ -4,11 +4,11 @@ import {
   BASKETBALL_TOPICS, buildBasketballPicks, gameClock, gameTeamName, isFinishedGame, isLiveGame, isNBA,
   type BasketballPicks, type BasketballTopic, type LinePick
 } from '../../services/basketballTopics';
-import { basketballReasons, expectedScore, seasonRecord } from '../../services/matchReasons';
+import { basketballReasons, seasonRecord } from '../../services/matchReasons';
 import { fetchBasketballCenter, knownBasketballCenter } from '../../services/nbaApiService';
 import type { NBAAnalysis, NBAMatchFixture } from '../../types';
 import { ProGate } from '../ProGate';
-import { Crest, DetailHero, Mark, pct, RetryBox, useMatchFeed } from '../soccer/shared';
+import { Crest, DetailHero, Mark, NoForecast, pct, RetryBox, SavedNote, useMatchFeed } from '../soccer/shared';
 import { project, type Point } from '../soccer/Turf';
 import { BasketPlayers } from './BasketPlayers';
 import { basketLeague } from './leagues';
@@ -27,8 +27,7 @@ const FEED = { known: knownBasketballCenter, fetch: fetchBasketballCenter, state
 const day = (value: string | number) =>
   new Date(value).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', timeZone: 'America/Bogota' });
 
-const WinnerOptions: React.FC<{ f: NBAMatchFixture; a: NBAAnalysis; win: BasketballPicks['win'] }> = ({ f, a, win }) => {
-  const [h, v] = expectedScore(a);
+const WinnerOptions: React.FC<{ f: NBAMatchFixture; picks: BasketballPicks }> = ({ f, picks: { win, chances, score: [h, v] } }) => {
   return (
     <>
       <div className="gx-opts">
@@ -36,7 +35,7 @@ const WinnerOptions: React.FC<{ f: NBAMatchFixture; a: NBAAnalysis; win: Basketb
           const top = (side === 'home') === win.homeFavorite;
           return (
             <div key={side} className={`gx-op${top ? ' top' : ''}`}>
-              <span className="gx-d">{pct(side === 'home' ? a.pHomeWin : a.pAwayWin)}</span>{gameTeamName(f, side)}{top && <Mark hit={win.hit} />}
+              <span className="gx-d">{pct(chances[side === 'home' ? 0 : 1])}</span>{gameTeamName(f, side)}{top && <Mark hit={win.hit} />}
             </div>
           );
         })}
@@ -73,7 +72,9 @@ const LineOptions: React.FC<{ pick: LinePick; unit: string; closed: boolean }> =
 
 const PicksTab: React.FC<{ f: NBAMatchFixture; a: NBAAnalysis; center: Center; startTopic: BasketballTopic }> = ({ f, a, center, startTopic }) => {
   const [topic, setTopic] = useState<BasketballTopic>(startTopic);
-  const { win, trial } = buildBasketballPicks(f, a);
+  const picks = buildBasketballPicks(f, a);
+  if (!picks) return <NoForecast />;
+  const { win, trial } = picks;
   const periodClosed = (key: BasketballTopic) =>
     isFinishedGame(f) || (key === 'q1' && Boolean(f.quarters?.q1.isCompleted)) || (key === 'h1' && Boolean(f.quarters?.q2.isCompleted));
   return (
@@ -81,14 +82,15 @@ const PicksTab: React.FC<{ f: NBAMatchFixture; a: NBAAnalysis; center: Center; s
       <div className="gx-best"><div>
         <small>Pronóstico principal, el que cuenta en los aciertos</small>
         <div className="r"><span className="gx-d">{win.label}</span><span className="gx-d">{pct(win.prob)}</span></div>
-        <ul>{basketballReasons(f, a, center, win.homeFavorite).map((x) => <li key={x}>{x}</li>)}</ul>
+        <ul>{basketballReasons(f, picks, center).map((x) => <li key={x}>{x}</li>)}</ul>
         {win.hit !== null && <p className="res"><Mark hit={win.hit} />{win.hit ? 'Se cumplió' : 'No se cumplió'}</p>}
+        <SavedNote at={picks.savedAt} />
       </div></div>
       {!trial ? (
         <div className="gx-box">
           <h3>Solo damos el ganador</h3>
           <p className="gx-empty">De este torneo no tenemos datos suficientes para puntos ni triples.</p>
-          <WinnerOptions f={f} a={a} win={win} />
+          <WinnerOptions f={f} picks={picks} />
         </div>
       ) : (
         <>
@@ -107,7 +109,7 @@ const PicksTab: React.FC<{ f: NBAMatchFixture; a: NBAAnalysis; center: Center; s
           <div className="gx-box">
             <h3>{BASKETBALL_TOPICS.find((t) => t.key === topic)!.question}</h3>
             {topic === 'win'
-              ? <WinnerOptions f={f} a={a} win={win} />
+              ? <WinnerOptions f={f} picks={picks} />
               : <LineOptions pick={trial[topic]} unit={topic === 'thr' ? 'triples' : 'puntos'} closed={periodClosed(topic)} />}
           </div>
           <div className="gx-box">

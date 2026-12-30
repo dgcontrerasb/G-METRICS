@@ -67,6 +67,26 @@ export const DayPicker: React.FC<{ current: string; onChange: (date: string) => 
 
 export const matchCount = (n: number) => `${n} ${n === 1 ? 'partido' : 'partidos'}`;
 
+/** Cuándo se guardó el pronóstico, para que se vea que fue antes del partido. */
+export const SavedNote: React.FC<{ at?: number }> = ({ at }) => (at ? (
+  <p className="saved">
+    Guardado antes del partido, el {new Date(at).toLocaleString('es-CO', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'America/Bogota' })}
+  </p>
+) : null);
+
+/** El partido empezó sin pronóstico guardado: se dice, en vez de calcular uno cuando ya se conoce el marcador. */
+export const NoForecast: React.FC = () => (
+  <div className="gx-box">
+    <h3>Sin pronóstico guardado</h3>
+    <p className="gx-empty">Este partido empezó antes de que guardáramos su pronóstico. No calculamos uno después, porque no sería justo contarlo. Por eso no suma en los aciertos.</p>
+  </div>
+);
+
+export const NO_HITS = {
+  title: 'Todavía no hay aciertos para contar',
+  text: 'Solo contamos los pronósticos guardados antes de cada partido. Aparecerán aquí cuando terminen.'
+};
+
 type Hits = (boolean | null)[];
 export const tally = (hits: Hits) => {
   const done = hits.filter((h) => h !== null);

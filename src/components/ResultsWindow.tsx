@@ -1,30 +1,22 @@
 import React, { useMemo, useState } from 'react';
-import { useHistoricalAudit, type AuditPickItem } from '../services/historicalAuditService';
-import { Crest, HitBar, Mark, matchCount, pct, tally } from './soccer/shared';
+import { useSavedResults, type AuditPickItem } from '../services/historicalAuditService';
+import { Crest, HitBar, Mark, matchCount, NO_HITS, pct, tally } from './soccer/shared';
 import { Window } from './Window';
 
 type Sport = 'ALL' | 'SOCCER' | 'NBA';
 const PAGE = 24;
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
-/** «12-23» o «2026-12-23» pasa a «23 dic». */
+/** «2026-12-23» pasa a «23 dic». */
 const shortDate = (date: string) => {
   const [month, day] = date.split('-').slice(-2).map(Number);
   return MONTHS[month - 1] && day ? `${day} ${MONTHS[month - 1]}` : date;
 };
 
-/** Las fechas llegan sin año: en enero, diciembre va antes. */
-const dayOrder = (date: string) => {
-  const [month, day] = date.split('-').slice(-2).map(Number);
-  return (month === 12 && new Date().getMonth() === 0 ? 0 : month) * 100 + day;
-};
-
 const Row: React.FC<{ pick: AuditPickItem; loading: boolean; onOpen?: (pick: AuditPickItem) => void }> = ({ pick, loading, onOpen }) => {
-  const [home, away] = pick.match.split(/\s+vs\.?\s+/i);
-  const score = pick.officialResult.match(/(\d+)\s*-\s*(\d+)/);
-  const [h, a] = score ? [Number(score[1]), Number(score[2])] : [null, null];
-  const team = (name: string, logo: string, own: number | null, other: number | null) => (
-    <span className={`gx-tm${own !== null && other !== null && own < other ? ' lose' : ''}`}>
+  const [h, a] = pick.score;
+  const team = (name: string, logo: string, own: number, other: number) => (
+    <span className={`gx-tm${own < other ? ' lose' : ''}`}>
       <Crest src={logo} /><span>{name}</span><span className="gx-d">{own}</span>
     </span>
   );
@@ -33,47 +25,48 @@ const Row: React.FC<{ pick: AuditPickItem; loading: boolean; onOpen?: (pick: Aud
       <time>{loading ? '…' : shortDate(pick.date)}</time>
       <span>
         <small className="lg">{pick.league}</small>
-        {team(home, pick.homeLogo, h, a)}
-        {team(away || '', pick.awayLogo, a, h)}
+        {team(pick.home, pick.homeLogo, h, a)}
+        {team(pick.away, pick.awayLogo, a, h)}
       </span>
       <span className="gx-pk">
-        <span className="gx-d">{pct(pick.certainty)}<Mark hit={pick.status === 'WON'} /></span>
+        <span className="gx-d">{pct(pick.prob)}<Mark hit={pick.hit} /></span>
         <small>{pick.pick}</small>
       </span>
     </button>
   );
 };
 
-/** Aciertos del pronóstico principal en los últimos 7 días. */
+/** Aciertos del pronóstico principal en los últimos 5 días. */
 export const ResultsWindow: React.FC<{
   onClose: () => void; onSelectPick?: (pick: AuditPickItem) => void; loadingPickId?: string | null;
 }> = ({ onClose, onSelectPick, loadingPickId }) => {
-  const { weeks } = useHistoricalAudit(true);
-  const all = weeks[0]?.picks;
+  const all = useSavedResults();
   const [sport, setSport] = useState<Sport>('ALL');
   const [search, setSearch] = useState('');
   const [shown, setShown] = useState(PAGE);
   const [byType, setByType] = useState(false);
 
   const ofSport = useMemo(
-    () => (all || []).filter((p) => sport === 'ALL' || p.sport === sport).sort((x, y) => dayOrder(y.date) - dayOrder(x.date)),
+    () => (all || []).filter((p) => p.main && (sport === 'ALL' || p.sport === sport)).sort((x, y) => y.date.localeCompare(x.date)),
     [all, sport]
   );
   const picks = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return q ? ofSport.filter((p) => `${p.match} ${p.league} ${p.pick}`.toLowerCase().includes(q)) : ofSport;
+    return q ? ofSport.filter((p) => `${p.home} ${p.away} ${p.league} ${p.pick}`.toLowerCase().includes(q)) : ofSport;
   }, [ofSport, search]);
   const types = useMemo(() => {
     const map = new Map<string, boolean[]>();
-    ofSport.forEach((p) => map.set(p.market, [...(map.get(p.market) || []), p.status === 'WON']));
+    ofSport.forEach((p) => map.set(p.market, [...(map.get(p.market) || []), p.hit]));
     return [...map].sort((x, y) => y[1].length - x[1].length);
   }, [ofSport]);
-  const { won, total } = tally(ofSport.map((p) => p.status === 'WON'));
+  const { won, total } = tally(ofSport.map((p) => p.hit));
 
   return (
-    <Window title="Resultados de los últimos 7 días" note="Cuenta solo el pronóstico principal de cada partido." onClose={onClose} className="gx-results">
+    <Window title="Resultados de los últimos 5 días" note="Cuenta solo el pronóstico principal, guardado antes de cada partido." onClose={onClose} className="gx-results">
       {!all ? (
-        <p className="gx-blank">Revisando los partidos de la semana… Si tarda mucho, revisa tu conexión y vuelve a abrir esta ventana.</p>
+        <p className="gx-blank">Revisando los partidos de estos días… Si tarda mucho, revisa tu conexión y vuelve a abrir esta ventana.</p>
+      ) : !all.length ? (
+        <div className="gx-blank"><h3>{NO_HITS.title}</h3><p>{NO_HITS.text}</p></div>
       ) : (
         <>
           <div className="gx-chips" role="group" aria-label="Deporte">

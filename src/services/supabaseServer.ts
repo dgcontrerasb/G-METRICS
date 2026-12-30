@@ -2591,3 +2591,43 @@ export async function purgeOldModelPredictions(retentionDays = 180): Promise<num
     return 0;
   }
 }
+
+// =========================================================================
+// PRONÓSTICOS GUARDADOS ANTES DE CADA PARTIDO: una fila por partido
+// Solo se insertan; ni se cambian ni caducan (los limpiadores solo borran 'kv-cache').
+// =========================================================================
+const FORECAST_THEME = 'match-forecast';
+const forecastRowId = (id: string) => `forecast_v1:${id}`;
+const FORECAST_CHUNK = 100;
+
+/** Lanza error si no se puede leer: no debe confundirse con que no haya nada guardado. */
+export async function readForecastRows<T>(ids: string[]): Promise<Record<string, T>> {
+  const chunks = Array.from({ length: Math.ceil(ids.length / FORECAST_CHUNK) }, (_, i) => ids.slice(i * FORECAST_CHUNK, (i + 1) * FORECAST_CHUNK));
+  const found: Record<string, T> = {};
+  await Promise.all(chunks.map(async (chunk) => {
+    const { data, error } = await getSupabaseClient()!
+      .from('sportstats_config')
+      .select('id, custom_logo_url')
+      .in('id', chunk.map(forecastRowId))
+      .abortSignal(AbortSignal.timeout(4000));
+    if (error) throw new Error(error.message);
+    for (const row of data ?? []) found[String(row.id).slice(forecastRowId('').length)] = JSON.parse(row.custom_logo_url) as T;
+  }));
+  return found;
+}
+
+/** Si el partido ya tenía pronóstico guardado, se conserva el primero. */
+export async function insertForecastRows(rows: Record<string, unknown>): Promise<void> {
+  const { error } = await getSupabaseClient()!.from('sportstats_config').upsert(
+    Object.entries(rows).map(([id, forecast]) => ({
+      id: forecastRowId(id),
+      admin_pin: 'FORECAST_LOCK',
+      support_name: 'Pronóstico guardado',
+      custom_logo_url: JSON.stringify(forecast),
+      color_theme: FORECAST_THEME,
+      updated_at: new Date().toISOString()
+    })),
+    { onConflict: 'id', ignoreDuplicates: true }
+  ).abortSignal(AbortSignal.timeout(6000));
+  if (error) throw new Error(error.message);
+}

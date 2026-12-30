@@ -2,6 +2,8 @@ import { formatFavoriteSpread } from './math/pickPricing';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { MatchFixture, MatchAnalysis, NBAMatchFixture, NBAAnalysis } from '../types';
+import { buildBasketballPicks } from './basketballTopics';
+import { buildMatchPicks, hasStarted } from './soccerTopics';
 
 export interface ExportItem {
   fixture: MatchFixture;
@@ -11,6 +13,46 @@ export interface ExportItem {
 export interface NBAExportItem {
   fixture: NBAMatchFixture;
   analysis: NBAAnalysis;
+}
+
+const NOT_SAVED = 'Sin pronóstico guardado';
+
+/** Las mismas cifras que muestra la app. Con el partido empezado solo salen las guardadas antes. */
+function soccerCells({ fixture, analysis }: ExportItem) {
+  const data = buildMatchPicks(fixture, analysis);
+  if (!data) return { chances: ['—', '—', '—'], favorite: '—', score: '—', goals: '—', btts: '—', over25: '—', pick: NOT_SAVED };
+  const [home, draw, away] = data.topics.win.options.map((o) => o.prob);
+  const both = data.list[data.list.length - 1];
+  const likely = hasStarted(fixture) ? undefined : analysis.dixonColes.mostLikelyScores[0];
+  return {
+    chances: [home, draw, away].map((p) => `${p}%`),
+    favorite: home >= away + 8 ? fixture.homeTeam.name : away >= home + 8 ? fixture.awayTeam.name : 'Parejo',
+    score: likely ? `${likely.score} (${likely.probability}%)` : '—',
+    goals: data.expectedGoals.toFixed(1),
+    btts: `${both.label === 'Ambos equipos marcan' ? 'Sí' : 'No'} (${both.prob}%)`,
+    over25: `${data.topics.goals.options[1].prob}%`,
+    pick: data.picks.rec.label
+  };
+}
+
+function basketballCells({ fixture, analysis }: NBAExportItem) {
+  const data = buildBasketballPicks(fixture, analysis);
+  const [home, away] = data ? data.chances.map((p) => `${p}%`) : ['—', '—'];
+  // Ritmo, ventaja y cuartos no se guardan: después de empezar no se muestran.
+  const before = fixture.status === 'SCHEDULED';
+  const quarter = (key: string) => {
+    const q = before && analysis.quarterProjections.find((x) => x.quarter === key);
+    return q ? { score: `${q.projectedHome}-${q.projectedAway}`, line: q.overLine } : null;
+  };
+  return {
+    home,
+    away,
+    total: data ? String(data.trial?.pts.expected ?? data.score[0] + data.score[1]) : NOT_SAVED,
+    line: data?.trial ? String(data.trial.pts.line) : '—',
+    pace: before ? String(analysis.expectedPace) : '—',
+    spread: before ? formatFavoriteSpread(analysis.fairSpread, fixture.homeTeam.shortName, fixture.awayTeam.shortName) : '—',
+    quarters: ['Q1', 'Q2', 'Q3', 'Q4'].map(quarter)
+  };
 }
 
 // 1. Export to Excel (.csv with UTF-8 BOM for Microsoft Excel & Google Sheets)
@@ -36,14 +78,9 @@ export function exportToExcel(items: ExportItem[], fileNamePrefix = 'Pronosticos
     'Validación marcador Football-Data'
   ];
 
-  const rows = items.map(({ fixture, analysis }) => {
-    const { dixonColes, goalsMarket, verdict } = analysis;
-    let favorito = 'Parejo';
-    if (dixonColes.pHomeWin >= dixonColes.pAwayWin + 8) favorito = fixture.homeTeam.name;
-    else if (dixonColes.pAwayWin >= dixonColes.pHomeWin + 8) favorito = fixture.awayTeam.name;
-
-    const btts = goalsMarket.bttsYes >= 50 ? `Si (${goalsMarket.bttsYes}%)` : `No (${100 - goalsMarket.bttsYes}%)`;
-    const cleanVerdict = (verdict.recommendedPicks[0]?.label || verdict.technicalVerdict).replace(/[\r\n",;]+/g, ' ');
+  const rows = items.map((item) => {
+    const { fixture } = item;
+    const cells = soccerCells(item);
 
     return [
       `"${fixture.date}"`,
@@ -51,15 +88,13 @@ export function exportToExcel(items: ExportItem[], fileNamePrefix = 'Pronosticos
       `"${fixture.league.name}"`,
       `"${fixture.homeTeam.name}"`,
       `"${fixture.awayTeam.name}"`,
-      `${dixonColes.pHomeWin}%`,
-      `${dixonColes.pDraw}%`,
-      `${dixonColes.pAwayWin}%`,
-      `"${favorito}"`,
-      `"${dixonColes.mostLikelyScores[0]?.score || '1-1'}"`,
-      `${dixonColes.totalXG.toFixed(2)}`,
-      `"${btts}"`,
-      `${goalsMarket.over25}%`,
-      `"${cleanVerdict}"`,
+      ...cells.chances,
+      `"${cells.favorite}"`,
+      `"${cells.score}"`,
+      cells.goals,
+      `"${cells.btts}"`,
+      cells.over25,
+      `"${cells.pick}"`,
       `"${(fixture.sourceProviders || []).join(' + ') || 'No especificada'}"`,
       `"${fixture.footballDataCrossCheck
         ? `${fixture.footballDataCrossCheck.matchesPrimary ? 'Coincide' : 'DISCREPA'} (${fixture.footballDataCrossCheck.homeScore}-${fixture.footballDataCrossCheck.awayScore})`
@@ -123,21 +158,18 @@ export function exportToPDF(items: ExportItem[], title = 'Reporte de Pronóstico
     ['Fecha/Hora (Colombia)', 'Liga', 'Partido (Local vs Visita)', '1 (Local)', 'X (Empate)', '2 (Visita)', 'Marcador', 'Ambos Marcan', 'Pronóstico Recomendado']
   ];
 
-  const tableBody = items.map(({ fixture, analysis }) => {
-    const { dixonColes, goalsMarket, verdict } = analysis;
-    const score = dixonColes.mostLikelyScores[0]?.score || '1-1';
-    const pick = verdict.recommendedPicks[0]?.label || `Gana ${fixture.homeTeam.shortName}`;
+  const tableBody = items.map((item) => {
+    const { fixture } = item;
+    const cells = soccerCells(item);
 
     return [
       `${fixture.date}\n${fixture.time}`,
       fixture.league.name,
       `${fixture.homeTeam.name}\nvs\n${fixture.awayTeam.name}`,
-      `${dixonColes.pHomeWin}%`,
-      `${dixonColes.pDraw}%`,
-      `${dixonColes.pAwayWin}%`,
-      `${score}\n(${dixonColes.mostLikelyScores[0]?.probability}%)`,
-      goalsMarket.bttsYes >= 50 ? `Sí (${goalsMarket.bttsYes}%)` : `No (${100 - goalsMarket.bttsYes}%)`,
-      pick
+      ...cells.chances,
+      cells.score.replace(' (', '\n('),
+      cells.btts,
+      cells.pick
     ];
   });
 
@@ -215,18 +247,15 @@ export function exportNBAToExcel(items: NBAExportItem[], fileNamePrefix = 'Prono
     '4Q Proyectado'
   ];
 
-  const rows = items.map(({ fixture, analysis }) => {
+  const rows = items.map((item) => {
+    const { fixture } = item;
+    const cells = basketballCells(item);
     const isLive = fixture.status === 'IN_PLAY';
     const statusText = isLive && fixture.currentScore
       ? `EN VIVO (${fixture.currentScore.home}-${fixture.currentScore.away} ${fixture.livePeriod})`
       : fixture.status === 'FINISHED' && fixture.currentScore
       ? `FINAL (${fixture.currentScore.home}-${fixture.currentScore.away})`
       : 'PROGRAMADO';
-
-    const q1 = analysis.quarterProjections.find((q) => q.quarter === 'Q1');
-    const q2 = analysis.quarterProjections.find((q) => q.quarter === 'Q2');
-    const q3 = analysis.quarterProjections.find((q) => q.quarter === 'Q3');
-    const q4 = analysis.quarterProjections.find((q) => q.quarter === 'Q4');
 
     return [
       `"${fixture.date}"`,
@@ -235,16 +264,13 @@ export function exportNBAToExcel(items: NBAExportItem[], fileNamePrefix = 'Prono
       `"${fixture.homeTeam.name}"`,
       `"${fixture.awayTeam.name}"`,
       `"${statusText}"`,
-      `${analysis.pHomeWin}%`,
-      `${analysis.pAwayWin}%`,
-      `${analysis.projectedTotalPoints}`,
-      `${analysis.fairTotalLine}`,
-      `${analysis.expectedPace}`,
-      `"${formatFavoriteSpread(analysis.fairSpread, fixture.homeTeam.shortName, fixture.awayTeam.shortName)}"`,
-      `"${q1 ? `${q1.projectedHome}-${q1.projectedAway} (O/U ${q1.overLine})` : '—'}"`,
-      `"${q2 ? `${q2.projectedHome}-${q2.projectedAway} (O/U ${q2.overLine})` : '—'}"`,
-      `"${q3 ? `${q3.projectedHome}-${q3.projectedAway} (O/U ${q3.overLine})` : '—'}"`,
-      `"${q4 ? `${q4.projectedHome}-${q4.projectedAway} (O/U ${q4.overLine})` : '—'}"`
+      cells.home,
+      cells.away,
+      cells.total,
+      cells.line,
+      cells.pace,
+      `"${cells.spread}"`,
+      ...cells.quarters.map((q) => `"${q ? `${q.score} (O/U ${q.line})` : '—'}"`)
     ].join(';');
   });
 
@@ -303,19 +329,19 @@ export function exportNBAToPDF(items: NBAExportItem[], title = 'Reporte de Pron�
     ['Hora (COL)', 'Partido (Local vs Visita)', 'Prob. Local', 'Prob. Visita', 'Total Pts', 'Ritmo', 'Spread', '1Q Proy']
   ];
 
-  const tableBody = items.map(({ fixture, analysis }) => {
-    const q1 = analysis.quarterProjections.find((q) => q.quarter === 'Q1');
-    const q1Text = q1 ? `${q1.projectedHome}-${q1.projectedAway}` : '—';
+  const tableBody = items.map((item) => {
+    const { fixture } = item;
+    const cells = basketballCells(item);
 
     return [
       `${fixture.time}`,
       `${fixture.homeTeam.name}\nvs\n${fixture.awayTeam.name}`,
-      `${analysis.pHomeWin}%`,
-      `${analysis.pAwayWin}%`,
-      `${analysis.projectedTotalPoints} pts\n(O/U ${analysis.fairTotalLine})`,
-      `${analysis.expectedPace}`,
-      formatFavoriteSpread(analysis.fairSpread, fixture.homeTeam.shortName, fixture.awayTeam.shortName),
-      q1Text
+      cells.home,
+      cells.away,
+      cells.total === NOT_SAVED ? NOT_SAVED : `${cells.total} pts${cells.line === '—' ? '' : `\n(O/U ${cells.line})`}`,
+      cells.pace,
+      cells.spread,
+      cells.quarters[0]?.score ?? '—'
     ];
   });
 

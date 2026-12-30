@@ -12,7 +12,7 @@ import { ProGate } from '../ProGate';
 import { LiveField } from './LiveField';
 import { PlayerSheet } from './PlayerSheet';
 import { PlayersTab, type PlayerRef } from './PlayersTab';
-import { Crest, DetailHero, Mark, pct, RetryBox, useMatchFeed } from './shared';
+import { Crest, DetailHero, Mark, NoForecast, pct, RetryBox, SavedNote, useMatchFeed } from './shared';
 import { project, Turf, type Point } from './Turf';
 
 type FieldTopic = Exclude<TopicKey, 'rec'>;
@@ -49,6 +49,7 @@ const PicksTab: React.FC<{
 }> = ({ f, a, history, startTopic }) => {
   const [topic, setTopic] = useState<FieldTopic>(startTopic);
   const data = buildMatchPicks(f, a);
+  if (!data) return <NoForecast />;
   const { rec } = data.picks;
   const t = data.topics[topic];
   const max = t.bars ? Math.max(...t.bars.map((b) => b.prob)) : 1;
@@ -57,8 +58,9 @@ const PicksTab: React.FC<{
       <div className="gx-best"><div>
         <small>Pronóstico principal, el que cuenta en los aciertos</small>
         <div className="r"><span className="gx-d">{rec.label}</span><span className="gx-d">{pct(rec.prob)}</span></div>
-        <ul>{soccerReasons(f, a, history).map((x) => <li key={x}>{x}</li>)}</ul>
+        <ul>{soccerReasons(f, data, history).map((x) => <li key={x}>{x}</li>)}</ul>
         {rec.hit !== null && <p className="res"><Mark hit={rec.hit} />{rec.hit ? 'Se cumplió' : 'No se cumplió'}</p>}
+        <SavedNote at={data.savedAt} />
       </div></div>
       <div className="gx-sec" style={{ padding: '20px 14px 4px' }}><h2>Explora el partido</h2><span>Toca un escudo</span></div>
       <Field picks={data} topic={topic} onTopic={setTopic} />

@@ -1,8 +1,8 @@
-import type { MatchAnalysis, MatchFixture, NBAAnalysis, NBAMatchFixture } from '../types';
+import type { MatchFixture, NBAMatchFixture } from '../types';
 import type { BasketballCenter } from './basketballCenter';
-import { gameTeamName, isFinishedGame, isNBA } from './basketballTopics';
+import { gameTeamName, isFinishedGame, isNBA, type BasketballPicks } from './basketballTopics';
 import type { MatchHistory, RecentMatch } from './matchHistory';
-import { buildMatchPicks, teamName } from './soccerTopics';
+import { teamName, type MatchPicks } from './soccerTopics';
 
 /** Las razones de cada pronóstico, sacadas solo de datos reales. Las usan el detalle y la entrada. */
 
@@ -12,13 +12,13 @@ export const winsOf = (h: MatchHistory, id: string): number =>
 
 export const recentWins = (list: RecentMatch[]): number => list.filter((m) => m.result === 'W').length;
 
-export function soccerReasons(f: MatchFixture, a: MatchAnalysis, h: MatchHistory | null | undefined): string[] {
+export function soccerReasons(f: MatchFixture, p: MatchPicks, h: MatchHistory | null | undefined): string[] {
   const out: string[] = [];
   const home = teamName(f, 'home');
   const away = teamName(f, 'away');
   const n = h?.headToHead.length || 0;
   if (h && n > 1) {
-    const aboutGoals = /goles|marca|gol /i.test(buildMatchPicks(f, a).picks.rec.label);
+    const aboutGoals = /goles|marca|gol /i.test(p.picks.rec.label);
     if (aboutGoals) {
       const goals = h.headToHead.reduce((s, m) => s + m.homeScore + m.awayScore, 0);
       out.push(`Hubo ${(goals / n).toFixed(1)} goles por partido en sus últimos ${n} enfrentamientos.`);
@@ -29,7 +29,7 @@ export function soccerReasons(f: MatchFixture, a: MatchAnalysis, h: MatchHistory
   if (h && h.homeRecent.length >= 3 && h.awayRecent.length >= 3) {
     out.push(`${home} ganó ${recentWins(h.homeRecent)} de sus últimos ${h.homeRecent.length} y ${away} ganó ${recentWins(h.awayRecent)} de ${h.awayRecent.length}.`);
   }
-  out.push(`Se esperan ${a.dixonColes.totalXG.toFixed(1)} goles en el partido.`);
+  out.push(`Se esperan ${p.expectedGoals.toFixed(1)} goles en el partido.`);
   return out;
 }
 
@@ -39,18 +39,16 @@ export const seasonRecord = (f: NBAMatchFixture, side: 'home' | 'away'): string 
   return wins + losses > 0 && (!isFinishedGame(f) || f.preMatchSnapshot) ? `${wins} ganados y ${losses} perdidos` : null;
 };
 
-export const expectedScore = (a: NBAAnalysis): [home: number, away: number] =>
-  [Math.round(a.preMatchHomeScore ?? a.projectedHomeScore), Math.round(a.preMatchAwayScore ?? a.projectedAwayScore)];
-
 /** Partidos de esta temporada que ganó el local de hoy. */
 export const seriesWins = (c: BasketballCenter): number => c.series.filter((g) => (g.score[0] > g.score[1]) === g.sameHome).length;
 
-export function basketballReasons(f: NBAMatchFixture, a: NBAAnalysis, center: BasketballCenter | null | undefined, homeFavorite: boolean): string[] {
+export function basketballReasons(f: NBAMatchFixture, p: BasketballPicks, center: BasketballCenter | null | undefined): string[] {
+  const { homeFavorite } = p.win;
   const home = gameTeamName(f, 'home');
   const away = gameTeamName(f, 'away');
   const out: string[] = [];
   if (isNBA(f)) {
-    const [h, v] = expectedScore(a);
+    const [h, v] = p.score;
     out.push(`Marcador esperado: ${home} ${h}, ${away} ${v}.`);
   }
   const records = [seasonRecord(f, 'home'), seasonRecord(f, 'away')];

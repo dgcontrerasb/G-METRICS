@@ -29,7 +29,7 @@ import { BasketBoard } from './components/basket/BasketBoard';
 import { BasketMatchDetail } from './components/basket/BasketMatchDetail';
 import { basketLeague, basketLeagueKey, groupByBasketLeague } from './components/basket/leagues';
 import { isFinishedGame, isLiveGame, isNBA, type BasketballTopic } from './services/basketballTopics';
-import { isLiveMatch, offInfo, isFinishedMatch, type TopicKey } from './services/soccerTopics';
+import { buildMatchPicks, isLiveMatch, offInfo, isFinishedMatch, type TopicKey } from './services/soccerTopics';
 
 type SoccerPayload = { type: 'SOCCER'; fixture: MatchFixture; analysis: MatchAnalysis };
 type BasketPayload = { type: 'NBA'; fixture: NBAMatchFixture; analysis: NBAAnalysis };
@@ -74,18 +74,23 @@ export default function App() {
   // Animación de entrada y salida de sesión
   const [authTransition, setAuthTransition] = useState<'LOGIN' | 'LOGOUT' | null>(null);
 
-  // Desmontaje ágil del Splash Crítico de index.html (250ms) para carga instantánea sin parpadeo
+  // Quita la pantalla de arranque de index.html. En la app instalada espera a que el brillo termine de cruzar el logo.
   useEffect(() => {
-    const criticalSplash = document.getElementById('pwa-critical-splash');
-    if (criticalSplash) {
-      const timer = setTimeout(() => {
-        criticalSplash.style.transition = 'opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1)';
-        criticalSplash.style.opacity = '0';
-        setTimeout(() => criticalSplash.remove(), 250);
-      }, 250);
-      return () => clearTimeout(timer);
-    }
+    const splash = document.getElementById('pwa-critical-splash');
+    if (!splash) return;
+    let alive = true;
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const light = splash.classList.contains('is-app') &&
+      splash.getAnimations({ subtree: true }).find((x) => (x as CSSAnimation).animationName === 'boot-light');
+    Promise.race([light ? light.finished.catch(() => undefined) : pause(250), pause(1600)]).then(() => {
+      if (!alive) return;
+      splash.style.transition = 'opacity 0.25s ease-out';
+      splash.style.opacity = '0';
+      setTimeout(() => splash.remove(), 250);
+    });
+    return () => { alive = false; };
   }, []);
+
   // License & Access Control State
   const [isAppUnlocked, setIsAppUnlocked] = useState<boolean>(() => {
     try {
@@ -758,7 +763,7 @@ export default function App() {
   const handleSelectAuditPick = useCallback(async (pick: AuditPickItem) => {
     setLoadingAuditPickId(pick.id);
     try {
-      const resolved = await resolveAuditMatchFixture(pick);
+      const resolved = resolveAuditMatchFixture(pick);
       if (!resolved) {
         return;
       }
@@ -1724,7 +1729,7 @@ export default function App() {
   const panelDetail = useMemo(() => {
     if (soccerDetail || !isWide) return soccerDetail;
     const rank = (f: MatchFixture) => (isLiveMatch(f) ? 0 : offInfo(f) ? 3 : isFinishedMatch(f) ? 2 : 1);
-    const best = (f: MatchFixture) => analysesMap[f.id]?.verdict?.topSafePick?.probability || 0;
+    const best = (f: MatchFixture) => (analysesMap[f.id] && buildMatchPicks(f, analysesMap[f.id])?.picks.rec.prob) || 0;
     const target = [...boardFixtures].sort((a, b) => rank(a) - rank(b) || best(b) - best(a))[0];
     return target ? { type: 'SOCCER' as const, fixture: target, analysis: analysesMap[target.id] || calculateMatchAnalysis(target) } : null;
   }, [soccerDetail, isWide, boardFixtures, analysesMap]);

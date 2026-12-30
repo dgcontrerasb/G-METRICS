@@ -30,6 +30,12 @@ export interface BasketballPicks {
   win: TopicPick & { homeFavorite: boolean };
   /** null cuando el torneo no tiene datos propios para calcularlos: solo se da el ganador. */
   trial: Record<TrialTopic, LinePick> | null;
+  /** Probabilidad de ganar de cada equipo. */
+  chances: [home: number, away: number];
+  /** Marcador esperado. */
+  score: [home: number, away: number];
+  /** Cuándo se guardó; undefined si todavía puede cambiar. */
+  savedAt?: number;
 }
 
 export const isLiveGame = (f: NBAMatchFixture): boolean => f.status === 'IN_PLAY';
@@ -54,58 +60,107 @@ export function gameClock(f: NBAMatchFixture): { label: string; period?: string;
   return { label: time ? `${name} · ${time}` : name, period: f.livePeriod === 'OT' ? 'Extra' : `${halves ? 'M' : 'C'}${number}`, time };
 }
 
-const cache = new WeakMap<NBAAnalysis, { fixture: NBAMatchFixture; value: BasketballPicks }>();
+/** Una línea guardada: la cantidad, la probabilidad de pasarla y lo que se espera. */
+type SavedLine = [line: number, overProb: number, expected: number];
 
-export function buildBasketballPicks(f: NBAMatchFixture, a: NBAAnalysis): BasketballPicks {
-  const known = cache.get(a);
-  if (known?.fixture === f) return known.value;
+/** Los pronósticos de un partido tal como quedaron antes de empezar. */
+export interface BasketballForecast {
+  /** Cuándo se guardó. Sin guardar todavía: undefined. */
+  at?: number;
+  win: [home: number, away: number];
+  score: [home: number, away: number];
+  trial: Record<TrialTopic, SavedLine> | null;
+}
 
-  const done = isFinishedGame(f);
-  const score = done || isLiveGame(f) ? f.currentScore : undefined;
-  const homeFavorite = a.pHomeWin >= a.pAwayWin;
-  const win = {
-    label: `Gana ${gameTeamName(f, homeFavorite ? 'home' : 'away')}`,
-    prob: Math.max(a.pHomeWin, a.pAwayWin),
-    hit: done ? f.currentScore!.home > f.currentScore!.away === homeFavorite : null,
-    homeFavorite
-  };
+const round1 = (n: number) => Math.round(n * 10) / 10;
 
-  const line = (unit: string, where: string, value: number, overProb: number, expected: number, count: number | null, closed: boolean): LinePick => {
-    const over = overProb >= 50;
-    const passed = count !== null && count > value;
-    const short = `${over ? 'Más' : 'Menos'} de ${value} ${unit}`;
-    return {
-      label: short + where, short, over, line: value, expected: Math.round(expected), count,
-      prob: over ? overProb : 100 - overProb,
-      // Pasar la línea es definitivo aunque falte tiempo; no pasarla solo se sabe al final.
-      hit: count === null ? null : passed ? over : closed ? !over : null
-    };
-  };
-  const period = (key: 'Q1' | '1H', where: string): LinePick | null => {
+/** Los pronósticos que salen del cálculo, en el formato en que se guardan. */
+export function basketballForecast(f: NBAMatchFixture, a: NBAAnalysis): BasketballForecast {
+  const save = (line: number, overProb: number, expected: number): SavedLine => [line, round1(overProb), Math.round(expected)];
+  const period = (key: 'Q1' | '1H') => {
     const q = a.quarterProjections.find((x) => x.quarter === key);
-    if (!q) return null;
-    const count = score && q.actualHome !== undefined && q.actualAway !== undefined ? q.actualHome + q.actualAway : null;
-    return line('puntos', where, q.overLine, q.overProb, q.projectedTotal, count, done || q.status === 'FINAL');
+    return q && save(q.overLine, q.overProb, q.projectedTotal);
   };
-
-  let trial: BasketballPicks['trial'] = null;
   const threes = a.threePointersMarket;
-  const q1 = period('Q1', ' en el primer cuarto');
-  const h1 = period('1H', ' en la primera mitad');
+  const q1 = period('Q1');
+  const h1 = period('1H');
+  let trial: BasketballForecast['trial'] = null;
   if (isNBA(f) && threes && q1 && h1) {
-    const threesLine = Math.max(16.5, threes.threePointLine - 2);
+    const line = Math.max(16.5, threes.threePointLine - 2);
     trial = {
-      pts: line('puntos', '', a.fairTotalLine, a.overTotalProb, a.preMatchTotalPoints ?? a.projectedTotalPoints, score ? score.home + score.away : null, done),
-      thr: line('triples', '', threesLine, poissonOver(threes.projectedTotal3PM, threesLine), threes.projectedTotal3PM,
-        score && f.actualThrees ? f.actualThrees.home + f.actualThrees.away : null, done),
+      pts: save(a.fairTotalLine, a.overTotalProb, a.preMatchTotalPoints ?? a.projectedTotalPoints),
+      thr: save(line, poissonOver(threes.projectedTotal3PM, line), threes.projectedTotal3PM),
       q1,
       h1
     };
   }
-  const value = { win, trial };
+  return {
+    win: [round1(a.pHomeWin), round1(a.pAwayWin)],
+    score: [Math.round(a.preMatchHomeScore ?? a.projectedHomeScore), Math.round(a.preMatchAwayScore ?? a.projectedAwayScore)],
+    trial
+  };
+}
+
+const cache = new WeakMap<NBAAnalysis, { fixture: NBAMatchFixture; value: BasketballPicks | null }>();
+
+/**
+ * Vale lo guardado antes del partido, y es lo mismo que se ve antes, durante y después.
+ * null: el partido empezó sin pronóstico guardado, así que no hay nada que mostrar ni que contar.
+ */
+export function buildBasketballPicks(f: NBAMatchFixture, a: NBAAnalysis): BasketballPicks | null {
+  const known = cache.get(a);
+  if (known?.fixture === f) return known.value;
+  const saved = f.forecast ?? (f.status === 'SCHEDULED' ? basketballForecast(f, a) : null);
+  const value = saved && readForecast(f, saved);
   cache.set(a, { fixture: f, value });
   return value;
 }
 
-export const topicPick = (p: BasketballPicks, topic: BasketballTopic): (TopicPick & { short?: string }) | null =>
-  topic === 'win' ? p.win : p.trial?.[topic] ?? null;
+function readForecast(f: NBAMatchFixture, saved: BasketballForecast): BasketballPicks {
+  const done = isFinishedGame(f);
+  const score = done || isLiveGame(f) ? f.currentScore : undefined;
+  const homeFavorite = saved.win[0] >= saved.win[1];
+  const win = {
+    label: `Gana ${gameTeamName(f, homeFavorite ? 'home' : 'away')}`,
+    prob: Math.max(...saved.win),
+    hit: done ? f.currentScore!.home > f.currentScore!.away === homeFavorite : null,
+    homeFavorite
+  };
+
+  const line = (unit: string, where: string, [value, overProb, expected]: SavedLine, count: number | null, closed: boolean): LinePick => {
+    const over = overProb >= 50;
+    const passed = count !== null && count > value;
+    const short = `${over ? 'Más' : 'Menos'} de ${value} ${unit}`;
+    return {
+      label: short + where, short, over, line: value, expected, count,
+      prob: over ? overProb : round1(100 - overProb),
+      // Pasar la línea es definitivo aunque falte tiempo; no pasarla solo se sabe al final.
+      hit: count === null ? null : passed ? over : closed ? !over : null
+    };
+  };
+  const q = f.quarters;
+  const points = (list: { home: number; away: number }[]) => list.reduce((sum, x) => sum + x.home + x.away, 0);
+  const period = (where: string, line_: SavedLine, played: NonNullable<typeof q>['q1'][]) => {
+    // Un cuarto terminado en cero es un dato que ESPN no publicó: así no se comprueba.
+    const known = played.every((x) => !x.isCompleted || x.home + x.away > 0);
+    const started = Boolean(score) && known && played.length > 0 && (played[0].isCompleted || played[0].isCurrent);
+    return line('puntos', where, line_, started ? points(played) : null, started && (done || played.every((x) => x.isCompleted)));
+  };
+
+  const t = saved.trial;
+  return {
+    win,
+    chances: saved.win,
+    score: saved.score,
+    savedAt: saved.at,
+    trial: t && {
+      pts: line('puntos', '', t.pts, score ? score.home + score.away : null, done),
+      thr: line('triples', '', t.thr, score && f.actualThrees ? f.actualThrees.home + f.actualThrees.away : null, done),
+      q1: period(' en el primer cuarto', t.q1, q ? [q.q1] : []),
+      h1: period(' en la primera mitad', t.h1, q ? [q.q1, q.q2] : [])
+    }
+  };
+}
+
+export const topicPick = (p: BasketballPicks | null, topic: BasketballTopic): (TopicPick & { short?: string }) | null =>
+  (topic === 'win' ? p?.win : p?.trial?.[topic]) ?? null;

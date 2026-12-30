@@ -88,6 +88,8 @@ export interface MatchScore {
 
 export interface MatchFixture {
   id: string;
+  /** Pronósticos guardados antes del partido. Son los únicos que se muestran y cuentan cuando ya empezó. */
+  forecast?: import('./services/soccerTopics').SoccerForecast;
   espnEventId?: string;
   sourceProviders?: string[];
   footballDataCrossCheck?: {
@@ -437,6 +439,8 @@ export interface NBATeamInfo {
 
 export interface NBAMatchFixture {
   id: string;
+  /** Pronósticos guardados antes del partido. */
+  forecast?: import('./services/basketballTopics').BasketballForecast;
   date: string; // YYYY-MM-DD
   time: string; // HH:mm COT (Hora Colombia)
   startTimestamp?: number;

@@ -56,7 +56,7 @@ const Guide: React.FC<{ onOpenTour?: () => void; go: (tab: HelpTab) => void }> =
     </section>
     <section>
       <h3>Cómo se cuentan los aciertos</h3>
-      <p>Cada partido terminado cuenta una sola vez, con su pronóstico principal. Los de prueba no suman, y tampoco los partidos cancelados o aplazados.</p>
+      <p>Cada partido terminado cuenta una sola vez, con el pronóstico principal que guardamos antes de empezar. Ese pronóstico no se cambia después. Los de prueba no suman, y tampoco los partidos cancelados o aplazados.</p>
       <button type="button" className="gx-link" onClick={() => go('GLOSSARY')}>¿No entiendes una palabra?</button>
     </section>
     <section>

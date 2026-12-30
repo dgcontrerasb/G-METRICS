@@ -94,7 +94,9 @@ function soccerPast(f: MatchFixture, h: MatchHistory | null): string {
 }
 
 export function soccerEntrance(f: MatchFixture, a: MatchAnalysis, h: MatchHistory | null, count: string, today: string): EntranceMatch {
-  const { picks, topics } = buildMatchPicks(f, a);
+  // Solo se muestran partidos sin empezar, que siempre tienen pronóstico.
+  const data = buildMatchPicks(f, a)!;
+  const { picks, topics } = data;
   const names = { home: teamName(f, 'home'), away: teamName(f, 'away') };
   const letters = (list: RecentMatch[] = []): FormLetter[] =>
     list.map((m): FormLetter => (m.result === 'W' ? 'G' : m.result === 'D' ? 'E' : 'P')).reverse();
@@ -121,7 +123,7 @@ export function soccerEntrance(f: MatchFixture, a: MatchAnalysis, h: MatchHistor
     const over = /^Más/.test(topics.goals.options[topics.goals.best].label);
     return list.length > 1 && average > line === over
       ? `En sus últimos ${list.length} cruces hubo ${average.toFixed(1)} goles por partido.`
-      : `Se esperan unos ${a.dixonColes.totalXG.toFixed(1)} goles en el partido.`;
+      : `Se esperan unos ${data.expectedGoals.toFixed(1)} goles en el partido.`;
   };
   const line = (o: TopicOption) => ({ prob: Math.round(o.prob), title: plainLine(o.label) });
 
@@ -134,7 +136,7 @@ export function soccerEntrance(f: MatchFixture, a: MatchAnalysis, h: MatchHistor
       { id: 'Tarjetas', at: [-13, 17], ...line(topics.cards.options[topics.cards.best]), why: topics.cards.note }
     ],
     options: topics.win.options.map((o, i) => ({ side: ([ 'home', null, 'away' ] as const)[i], name: o.short, prob: Math.round(o.prob) })),
-    main: { label: picks.rec.label, prob: Math.round(picks.rec.prob), reasons: soccerReasons(f, a, h) }
+    main: { label: picks.rec.label, prob: Math.round(picks.rec.prob), reasons: soccerReasons(f, data, h) }
   };
 }
 
@@ -152,7 +154,8 @@ function basketballPast(f: NBAMatchFixture, c: BasketballCenter | null): string 
 }
 
 export function basketballEntrance(f: NBAMatchFixture, a: NBAAnalysis, c: BasketballCenter | null, count: string, today: string): EntranceMatch {
-  const { win, trial } = buildBasketballPicks(f, a);
+  const data = buildBasketballPicks(f, a)!;
+  const { win, trial } = data;
   const names = { home: gameTeamName(f, 'home'), away: gameTeamName(f, 'away') };
   const team = (side: 'home' | 'away'): EntranceTeam => {
     const t = side === 'home' ? f.homeTeam : f.awayTeam;
@@ -165,7 +168,7 @@ export function basketballEntrance(f: NBAMatchFixture, a: NBAAnalysis, c: Basket
     id, at, prob: Math.round(pick.prob), title: plainLine(pick.short) + (where && ' al descanso'),
     why: `Se esperan ${pick.expected} ${where || 'entre los dos'}. Es un pronóstico de prueba.`
   });
-  const homeProb = Math.round(a.pHomeWin);
+  const homeProb = Math.round(data.chances[0]);
 
   return {
     id: 'baloncesto', day: dayLabel(f.date, today), time: f.time, home: team('home'), away: team('away'), count, past: basketballPast(f, c),
@@ -186,7 +189,7 @@ export function basketballEntrance(f: NBAMatchFixture, a: NBAAnalysis, c: Basket
       { side: 'home', name: names.home, prob: homeProb },
       { side: 'away', name: names.away, prob: 100 - homeProb }
     ],
-    main: { label: win.label, prob: Math.round(win.prob), reasons: basketballReasons(f, a, c, win.homeFavorite) }
+    main: { label: win.label, prob: Math.round(win.prob), reasons: basketballReasons(f, data, c) }
   };
 }
 
