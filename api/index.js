@@ -3,7 +3,7 @@ import express from "express";
 import dotenv from "dotenv";
 import path2 from "path";
 import fs2 from "fs";
-import crypto3 from "node:crypto";
+import crypto2 from "node:crypto";
 
 // src/services/matchHistory.ts
 var https = (url) => String(url || "").replace(/^http:\/\//i, "https://");
@@ -12,8 +12,8 @@ var toScore = (value) => {
   return Number.isFinite(n) ? n : null;
 };
 function extractFootballDataReferee(match) {
-  const list2 = Array.isArray(match?.referees) ? match.referees : [];
-  const main = list2.find((r) => String(r?.type || "").toUpperCase() === "REFEREE") || list2[0];
+  const list3 = Array.isArray(match?.referees) ? match.referees : [];
+  const main = list3.find((r) => String(r?.type || "").toUpperCase() === "REFEREE") || list3[0];
   const name = String(main?.name || "").trim();
   return name || void 0;
 }
@@ -93,8 +93,134 @@ function parseEspnMatchHistory(summary, eventId) {
   return { homeId, awayId, headToHead, homeRecent: recentOf(homeId), awayRecent: recentOf(awayId) };
 }
 
-// src/services/matchCenter.ts
+// src/services/basketballCenter.ts
+var STATS = [
+  ["fieldGoalPct", "Tiros de campo", "%"],
+  ["threePointFieldGoalPct", "Triples", "%"],
+  ["freeThrowPct", "Tiros libres", "%"],
+  ["totalRebounds", "Rebotes", ""],
+  ["assists", "Asistencias", ""],
+  ["steals", "Robos", ""],
+  ["blocks", "Tapones", ""],
+  ["turnovers", "Balones perdidos", ""],
+  ["pointsInPaint", "Puntos en la pintura", ""]
+];
+var LEADERS = { pointsPerGame: "Puntos", reboundsPerGame: "Rebotes", assistsPerGame: "Asistencias" };
 var list = (value) => Array.isArray(value) ? value : [];
+var readableClock = (clock) => /^\d+(\.\d+)?$/.test(clock) ? `0:${String(Math.floor(Number(clock))).padStart(2, "0")}` : clock;
+var seconds = (clock) => {
+  const [a, b] = clock.split(":");
+  return b === void 0 ? Number(a) || 0 : (Number(a) || 0) * 60 + (Number(b) || 0);
+};
+var periodEnd = (period) => period <= 4 ? period * 720 : 2880 + (period - 4) * 300;
+function parseBasketballCenter(summary) {
+  const header = summary?.header?.competitions?.[0];
+  const eventId = String(summary?.header?.id || header?.id || "");
+  const sides = ["home", "away"].map((key) => list(header?.competitors).find((c) => c?.homeAway === key));
+  if (!sides[0]?.team?.id || !sides[1]?.team?.id) throw new Error("Partido sin equipos");
+  const ids = sides.map((c) => String(c.team.id));
+  const pair = (read) => [read(ids[0], 0), read(ids[1], 1)];
+  const ofTeam = (source, id) => list(source).find((entry) => String(entry?.team?.id) === id);
+  const rawState = header?.status?.type?.state;
+  const state = rawState === "in" || rawState === "post" ? rawState : "pre";
+  const names = /* @__PURE__ */ new Map();
+  const players = pair(
+    (id) => list(list(ofTeam(summary?.boxscore?.players, id)?.statistics)[0]?.athletes).flatMap((entry) => {
+      const keys = list(list(ofTeam(summary?.boxscore?.players, id)?.statistics)[0]?.names);
+      const stats2 = list(entry?.stats);
+      const read = (name) => String(stats2[keys.indexOf(name)] ?? "");
+      const athlete = entry?.athlete;
+      if (!athlete?.id) return [];
+      names.set(String(athlete.id), athlete.shortName || athlete.displayName);
+      const minutes = parseInt(read("MIN"), 10);
+      if (!minutes) return [];
+      const num = (name) => parseInt(read(name), 10) || 0;
+      return [{
+        id: String(athlete.id),
+        name: athlete.displayName,
+        number: String(athlete.jersey || ""),
+        starter: Boolean(entry.starter),
+        minutes,
+        points: num("PTS"),
+        rebounds: num("REB"),
+        assists: num("AST"),
+        turnovers: num("TO"),
+        steals: num("STL"),
+        blocks: num("BLK"),
+        shots: read("FG"),
+        threes: read("3PT"),
+        freeThrows: read("FT")
+      }];
+    }).sort((a, b) => b.points - a.points || b.minutes - a.minutes)
+  );
+  const shots = [];
+  const leads = [];
+  for (const play of list(summary?.plays)) {
+    const period = Number(play?.period?.number) || 0;
+    const clock = String(play?.clock?.displayValue || "");
+    const home = Number(play?.homeScore);
+    const away = Number(play?.awayScore);
+    if (!period || !Number.isFinite(home) || !Number.isFinite(away)) continue;
+    if (play.scoringPlay && home - away !== (leads.at(-1)?.[1] ?? 0)) leads.push([Math.round(periodEnd(period) - seconds(clock)), home - away]);
+    const text2 = String(play.text || "");
+    const { x, y } = play.coordinate || {};
+    const side = ids.indexOf(String(play.team?.id));
+    if (!play.shootingPlay || side < 0 || /free throw/i.test(text2) || !(x >= 0 && x <= 50) || !(y >= -6 && y <= 90)) continue;
+    const feet = Number(text2.match(/(\d+)-foot/)?.[1]);
+    shots.push({
+      id: String(play.id),
+      period,
+      clock: readableClock(clock),
+      side,
+      x,
+      y,
+      made: Boolean(play.scoringPlay),
+      three: Number(play.pointsAttempted) === 3 || /three point/i.test(text2),
+      player: names.get(String(play.participants?.[0]?.athlete?.id)) || "",
+      meters: feet ? Math.round(feet * 3.048) / 10 : null,
+      score: [home, away]
+    });
+  }
+  const teamStats = pair((id) => new Map(list(ofTeam(summary?.boxscore?.teams, id)?.statistics).map((s) => [s?.name, parseFloat(s?.displayValue)])));
+  const stats = state === "pre" ? [] : STATS.flatMap(([key, label, unit]) => {
+    const values = teamStats.map((m) => m.get(key));
+    return values.every(Number.isFinite) ? [{ label, unit, values }] : [];
+  });
+  const startsAt = Date.parse(header?.date || "") || Infinity;
+  const seen = /* @__PURE__ */ new Set();
+  const series = list(summary?.seasonseries).flatMap((s) => list(s?.events)).flatMap((ev) => {
+    const id = String(ev?.id || "");
+    const host = list(ev?.competitors).find((c) => c?.homeAway === "home");
+    const guest = list(ev?.competitors).find((c) => c?.homeAway === "away");
+    const score = [parseInt(host?.score, 10), parseInt(guest?.score, 10)];
+    if (!id || id === eventId || seen.has(id) || ev?.statusType?.completed !== true || !(Date.parse(ev.date) < startsAt)) return [];
+    if (!score.every(Number.isFinite) || !ids.includes(String(host?.team?.id)) || !ids.includes(String(guest?.team?.id))) return [];
+    seen.add(id);
+    return [{ id, date: ev.date, sameHome: String(host.team.id) === ids[0], score }];
+  }).sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+  return {
+    state,
+    periods: [0, 1].map((i) => list(sides[i].linescores).map((l) => parseInt(l?.displayValue ?? l?.value, 10) || 0)),
+    shots,
+    leads,
+    stats,
+    players: state === "pre" ? [[], []] : players,
+    leaders: pair((id) => list(ofTeam(summary?.leaders, id)?.leaders).flatMap((l) => {
+      const top = list(l?.leaders)[0];
+      return LEADERS[l?.name] && top?.athlete?.displayName ? [{ label: LEADERS[l.name], player: top.athlete.displayName, number: String(top.athlete.jersey || ""), value: String(top.displayValue || "") }] : [];
+    })),
+    form: pair((id) => list(ofTeam(summary?.lastFiveGames, id)?.events).flatMap((g) => {
+      const atHome = String(g?.homeTeamId) === id;
+      const [scored, allowed] = (atHome ? [g?.homeTeamScore, g?.awayTeamScore] : [g?.awayTeamScore, g?.homeTeamScore]).map(Number);
+      return g?.opponent?.displayName && Number.isFinite(scored) && Number.isFinite(allowed) ? [{ id: String(g.id), date: g.gameDate, won: scored > allowed, opponent: g.opponent.displayName, atHome, scored, allowed }] : [];
+    }).sort((a, b) => Date.parse(b.date) - Date.parse(a.date))),
+    series,
+    absences: pair((id) => list(ofTeam(summary?.injuries, id)?.injuries).flatMap((i) => i?.athlete?.displayName ? [{ player: i.athlete.displayName, out: i.status === "Out" }] : []))
+  };
+}
+
+// src/services/matchCenter.ts
+var list2 = (value) => Array.isArray(value) ? value : [];
 var text = (value) => String(value ?? "").trim();
 var same = (a, b) => a.toLowerCase() === b.toLowerCase();
 var KINDS = {
@@ -183,7 +309,7 @@ function numbers(stats) {
   };
 }
 function parseTeam(roster) {
-  const all = list(roster?.roster).filter((p) => p?.athlete?.displayName).map((p) => ({
+  const all = list2(roster?.roster).filter((p) => p?.athlete?.displayName).map((p) => ({
     place: Number(p.formationPlace) || 99,
     player: {
       id: text(p.athlete.id),
@@ -194,7 +320,7 @@ function parseTeam(roster) {
       starter: p.starter === true,
       cameOn: p.subbedIn === true,
       wentOff: p.subbedOut === true,
-      stats: numbers(list(p.stats))
+      stats: numbers(list2(p.stats))
     }
   }));
   const surnames = all.map((p) => p.player.shortName);
@@ -220,13 +346,13 @@ var TEAM_STATS = [
 ];
 function parseMatchCenter(data) {
   const comp = data?.header?.competitions?.[0];
-  const competitor = (side) => list(comp?.competitors).find((c) => c?.homeAway === side);
+  const competitor = (side) => list2(comp?.competitors).find((c) => c?.homeAway === side);
   const ids = { home: text(competitor("home")?.id), away: text(competitor("away")?.id) };
   const names = { home: text(competitor("home")?.team?.displayName), away: text(competitor("away")?.team?.displayName) };
-  const rosterOf = (side) => list(data?.rosters).find((r) => r?.homeAway === side);
+  const rosterOf = (side) => list2(data?.rosters).find((r) => r?.homeAway === side);
   const rosterNames = {
-    home: new Set(list(rosterOf("home")?.roster).map((p) => text(p?.athlete?.displayName))),
-    away: new Set(list(rosterOf("away")?.roster).map((p) => text(p?.athlete?.displayName)))
+    home: new Set(list2(rosterOf("home")?.roster).map((p) => text(p?.athlete?.displayName))),
+    away: new Set(list2(rosterOf("away")?.roster).map((p) => text(p?.athlete?.displayName)))
   };
   const sideOf = (play, kind) => {
     const id = text(play?.team?.id);
@@ -239,16 +365,16 @@ function parseMatchCenter(data) {
     const inHome = rosterNames.home.has(player);
     return inHome === rosterNames.away.has(player) ? null : inHome ? "home" : "away";
   };
-  const commentary = list(data?.commentary).filter((c) => c?.play).map((c) => c.play);
+  const commentary = list2(data?.commentary).filter((c) => c?.play).map((c) => c.play);
   const seen = /* @__PURE__ */ new Set();
   const plays = [];
-  for (const play of commentary.length ? commentary : list(data?.keyEvents)) {
+  for (const play of commentary.length ? commentary : list2(data?.keyEvents)) {
     const kind = kindOf(text(play?.type?.type).toLowerCase());
     const id = text(play?.id);
     if (!kind || play?.shootout === true || id && seen.has(id)) continue;
     seen.add(id);
     const side = sideOf(play, kind);
-    const people = list(play?.participants).map((p) => text(p?.athlete?.displayName));
+    const people = list2(play?.participants).map((p) => text(p?.athlete?.displayName));
     const caught = kind === "offside" ? text(play?.text).match(/^Offside, [^.]+\. (.+?) is caught offside/)?.[1] : void 0;
     plays.push({
       id: id || `p${plays.length}`,
@@ -261,7 +387,7 @@ function parseMatchCenter(data) {
       to: side && kind !== "offside" ? toField(side, play?.fieldPosition2X, play?.fieldPosition2Y) : void 0
     });
   }
-  const boxOf = (side) => list(list(data?.boxscore?.teams).find((t) => t?.homeAway === side)?.statistics);
+  const boxOf = (side) => list2(list2(data?.boxscore?.teams).find((t) => t?.homeAway === side)?.statistics);
   const box = { home: boxOf("home"), away: boxOf("away") };
   const boxValue = (side, name) => {
     const value = parseFloat(text(box[side].find((s) => s?.name === name)?.displayValue));
@@ -277,7 +403,7 @@ function parseMatchCenter(data) {
   const cards = { home: card("home"), away: card("away") };
   const home = parseTeam(rosterOf("home"));
   const away = parseTeam(rosterOf("away"));
-  const kicks = (side) => list(list(data?.shootout).find((t) => text(t?.id) === ids[side])?.shots).map((s) => ({ player: text(s?.player), scored: s?.didScore === true }));
+  const kicks = (side) => list2(list2(data?.shootout).find((t) => text(t?.id) === ids[side])?.shots).map((s) => ({ player: text(s?.player), scored: s?.didScore === true }));
   const shootout = { home: kicks("home"), away: kicks("away") };
   const state = text(comp?.status?.type?.state);
   return {
@@ -294,12 +420,12 @@ function parseMatchCenter(data) {
   };
 }
 function parsePlayerSeason(data) {
-  const names = list(data?.statistics?.names).map(text);
-  const teams = list(list(data?.statistics?.filters).find((f) => f?.name === "team")?.options);
-  return list(data?.statistics?.splits).map((s) => ({
+  const names = list2(data?.statistics?.names).map(text);
+  const teams = list2(list2(data?.statistics?.filters).find((f) => f?.name === "team")?.options);
+  return list2(data?.statistics?.splits).map((s) => ({
     competition: text(s?.displayName),
     team: text(teams.find((t) => text(t?.value) === text(s?.teamId))?.displayValue),
-    values: Object.fromEntries(names.map((n, i) => [n, Number(list(s?.stats)[i])]).filter(([, v]) => Number.isFinite(v)))
+    values: Object.fromEntries(names.map((n, i) => [n, Number(list2(s?.stats)[i])]).filter(([, v]) => Number.isFinite(v)))
   })).filter((r) => r.competition && Object.values(r.values).some((v) => v > 0));
 }
 
@@ -431,651 +557,15 @@ function espnLeagueLogo(espnLeagueId) {
 import { fileURLToPath } from "url";
 import webpush from "web-push";
 
-// src/services/math/pickPricing.ts
-var KELLY_FRACTION = 0.25;
-var MAX_KELLY_PCT = 5;
-var BASKETBALL_MARGIN_SD = 12.5;
-function isRealOdd(odd) {
-  return typeof odd === "number" && Number.isFinite(odd) && odd > 1.01 && odd <= 100;
-}
-function priceSelection(probabilityPct, realOdd) {
-  const p = Math.max(0.01, Math.min(0.99, probabilityPct / 100));
-  const fairMinOdd = Number((1 / p).toFixed(2));
-  if (!isRealOdd(realOdd)) {
-    return { fairMinOdd, odd: fairMinOdd, hasRealOdds: false, valueEdgePct: 0, kellyStakePct: 0 };
-  }
-  const edge = p * realOdd - 1;
-  const kelly = edge / (realOdd - 1) * KELLY_FRACTION * 100;
-  return {
-    fairMinOdd,
-    odd: Number(realOdd.toFixed(2)),
-    hasRealOdds: true,
-    valueEdgePct: Number((edge * 100).toFixed(1)),
-    kellyStakePct: Number(Math.max(0, Math.min(MAX_KELLY_PCT, kelly)).toFixed(1))
-  };
-}
-function parseMarketLine(raw) {
-  if (typeof raw === "number") return Number.isFinite(raw) ? raw : void 0;
-  const text2 = String(raw ?? "").trim();
-  if (/^(pk|pick|even)$/i.test(text2)) return 0;
-  const match = text2.match(/^[ou]?\s*([+-]?\d+(?:\.\d+)?)$/i);
-  return match ? parseFloat(match[1]) : void 0;
-}
-function normalCdf(z) {
-  const t = 1 / (1 + 0.2316419 * Math.abs(z));
-  const tail = 0.3989423 * Math.exp(-z * z / 2) * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
-  return z > 0 ? 1 - tail : tail;
-}
-function resolveSpreadPick(homeLine, modelHomeMargin) {
-  const expectedHomeMargin = (modelHomeMargin - homeLine) / 2;
-  const pHomeCovers = normalCdf((expectedHomeMargin + homeLine) / BASKETBALL_MARGIN_SD) * 100;
-  const isEven = Math.abs(pHomeCovers - 50) < 1;
-  const pickHome = isEven ? homeLine <= 0 : pHomeCovers > 50;
-  return {
-    pickHome,
-    line: pickHome ? homeLine : homeLine === 0 ? 0 : -homeLine,
-    probability: Number((pickHome ? pHomeCovers : 100 - pHomeCovers).toFixed(1))
-  };
-}
-function parseSpreadFromLabel(label) {
-  const match = String(label || "").match(/(?:^|\s)([+-]\d+(?:\.\d+)?)(?!\d)/);
-  return match ? parseFloat(match[1]) : void 0;
-}
-function isBttsNoLabel(label) {
-  return /\bno\b/i.test(String(label || "").replace(/_/g, " "));
-}
-
 // src/services/supabaseServer.ts
 import { createClient } from "@supabase/supabase-js";
-import crypto2 from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-
-// src/services/parlaySinglesLedger.ts
-var UNVERIFIABLE_PARLAY_CATEGORIES = /* @__PURE__ */ new Set([
-  "PLAYER_SHOTS_ON_TARGET",
-  "NBA_PLAYER_POINTS",
-  "NBA_PLAYER_THREES"
-]);
-var NOISE_TEAM_TOKENS = /* @__PURE__ */ new Set([
-  "fc",
-  "cf",
-  "cd",
-  "ca",
-  "cs",
-  "cp",
-  "sc",
-  "fk",
-  "sk",
-  "bk",
-  "if",
-  "ik",
-  "ff",
-  "afc",
-  "bsc",
-  "ksc",
-  "tsv",
-  "vfb",
-  "vfl",
-  "sv",
-  "rb",
-  "ac",
-  "as",
-  "ss",
-  "us",
-  "club",
-  "deportivo",
-  "atletico",
-  "sporting",
-  "real",
-  "de",
-  "del",
-  "la",
-  "las",
-  "los",
-  "el",
-  "the",
-  "al",
-  "and",
-  "y",
-  "women",
-  "femenil",
-  "fem",
-  "w",
-  "lady",
-  "ladies"
-]);
-var MONTHS_ES_SHORT = [
-  "Ene",
-  "Feb",
-  "Mar",
-  "Abr",
-  "May",
-  "Jun",
-  "Jul",
-  "Ago",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dic"
-];
-var MONTHS_ES_FULL = [
-  "Enero",
-  "Febrero",
-  "Marzo",
-  "Abril",
-  "Mayo",
-  "Junio",
-  "Julio",
-  "Agosto",
-  "Septiembre",
-  "Octubre",
-  "Noviembre",
-  "Diciembre"
-];
-function normalizeMatchId(rawId) {
-  if (rawId === void 0 || rawId === null) return "";
-  const s = String(rawId).trim();
-  if (!s) return "";
-  const stripped = s.replace(/^nba-espn-/i, "").replace(/^espn-/i, "").replace(/^soccer-espn-/i, "").trim();
-  return stripped;
-}
-function normalizeTeamCanonical(name) {
-  if (!name) return "";
-  const clean = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ø/gi, "o").replace(/æ/gi, "ae").replace(/ß/gi, "ss").replace(/[^a-zA-Z0-9\s]/g, " ").toLowerCase().trim();
-  const tokens = clean.split(/\s+/).filter((t) => t.length > 0 && !NOISE_TEAM_TOKENS.has(t));
-  return tokens.join(" ").trim();
-}
-function teamsMatch(candidateA, candidateB) {
-  const a = normalizeTeamCanonical(candidateA);
-  const b = normalizeTeamCanonical(candidateB);
-  if (!a || !b) return false;
-  if (a === b) return true;
-  const tokA = a.split(" ").filter((t) => t.length >= 2);
-  const tokB = b.split(" ").filter((t) => t.length >= 2);
-  if (tokA.length === 0 || tokB.length === 0) return false;
-  if (tokA.length >= 2 && tokB.length >= 2) {
-    const lastA = tokA[tokA.length - 1];
-    const lastB = tokB[tokB.length - 1];
-    if (lastA !== lastB && !a.includes(b) && !b.includes(a)) {
-      return false;
-    }
-  }
-  const shorter = a.length <= b.length ? a : b;
-  const longer = a.length <= b.length ? b : a;
-  if (shorter.length >= 5 && longer.includes(shorter)) {
-    const shortToks = shorter.split(" ");
-    const longToks = new Set(longer.split(" "));
-    if (shortToks.every((t) => longToks.has(t))) return true;
-  }
-  return false;
-}
-function getIsoWeekKey(dateStr) {
-  const clean = String(dateStr || "").slice(0, 10);
-  const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  const d = m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) : /* @__PURE__ */ new Date();
-  if (isNaN(d.getTime())) return "2026-W01";
-  const dayNum = d.getUTCDay() || 7;
-  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
-  const isoYear = d.getUTCFullYear();
-  const yearStart = new Date(Date.UTC(isoYear, 0, 1));
-  const weekNo = Math.ceil(((d.getTime() - yearStart.getTime()) / 864e5 + 1) / 7);
-  return `${isoYear}-W${String(weekNo).padStart(2, "0")}`;
-}
-function getSpanishWeekLabel(weekKey) {
-  const m = String(weekKey || "").match(/^(\d{4})-W(\d{2})$/);
-  if (!m) return weekKey;
-  const year = Number(m[1]);
-  const week = Number(m[2]);
-  const jan4 = new Date(Date.UTC(year, 0, 4));
-  const jan4Day = jan4.getUTCDay() || 7;
-  const mondayW1 = new Date(jan4.getTime() - (jan4Day - 1) * 864e5);
-  const monday = new Date(mondayW1.getTime() + (week - 1) * 7 * 864e5);
-  const sunday = new Date(monday.getTime() + 6 * 864e5);
-  const d1 = monday.getUTCDate();
-  const m1 = MONTHS_ES_SHORT[monday.getUTCMonth()] || "";
-  const d2 = sunday.getUTCDate();
-  const m2 = MONTHS_ES_SHORT[sunday.getUTCMonth()] || "";
-  if (m1 === m2) {
-    return `Sem ${week} \xB7 ${d1}\u2013${d2} ${m2}`;
-  }
-  return `Sem ${week} \xB7 ${d1} ${m1}\u2013${d2} ${m2}`;
-}
-function getSpanishMonthLabelLedger(monthKey) {
-  const [y, m] = String(monthKey || "").split("-");
-  const idx = Number(m) - 1;
-  return `${MONTHS_ES_FULL[idx] || monthKey} ${y || ""}`.trim();
-}
-function findMatchingFinishedMatch(target, pool) {
-  if (!pool || pool.length === 0) return void 0;
-  const targetEspn = normalizeMatchId(target.espnEventId);
-  const targetFix = normalizeMatchId(target.fixtureId);
-  if (targetEspn || targetFix) {
-    const byId = pool.find((m) => {
-      if (target.sport && m.sport !== target.sport) return false;
-      const mId = normalizeMatchId(m.id);
-      const mEspn = normalizeMatchId(m.espnEventId);
-      return Boolean(
-        targetEspn && (mEspn === targetEspn || mId === targetEspn) || targetFix && (mId === targetFix || mEspn === targetFix)
-      );
-    });
-    if (byId) return byId;
-  }
-  let homeTarget = target.homeTeamName || "";
-  let awayTarget = target.awayTeamName || "";
-  if ((!homeTarget || !awayTarget) && target.matchName) {
-    const parts = target.matchName.split(/\s+vs\.?\s+|\s+v\s+|\s+@\s+/i);
-    if (parts.length >= 2) {
-      homeTarget = parts[0].trim();
-      awayTarget = parts[1].trim();
-    }
-  }
-  if (!homeTarget || !awayTarget) return void 0;
-  return pool.find((m) => {
-    if (target.sport && m.sport !== target.sport) return false;
-    return teamsMatch(homeTarget, m.homeName) && teamsMatch(awayTarget, m.awayName);
-  });
-}
-function isMatchSettlementStale(matchDate, finishedAtMs, nowMs = Date.now()) {
-  if (finishedAtMs && isFinite(finishedAtMs) && nowMs - finishedAtMs >= 6 * 36e5) {
-    return true;
-  }
-  if (matchDate && /^\d{4}-\d{2}-\d{2}$/.test(matchDate)) {
-    const endOfDayMs = (/* @__PURE__ */ new Date(`${matchDate}T23:59:59-05:00`)).getTime();
-    if (isFinite(endOfDayMs) && nowMs - endOfDayMs >= 12 * 36e5) {
-      return true;
-    }
-  }
-  return false;
-}
-function detectSelectedSideFromLabel(label, homeName, awayName, hintHome, hintAway) {
-  const low = label.toLowerCase();
-  if (/\(1\)/.test(low) || /\blocal\b/.test(low)) return "HOME";
-  if (/\(2\)/.test(low) || /\bvisitante\b/.test(low)) return "AWAY";
-  const stripped = low.replace(/^(gana|victoria de|empate no válido:|draw no bet:)\s*/i, "").replace(/\s*\((ml|1|2|1x|x2)\)\s*$/i, "").replace(/\s+[+-]\d+(?:\.\d+)?\s*$/i, "").trim();
-  const matchesHome = teamsMatch(stripped, homeName) || (hintHome ? teamsMatch(stripped, hintHome) : false);
-  const matchesAway = teamsMatch(stripped, awayName) || (hintAway ? teamsMatch(stripped, hintAway) : false);
-  if (matchesHome && !matchesAway) return "HOME";
-  if (matchesAway && !matchesHome) return "AWAY";
-  const normLow = normalizeTeamCanonical(label);
-  const normH = normalizeTeamCanonical(homeName);
-  const normA = normalizeTeamCanonical(awayName);
-  const inH = normH.length >= 4 && normLow.includes(normH);
-  const inA = normA.length >= 4 && normLow.includes(normA);
-  if (inH && !inA) return "HOME";
-  if (inA && !inH) return "AWAY";
-  return null;
-}
-function evaluatePickAgainstFinishedMatch(pick, m, nowMs = Date.now()) {
-  if (!m) {
-    return { status: "PENDING", actualResult: "" };
-  }
-  const hg = m.homeScore;
-  const ag = m.awayScore;
-  const tot = hg + ag;
-  const scoreStr = `${hg}-${ag}`;
-  const stale = isMatchSettlementStale(pick.matchDate || m.dateStr, m.finishedAtMs, nowMs);
-  const cat = String(pick.category || "").toUpperCase();
-  const mKey = String(pick.marketKey || "").toUpperCase();
-  const low = String(pick.label || "").toLowerCase();
-  const win = (cond, detail = scoreStr) => ({
-    status: cond ? "WON" : "LOST",
-    actualResult: detail
-  });
-  if (cat === "PLAYER_SHOTS_ON_TARGET" || cat === "NBA_PLAYER_POINTS" || cat === "NBA_PLAYER_THREES" || mKey === "NBA_PLAYER_3PM" || mKey === "NBA_PLAYER_PTS" || cat === "NBA_TOTAL_POINTS" && (low.includes(":") || low.includes("triples"))) {
-    return stale ? { status: "VOID", actualResult: "Sin boxscore individual (Nula)" } : { status: "PENDING", actualResult: `${scoreStr} \xB7 Esperando boxscore` };
-  }
-  if (cat === "NBA_TOTAL_POINTS" || mKey === "NBA_OVER_TOTAL" || mKey === "NBA_UNDER_TOTAL") {
-    const lineMatch = low.match(/(\d+(?:\.\d+)?)/);
-    const line = lineMatch ? parseFloat(lineMatch[1]) : 0;
-    if (line <= 0) return { status: "VOID", actualResult: `L\xEDnea inv\xE1lida (${tot} pts)` };
-    const detail = `${scoreStr} (${tot} pts)`;
-    if (tot === line) return { status: "VOID", actualResult: `Push exacto \xB7 ${detail}` };
-    const isUnder = mKey === "NBA_UNDER_TOTAL" || low.includes("menos") || low.includes("under");
-    return win(isUnder ? tot < line : tot > line, detail);
-  }
-  if (cat === "NBA_MONEYLINE" || mKey === "NBA_ML_HOME" || mKey === "NBA_ML_AWAY") {
-    if (hg === ag) return { status: "VOID", actualResult: `Empate ${scoreStr}` };
-    if (mKey === "NBA_ML_HOME") return win(hg > ag);
-    if (mKey === "NBA_ML_AWAY") return win(ag > hg);
-    const side = detectSelectedSideFromLabel(pick.label, m.homeName, m.awayName, pick.homeTeamName, pick.awayTeamName);
-    if (side === "HOME") return win(hg > ag);
-    if (side === "AWAY") return win(ag > hg);
-    return stale ? { status: "VOID", actualResult: `Equipo no resuelto (${scoreStr})` } : { status: "PENDING", actualResult: scoreStr };
-  }
-  if (cat === "NBA_SPREAD" || mKey === "NBA_SPREAD_PLUS") {
-    const sp = parseSpreadFromLabel(pick.label) ?? 0;
-    const side = detectSelectedSideFromLabel(pick.label, m.homeName, m.awayName, pick.homeTeamName, pick.awayTeamName);
-    if (!side) {
-      return stale ? { status: "VOID", actualResult: `Spread no resuelto (${scoreStr})` } : { status: "PENDING", actualResult: scoreStr };
-    }
-    const diff = side === "HOME" ? hg + sp - ag : ag + sp - hg;
-    if (diff === 0) return { status: "VOID", actualResult: `Push exacto (${scoreStr})` };
-    return win(diff > 0);
-  }
-  if (cat === "TOTAL_CORNERS_MATCH" || mKey.startsWith("CORNERS_")) {
-    if (m.corners === null || m.corners < 3) {
-      return stale ? { status: "VOID", actualResult: "Sin acta de c\xF3rners (Nula)" } : { status: "PENDING", actualResult: `${scoreStr} \xB7 Esperando acta c\xF3rners` };
-    }
-    const lineMatch = low.match(/(\d+(?:\.\d+)?)/);
-    const line = lineMatch ? parseFloat(lineMatch[1]) : 8.5;
-    const detail = `${m.corners} c\xF3rners (${scoreStr})`;
-    if (m.corners === line) return { status: "VOID", actualResult: `Push \xB7 ${detail}` };
-    const isUnder = low.includes("menos") || low.includes("under");
-    return win(isUnder ? m.corners < line : m.corners > line, detail);
-  }
-  if (cat === "TOTAL_CARDS" || mKey.startsWith("CARDS_")) {
-    const cards = m.yellowCards !== null ? m.yellowCards + (m.redCards || 0) : null;
-    if (!m.hasStatsTelemetry || cards === null || cards < 1) {
-      return stale ? { status: "VOID", actualResult: "Sin acta de tarjetas (Nula)" } : { status: "PENDING", actualResult: `${scoreStr} \xB7 Esperando acta tarjetas` };
-    }
-    const lineMatch = low.match(/(\d+(?:\.\d+)?)/);
-    const line = lineMatch ? parseFloat(lineMatch[1]) : 3.5;
-    const detail = `${cards} tarjetas (${scoreStr})`;
-    if (cards === line) return { status: "VOID", actualResult: `Push \xB7 ${detail}` };
-    const isUnder = low.includes("menos") || low.includes("under");
-    return win(isUnder ? cards < line : cards > line, detail);
-  }
-  if (cat === "HALF_WITH_MOST_GOALS" || cat === "HALF_GOALS") {
-    if (!m.hasEventsTelemetry || m.secondHalfGoals === null) {
-      return stale ? { status: "VOID", actualResult: "Sin desglose de mitades (Nula)" } : { status: "PENDING", actualResult: `${scoreStr} \xB7 Esperando eventos` };
-    }
-    const detail = `1T:${m.firstHalfGoals ?? 0} / 2T:${m.secondHalfGoals} (${scoreStr})`;
-    if (low.includes("0.5")) {
-      return win(m.secondHalfGoals > 0, detail);
-    }
-    const first = m.firstHalfGoals ?? Math.max(0, tot - m.secondHalfGoals);
-    if (m.secondHalfGoals === first) {
-      return { status: "LOST", actualResult: detail };
-    }
-    return win(m.secondHalfGoals > first, detail);
-  }
-  if (cat === "DOUBLE_CHANCE" || mKey === "DOUBLE_CHANCE_1X" || mKey === "DOUBLE_CHANCE_X2") {
-    if (mKey === "DOUBLE_CHANCE_1X" || low.includes("1x") || low.includes("local o empate")) {
-      return win(hg >= ag);
-    }
-    if (mKey === "DOUBLE_CHANCE_X2" || low.includes("x2") || low.includes("empate o")) {
-      return win(ag >= hg);
-    }
-    if (low.includes("12") || low.includes("cualquiera gana")) {
-      return win(hg !== ag);
-    }
-    return win(hg >= ag);
-  }
-  if (cat === "TOTAL_GOALS" || cat === "SAFE_GOALS" || mKey === "OVER_15" || mKey === "OVER_25" || mKey === "UNDER_25" || mKey === "UNDER_35") {
-    const detail = `${scoreStr} (${tot} goles)`;
-    if (mKey === "OVER_15") return win(tot > 1.5, detail);
-    if (mKey === "OVER_25") return win(tot > 2.5, detail);
-    if (mKey === "UNDER_25") return win(tot < 2.5, detail);
-    if (mKey === "UNDER_35") return win(tot < 3.5, detail);
-    const lineMatch = low.match(/(\d+(?:\.\d+)?)/);
-    const line = lineMatch ? parseFloat(lineMatch[1]) : 1.5;
-    const isUnder = low.includes("menos") || low.includes("under");
-    return win(isUnder ? tot < line : tot > line, detail);
-  }
-  if (cat === "BTTS" || mKey === "BTTS_YES" || mKey === "BTTS_NO") {
-    const both = hg > 0 && ag > 0;
-    if (mKey === "BTTS_NO" || /:\s*no\b|\bno\b$/i.test(low)) {
-      return win(!both);
-    }
-    return win(both);
-  }
-  if (cat === "DRAW_NO_BET" || mKey === "DNB_HOME" || mKey === "DNB_AWAY") {
-    if (hg === ag) return { status: "VOID", actualResult: `Empate ${scoreStr} (Reembolso)` };
-    if (mKey === "DNB_HOME") return win(hg > ag);
-    if (mKey === "DNB_AWAY") return win(ag > hg);
-    const side = detectSelectedSideFromLabel(pick.label, m.homeName, m.awayName, pick.homeTeamName, pick.awayTeamName);
-    if (side === "HOME") return win(hg > ag);
-    if (side === "AWAY") return win(ag > hg);
-    return stale ? { status: "VOID", actualResult: `Equipo DNB no resuelto (${scoreStr})` } : { status: "PENDING", actualResult: scoreStr };
-  }
-  if (cat === "1X2" || cat === "ONE_X_TWO" || mKey === "1X2_HOME" || mKey === "1X2_AWAY") {
-    if (mKey === "1X2_HOME") return win(hg > ag);
-    if (mKey === "1X2_AWAY") return win(ag > hg);
-    if (low.includes("empate") || /\(x\)/.test(low)) return win(hg === ag);
-    const side = detectSelectedSideFromLabel(pick.label, m.homeName, m.awayName, pick.homeTeamName, pick.awayTeamName);
-    if (side === "HOME") return win(hg > ag);
-    if (side === "AWAY") return win(ag > hg);
-    return stale ? { status: "VOID", actualResult: `Equipo 1X2 no resuelto (${scoreStr})` } : { status: "PENDING", actualResult: scoreStr };
-  }
-  return stale ? { status: "VOID", actualResult: `Mercado no soportado (${scoreStr})` } : { status: "PENDING", actualResult: scoreStr };
-}
-function recomputeParlaySlipSettlement(slip, finishedPool, nowMs = Date.now()) {
-  let anyChanged = false;
-  const updatedLegs = slip.legs.map((leg) => {
-    const matched = findMatchingFinishedMatch(
-      {
-        fixtureId: leg.fixtureId,
-        espnEventId: leg.espnEventId,
-        matchName: leg.matchName,
-        sport: leg.sport
-      },
-      finishedPool
-    );
-    if (!matched) {
-      return leg;
-    }
-    const res = evaluatePickAgainstFinishedMatch(
-      {
-        category: String(leg.category),
-        label: leg.label,
-        sport: leg.sport || matched.sport,
-        matchDate: slip.date
-      },
-      matched,
-      nowMs
-    );
-    if (leg.legStatus !== res.status || leg.actualResult !== res.actualResult) {
-      anyChanged = true;
-      return {
-        ...leg,
-        legStatus: res.status,
-        actualResult: res.actualResult
-      };
-    }
-    return leg;
-  });
-  const hasLost = updatedLegs.some((l) => l.legStatus === "LOST");
-  const hasPending = updatedLegs.some((l) => !l.legStatus || l.legStatus === "PENDING");
-  const wonLegs = updatedLegs.filter((l) => l.legStatus === "WON");
-  const allVoid = updatedLegs.length > 0 && updatedLegs.every((l) => l.legStatus === "VOID");
-  let nextStatus = "PENDING";
-  let nextEffectiveOdds = slip.totalOdds;
-  if (hasLost) {
-    nextStatus = "LOST";
-    nextEffectiveOdds = slip.totalOdds;
-  } else if (hasPending) {
-    nextStatus = "PENDING";
-    nextEffectiveOdds = slip.totalOdds;
-  } else if (allVoid) {
-    nextStatus = "VOID";
-    nextEffectiveOdds = 1;
-  } else {
-    nextStatus = "WON";
-    nextEffectiveOdds = Number(
-      wonLegs.reduce((acc, l) => acc * Math.max(1, l.odds || 1), 1).toFixed(2)
-    );
-  }
-  const nextWeekKey = slip.weekKey || getIsoWeekKey(slip.date);
-  if (slip.status !== nextStatus || slip.effectiveOdds !== nextEffectiveOdds || slip.weekKey !== nextWeekKey) {
-    anyChanged = true;
-  }
-  const nextSlip = {
-    ...slip,
-    weekKey: nextWeekKey,
-    legs: updatedLegs,
-    status: nextStatus,
-    effectiveOdds: nextEffectiveOdds,
-    evaluationDate: nextStatus !== "PENDING" ? slip.evaluationDate || new Date(nowMs).toISOString() : void 0
-  };
-  return { slip: nextSlip, changed: anyChanged };
-}
-function summarizeGroup(key, label, items) {
-  const total = items.length;
-  const won = items.filter((i) => i.status === "WON").length;
-  const lost = items.filter((i) => i.status === "LOST").length;
-  const voidCount = items.filter((i) => i.status === "VOID").length;
-  const pending = items.filter((i) => i.status === "PENDING").length;
-  const resolved = won + lost;
-  const winRate = resolved > 0 ? Number((won / resolved * 100).toFixed(1)) : 0;
-  const avgOdds = total > 0 ? Number((items.reduce((s, i) => s + (i.odd || 1), 0) / total).toFixed(2)) : 0;
-  let net = 0;
-  for (const it of items) {
-    if (it.status === "WON") net += Math.max(0, (it.odd || 1) - 1);
-    else if (it.status === "LOST") net -= 1;
-  }
-  const netYieldUnits = Number(net.toFixed(2));
-  const yieldPercent = resolved > 0 ? Number((net / resolved * 100).toFixed(1)) : 0;
-  return {
-    key,
-    label,
-    total,
-    won,
-    lost,
-    voidCount,
-    pending,
-    resolved,
-    winRate,
-    avgOdds,
-    netYieldUnits,
-    yieldPercent
-  };
-}
-function computeParlayEfficiencyStats(slips) {
-  const normalized = (slips || []).map((s) => ({
-    slip: s,
-    status: s.status || "PENDING",
-    odd: s.status === "WON" ? s.effectiveOdds ?? s.totalOdds : s.totalOdds,
-    weekKey: s.weekKey || getIsoWeekKey(s.date),
-    monthKey: (s.date || "").slice(0, 7) || (/* @__PURE__ */ new Date()).toISOString().slice(0, 7)
-  }));
-  const overallBase = summarizeGroup("ALL", "Global", normalized);
-  const legMarketMap = /* @__PURE__ */ new Map();
-  let legTotal = 0;
-  let legWon = 0;
-  let legLost = 0;
-  let legVoid = 0;
-  for (const { slip } of normalized) {
-    for (const leg of slip.legs || []) {
-      const st = leg.legStatus || (slip.status === "WON" ? "WON" : slip.status === "VOID" ? "VOID" : "PENDING");
-      legTotal++;
-      if (st === "WON") legWon++;
-      else if (st === "LOST") legLost++;
-      else if (st === "VOID") legVoid++;
-      const cat = String(leg.category || "OTHER");
-      const arr = legMarketMap.get(cat) || [];
-      arr.push({ status: st, odd: leg.odds || 1.3 });
-      legMarketMap.set(cat, arr);
-    }
-  }
-  const legResolved = legWon + legLost;
-  const legWinRate = legResolved > 0 ? Number((legWon / legResolved * 100).toFixed(1)) : 0;
-  const weekMap = /* @__PURE__ */ new Map();
-  const monthMap = /* @__PURE__ */ new Map();
-  const profileMap = /* @__PURE__ */ new Map();
-  for (const item of normalized) {
-    weekMap.set(item.weekKey, [...weekMap.get(item.weekKey) || [], item]);
-    monthMap.set(item.monthKey, [...monthMap.get(item.monthKey) || [], item]);
-    profileMap.set(item.slip.profile, [...profileMap.get(item.slip.profile) || [], item]);
-  }
-  const byWeek = Array.from(weekMap.entries()).map(([k, arr]) => summarizeGroup(k, getSpanishWeekLabel(k), arr)).sort((a, b) => b.key.localeCompare(a.key));
-  const byMonth = Array.from(monthMap.entries()).map(([k, arr]) => summarizeGroup(k, getSpanishMonthLabelLedger(k), arr)).sort((a, b) => b.key.localeCompare(a.key));
-  const PROFILE_LABELS = {
-    CONSERVATIVE: "Conservador (~2.00)",
-    BALANCED: "Equilibrado (~3.00)",
-    HIGH_ODDS: "Cuota Alta (~4.80)"
-  };
-  const byProfile = ["CONSERVATIVE", "BALANCED", "HIGH_ODDS"].map((p) => {
-    const row = summarizeGroup(p, PROFILE_LABELS[p] || p, profileMap.get(p) || []);
-    return { ...row };
-  });
-  const byLegMarket = Array.from(legMarketMap.entries()).map(([k, arr]) => summarizeGroup(k, k, arr)).sort((a, b) => b.total - a.total);
-  return {
-    overall: {
-      ...overallBase,
-      legTotal,
-      legWon,
-      legLost,
-      legVoid,
-      legWinRate
-    },
-    byWeek,
-    byMonth,
-    byProfile,
-    byLegMarket
-  };
-}
-function computeSinglesEfficiencyStats(singles) {
-  const normalized = (singles || []).map((s) => ({
-    s,
-    status: s.status || "PENDING",
-    odd: s.estimatedBookieOdd || 1.4,
-    weekKey: s.weekKey || getIsoWeekKey(s.matchDate),
-    monthKey: (s.matchDate || "").slice(0, 7) || (/* @__PURE__ */ new Date()).toISOString().slice(0, 7)
-  }));
-  const overall = summarizeGroup("ALL", "Global Sencillas", normalized);
-  const weekMap = /* @__PURE__ */ new Map();
-  const monthMap = /* @__PURE__ */ new Map();
-  const typeMap = /* @__PURE__ */ new Map();
-  const sportMap = /* @__PURE__ */ new Map();
-  const marketMap = /* @__PURE__ */ new Map();
-  for (const item of normalized) {
-    weekMap.set(item.weekKey, [...weekMap.get(item.weekKey) || [], item]);
-    monthMap.set(item.monthKey, [...monthMap.get(item.monthKey) || [], item]);
-    typeMap.set(item.s.betType, [...typeMap.get(item.s.betType) || [], item]);
-    sportMap.set(item.s.sport || "SOCCER", [...sportMap.get(item.s.sport || "SOCCER") || [], item]);
-    const mKey = item.s.marketKey || "OTHER";
-    marketMap.set(mKey, [...marketMap.get(mKey) || [], item]);
-  }
-  const byWeek = Array.from(weekMap.entries()).map(([k, arr]) => summarizeGroup(k, getSpanishWeekLabel(k), arr)).sort((a, b) => b.key.localeCompare(a.key));
-  const byMonth = Array.from(monthMap.entries()).map(([k, arr]) => summarizeGroup(k, getSpanishMonthLabelLedger(k), arr)).sort((a, b) => b.key.localeCompare(a.key));
-  const byType = [
-    summarizeGroup("BANKER", "Bankers Seguros", typeMap.get("BANKER") || []),
-    summarizeGroup("HIGH_VALUE", "Alta Cuota (+EV)", typeMap.get("HIGH_VALUE") || [])
-  ];
-  const bySport = [
-    summarizeGroup("SOCCER", "F\xFAtbol", sportMap.get("SOCCER") || []),
-    summarizeGroup("NBA", "Baloncesto (NBA/NCAA)", sportMap.get("NBA") || [])
-  ];
-  const byMarket = Array.from(marketMap.entries()).map(([k, arr]) => summarizeGroup(k, k, arr)).sort((a, b) => b.total - a.total);
-  return { overall, byWeek, byMonth, byType, bySport, byMarket };
-}
 
 // src/services/securityShield.ts
 import crypto from "node:crypto";
 var IS_PROD_ENV = process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
 var JWT_SECRET = (process.env.JWT_SECRET_KEY || "").trim() || (IS_PROD_ENV ? crypto.randomBytes(32).toString("hex") : "DEV_ONLY_LOCAL_JWT_HMAC_KEY");
-var SCRYPT_PREFIX = "scrypt$";
-var KEY_LEN = 32;
-function isHashedPin(stored) {
-  return typeof stored === "string" && stored.startsWith(SCRYPT_PREFIX);
-}
-function hashUserPin(rawPin) {
-  const clean = String(rawPin || "").trim();
-  if (isHashedPin(clean)) return clean;
-  const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(clean, salt, KEY_LEN).toString("hex");
-  return `${SCRYPT_PREFIX}${salt}$${derived}`;
-}
-function verifyUserPin(inputPin, storedPinOrHash) {
-  const cleanInput = String(inputPin || "").trim();
-  const stored = String(storedPinOrHash || "").trim();
-  if (!cleanInput || !stored) return false;
-  if (isHashedPin(stored)) {
-    const parts = stored.split("$");
-    if (parts.length !== 3) return false;
-    const [, salt, storedHex] = parts;
-    try {
-      const derivedBuf = crypto.scryptSync(cleanInput, salt, KEY_LEN);
-      const storedBuf = Buffer.from(storedHex, "hex");
-      if (derivedBuf.length !== storedBuf.length) return false;
-      return crypto.timingSafeEqual(derivedBuf, storedBuf);
-    } catch {
-      return false;
-    }
-  }
-  return timingSafeCompare(cleanInput, stored);
-}
 function timingSafeCompare(a, b) {
   const strA = String(a || "");
   const strB = String(b || "");
@@ -1138,6 +628,9 @@ function verifySessionJwt(token, expectedDeviceId) {
     if (!decoded.exp || decoded.exp < nowSec) {
       return null;
     }
+    if (decoded.role === "admin" && (decoded.sub !== "admin-owner" || decoded.authProvider !== "google")) {
+      return null;
+    }
     if (expectedDeviceId && decoded.role !== "admin") {
       const cleanExpected = expectedDeviceId.trim().toUpperCase();
       if (decoded.deviceId && decoded.deviceId !== cleanExpected) {
@@ -1150,17 +643,17 @@ function verifySessionJwt(token, expectedDeviceId) {
   }
 }
 function parseCookies(req) {
-  const list2 = {};
+  const list3 = {};
   const rc = req.headers?.cookie;
-  if (!rc) return list2;
+  if (!rc) return list3;
   rc.split(";").forEach((cookie) => {
     const parts = cookie.split("=");
     const key = parts.shift()?.trim();
     if (key) {
-      list2[key] = decodeURIComponent(parts.join("="));
+      list3[key] = decodeURIComponent(parts.join("="));
     }
   });
-  return list2;
+  return list3;
 }
 function setSecureSessionCookie(res, token, req) {
   const isHttps = Boolean(
@@ -1591,368 +1084,6 @@ async function updateSupabaseLicenseStatus(key, revoked) {
 function normalizeUsername(input) {
   return String(input || "").toLowerCase().trim().replace(/[^a-z0-9]/g, "").slice(0, 20);
 }
-async function loginAppUser(rawUsername, rawPin, deviceId, deviceName, freeAccessMode = false) {
-  const rawClean = String(rawUsername || "").toLowerCase().trim();
-  const isOwnerEmail = rawClean === "dgcontreras@gmail.com" || rawClean === "dgcontrerasb@gmail.com" || rawClean.startsWith("dgcontreras") || rawClean === "admin" || rawClean === "propietario" || rawClean === "geovanny";
-  const isOwnerAdmin = isOwnerEmail || rawClean === "admin";
-  const username = isOwnerAdmin ? "admin" : normalizeUsername(rawUsername);
-  const pin = String(rawPin || "").trim();
-  const cleanDevice = sanitizeText(String(deviceId || ""), 48).toUpperCase();
-  const friendlyDevName = sanitizeText(String(deviceName || "Dispositivo Web / M\xF3vil"), 80) || "Dispositivo Web / M\xF3vil";
-  if (!isOwnerAdmin && (!username || username.length < 3)) {
-    return {
-      success: false,
-      code: "USER_NOT_FOUND",
-      message: "El nombre de usuario debe tener entre 3 y 20 caracteres (solo letras y n\xFAmeros)."
-    };
-  }
-  if (!pin) {
-    return {
-      success: false,
-      code: "INVALID_PIN",
-      message: "Por favor ingresa tu PIN de acceso."
-    };
-  }
-  const client = getSupabaseClient();
-  const nowMs = Date.now();
-  if (isOwnerAdmin) {
-    return {
-      success: false,
-      code: "UNAUTHORIZED",
-      message: 'El acceso de Administrador ahora es exclusivo mediante "Continuar con Google".'
-    };
-  }
-  if (client) {
-    try {
-      const { data, error } = await client.from("sportstats_users").select("*").eq("username", username).maybeSingle();
-      if (error) {
-        console.warn("[Supabase User Login] Error:", error.message);
-      }
-      if (data) {
-        if (!verifyUserPin(pin, data.pin_hash)) {
-          return {
-            success: false,
-            code: "INVALID_PIN",
-            message: "El PIN ingresado no es correcto para este usuario."
-          };
-        }
-        if (!isHashedPin(data.pin_hash)) {
-          const upgradedHash = hashUserPin(pin);
-          await client.from("sportstats_users").update({ pin_hash: upgradedHash }).eq("id", data.id);
-        }
-        const isAdmin = data.role === "admin";
-        const isExpired = !isAdmin && Boolean(data.expires_at && Number(data.expires_at) < nowMs);
-        const isPromoActive = Boolean(freeAccessMode && !isAdmin);
-        const isPro = isAdmin || isPromoActive || !isExpired;
-        let resolvedPlanLabel = data.plan_label;
-        if (isPromoActive && isExpired) {
-          resolvedPlanLabel = "Acceso Libre Promocional";
-        } else if (!resolvedPlanLabel) {
-          resolvedPlanLabel = isPro ? "Pase Activo" : "Plan Vencido";
-        }
-        if (!isAdmin) {
-          const deletedSet = getDeletedUsernamesSet();
-          if (deletedSet.has(username) || data.status === "deleted" || data.plan_type === "DELETED" || data.notes === "[DELETED]") {
-            return {
-              success: false,
-              code: "USER_NOT_FOUND",
-              message: "Esta cuenta ha sido eliminada por el administrador."
-            };
-          }
-          const graceEpochMs = await getInactivityGraceEpochMs();
-          if (isUserInactiveExpired(data, nowMs, graceEpochMs, freeAccessMode)) {
-            await purgeInactiveUserById(data.id, data.username);
-            return {
-              success: false,
-              code: "USER_NOT_FOUND",
-              message: "Tu cuenta fue eliminada autom\xE1ticamente por m\xE1s de 30 d\xEDas sin conexi\xF3n. Por favor reg\xEDstrate nuevamente."
-            };
-          }
-          if (data.status === "pending") {
-            return {
-              success: false,
-              code: "PENDING_APPROVAL",
-              message: "Tu cuenta est\xE1 pendiente de activaci\xF3n por el administrador."
-            };
-          }
-          if (data.status === "suspended") {
-            return {
-              success: false,
-              code: "SUSPENDED",
-              message: "Tu cuenta ha sido suspendida. Contacta al administrador."
-            };
-          }
-        }
-        if (!data.bound_device_id) {
-          await client.from("sportstats_users").update({
-            bound_device_id: cleanDevice,
-            bound_device_name: friendlyDevName,
-            bound_device_updated_at: (/* @__PURE__ */ new Date()).toISOString(),
-            last_active_at: nowMs
-          }).eq("id", data.id);
-          data.bound_device_id = cleanDevice;
-          data.bound_device_name = friendlyDevName;
-        } else if (data.bound_device_id !== cleanDevice && !isAdmin) {
-          return {
-            success: false,
-            code: "DEVICE_LOCKED",
-            boundDeviceName: data.bound_device_name || "Dispositivo Principal",
-            message: `Esta cuenta ya est\xE1 vinculada a otro dispositivo (${data.bound_device_name || "dispositivo principal"}). Para cambiar de equipo solicita la desvinculaci\xF3n a tu administrador.`
-          };
-        } else {
-          await client.from("sportstats_users").update({
-            last_active_at: nowMs,
-            bound_device_name: friendlyDevName
-          }).eq("id", data.id);
-        }
-        const daysRemaining = data.expires_at ? Math.max(0, Math.ceil((data.expires_at - nowMs) / (24 * 60 * 60 * 1e3))) : null;
-        const resolvedUser = {
-          id: data.id,
-          username: data.username,
-          email: data.email || null,
-          displayName: data.display_name || void 0,
-          pin: "[PROTECTED]",
-          role: data.role || "client",
-          status: isExpired && !isPromoActive ? "expired" : data.status || "active",
-          planType: isPromoActive && isExpired ? "FREE_PROMO" : data.plan_type || "30D",
-          planLabel: resolvedPlanLabel,
-          createdAt: Number(data.created_at || nowMs),
-          expiresAt: data.expires_at ? Number(data.expires_at) : null,
-          boundDeviceId: data.bound_device_id,
-          boundDeviceName: data.bound_device_name,
-          boundDeviceUpdatedAt: data.bound_device_updated_at,
-          lastActiveAt: nowMs,
-          whatsappNumber: data.whatsapp_number,
-          notes: data.notes,
-          daysRemaining: isPromoActive ? null : daysRemaining,
-          isExpired: !isPro,
-          isPro,
-          authProvider: data.auth_provider || "pin",
-          feedbackBonusClaimed: Boolean(data.feedback_bonus_claimed)
-        };
-        const sessionToken = createSessionJwt({
-          userId: resolvedUser.id,
-          username: resolvedUser.username,
-          role: resolvedUser.role,
-          deviceId: cleanDevice,
-          ttlDays: 30
-        });
-        return {
-          success: true,
-          isPro,
-          message: isPro ? "Autenticaci\xF3n exitosa" : "Tu plan de acceso ha vencido. Puedes ver marcadores b\xE1sicos o activar tu plan VIP.",
-          sessionToken,
-          user: resolvedUser
-        };
-      }
-    } catch (err) {
-      console.error("[Supabase User Login Excepci\xF3n]:", err);
-    }
-  }
-  const localUsers = getLocalUsersDb();
-  const localUser = localUsers.find((u) => u.username === username);
-  if (localUser) {
-    if (!verifyUserPin(pin, localUser.pin)) {
-      return {
-        success: false,
-        code: "INVALID_PIN",
-        message: "El PIN ingresado no es correcto para este usuario."
-      };
-    }
-    if (!isHashedPin(localUser.pin)) {
-      localUser.pin = hashUserPin(pin);
-      saveLocalUsersDb(localUsers);
-    }
-    const isAdmin = localUser.role === "admin";
-    if (!isAdmin) {
-      if (localUser.status === "pending") {
-        return {
-          success: false,
-          code: "PENDING_APPROVAL",
-          message: "Tu cuenta est\xE1 pendiente de activaci\xF3n por el administrador."
-        };
-      }
-      if (localUser.status === "suspended") {
-        return {
-          success: false,
-          code: "SUSPENDED",
-          message: "Tu cuenta ha sido suspendida. Contacta al administrador."
-        };
-      }
-      if (localUser.expiresAt && localUser.expiresAt < nowMs) {
-        return {
-          success: false,
-          code: "EXPIRED",
-          message: "Tu plan de acceso ha vencido. Contacta al administrador para renovar."
-        };
-      }
-    }
-    if (!localUser.boundDeviceId) {
-      localUser.boundDeviceId = cleanDevice;
-      localUser.boundDeviceName = friendlyDevName;
-      localUser.boundDeviceUpdatedAt = (/* @__PURE__ */ new Date()).toISOString();
-      localUser.lastActiveAt = nowMs;
-      saveLocalUsersDb(localUsers);
-    } else if (localUser.boundDeviceId !== cleanDevice && !isAdmin) {
-      return {
-        success: false,
-        code: "DEVICE_LOCKED",
-        boundDeviceName: localUser.boundDeviceName || "Dispositivo Principal",
-        message: `Esta cuenta ya est\xE1 vinculada a otro dispositivo (${localUser.boundDeviceName || "dispositivo principal"}). Para cambiar de equipo solicita la desvinculaci\xF3n a tu administrador.`
-      };
-    } else {
-      localUser.lastActiveAt = nowMs;
-      localUser.boundDeviceName = friendlyDevName;
-      saveLocalUsersDb(localUsers);
-    }
-    const daysRemaining = localUser.expiresAt ? Math.max(0, Math.ceil((localUser.expiresAt - nowMs) / (24 * 60 * 60 * 1e3))) : null;
-    const sessionToken = createSessionJwt({
-      userId: localUser.id,
-      username: localUser.username,
-      role: localUser.role,
-      deviceId: cleanDevice,
-      ttlDays: 30
-    });
-    return {
-      success: true,
-      message: "Autenticaci\xF3n exitosa",
-      sessionToken,
-      user: {
-        ...localUser,
-        pin: "[PROTECTED]",
-        daysRemaining,
-        isExpired: localUser.expiresAt ? localUser.expiresAt < nowMs : false
-      }
-    };
-  }
-  return {
-    success: false,
-    code: "USER_NOT_FOUND",
-    message: "El usuario no existe o las credenciales no son v\xE1lidas."
-  };
-}
-async function registerAppUserRequest(rawUsername, rawPin, displayName, whatsapp, deviceId, deviceName) {
-  const username = normalizeUsername(rawUsername);
-  const pin = String(rawPin || "").trim();
-  const cleanDeviceId = deviceId ? sanitizeText(String(deviceId), 48).toUpperCase() : null;
-  const friendlyDevName = sanitizeText(String(deviceName || "Dispositivo Web / M\xF3vil"), 80) || "Dispositivo Web / M\xF3vil";
-  if (!username || username.length < 3) {
-    return {
-      success: false,
-      code: "INVALID_USERNAME",
-      message: "El nombre de usuario debe tener entre 3 y 20 caracteres (solo letras de a-z y n\xFAmeros)."
-    };
-  }
-  if (!pin || pin.length < 4) {
-    return {
-      success: false,
-      code: "INVALID_PIN",
-      message: "El PIN debe tener al menos 4 d\xEDgitos."
-    };
-  }
-  const client = getSupabaseClient();
-  const nowMs = Date.now();
-  const cleanDisplayName = displayName ? sanitizeText(displayName, 60) : void 0;
-  const cleanWhatsapp = whatsapp ? sanitizePhone(whatsapp) : void 0;
-  const hashedPin = hashUserPin(pin);
-  const localUsers = getLocalUsersDb();
-  if (cleanDeviceId) {
-    const pendingOnDevice = localUsers.find(
-      (u) => u.boundDeviceId === cleanDeviceId && u.status === "pending" && u.username !== username
-    );
-    if (pendingOnDevice) {
-      return {
-        success: false,
-        code: "DEVICE_PENDING_EXISTS",
-        message: `Ya tienes una solicitud pendiente (@${pendingOnDevice.username}) registrada desde este dispositivo. Espera a que el administrador la active o ingresa con tus credenciales.`
-      };
-    }
-  }
-  const existingLocal = localUsers.find((u) => u.username === username);
-  if (existingLocal && existingLocal.status === "active") {
-    return {
-      success: false,
-      code: "USER_EXISTS",
-      message: "Este nombre de usuario ya est\xE1 activo y registrado. Elige otro o inicia sesi\xF3n."
-    };
-  }
-  const newRecord = existingLocal || {
-    id: crypto2.randomUUID ? crypto2.randomUUID() : `USR-${Date.now().toString(36).toUpperCase()}`,
-    username,
-    displayName: cleanDisplayName,
-    pin: hashedPin,
-    role: "client",
-    status: "pending",
-    planType: "PENDING",
-    planLabel: "Pendiente de Activaci\xF3n",
-    createdAt: nowMs,
-    expiresAt: null,
-    boundDeviceId: cleanDeviceId,
-    boundDeviceName: friendlyDevName,
-    whatsappNumber: cleanWhatsapp || null,
-    daysRemaining: 0,
-    isExpired: false
-  };
-  if (existingLocal) {
-    existingLocal.pin = hashedPin;
-    if (cleanDisplayName) existingLocal.displayName = cleanDisplayName;
-    if (cleanWhatsapp) existingLocal.whatsappNumber = cleanWhatsapp;
-    if (cleanDeviceId) {
-      existingLocal.boundDeviceId = cleanDeviceId;
-      existingLocal.boundDeviceName = friendlyDevName;
-    }
-  } else {
-    localUsers.unshift(newRecord);
-  }
-  saveLocalUsersDb(localUsers);
-  if (client) {
-    try {
-      const { data: existing } = await client.from("sportstats_users").select("id, username, status").eq("username", username).maybeSingle();
-      if (existing) {
-        if (existing.status === "active") {
-          return {
-            success: false,
-            code: "USER_EXISTS",
-            message: "Este nombre de usuario ya est\xE1 registrado. Elige otro o inicia sesi\xF3n."
-          };
-        }
-        await client.from("sportstats_users").update({
-          pin_hash: hashedPin,
-          display_name: cleanDisplayName || null,
-          whatsapp_number: cleanWhatsapp || null
-        }).eq("id", existing.id);
-        return {
-          success: true,
-          message: "Solicitud actualizada con \xE9xito. Contacta al administrador para activar tu acceso.",
-          username
-        };
-      }
-      const { error } = await client.from("sportstats_users").insert({
-        username,
-        display_name: cleanDisplayName || null,
-        pin_hash: hashedPin,
-        role: "client",
-        status: "pending",
-        plan_type: "PENDING",
-        plan_label: "Pendiente de Activaci\xF3n",
-        created_at: nowMs,
-        expires_at: null,
-        bound_device_id: null,
-        whatsapp_number: cleanWhatsapp || null
-      });
-      if (error) {
-        console.warn("[Supabase Register Fallback Local]:", error.message);
-      }
-    } catch (err) {
-      console.warn("[Supabase Register Excepci\xF3n Fallback Local]:", err);
-    }
-  }
-  return {
-    success: true,
-    message: "Solicitud creada con \xE9xito. Contacta al administrador para activar tu acceso.",
-    username
-  };
-}
 var DELETED_USERS_FILE = IS_VERCEL ? path.resolve("/tmp", "sportstats_deleted_users.json") : path.resolve(process.cwd(), "sportstats_deleted_users.json");
 var memoryDeletedUsernames = null;
 var supabaseDeletedHydrated = false;
@@ -1974,13 +1105,13 @@ function getDeletedUsernamesSet() {
 }
 function saveDeletedUsernamesSet(set, syncRemote = true) {
   memoryDeletedUsernames = set;
-  const list2 = Array.from(set).filter(Boolean);
+  const list3 = Array.from(set).filter(Boolean);
   try {
-    fs.writeFileSync(DELETED_USERS_FILE, JSON.stringify(list2, null, 2), "utf8");
+    fs.writeFileSync(DELETED_USERS_FILE, JSON.stringify(list3, null, 2), "utf8");
   } catch {
   }
   if (syncRemote && isSupabaseConfigured()) {
-    setSupabaseKvCache("__deleted_users_v1__", list2).catch(() => {
+    setSupabaseKvCache("__deleted_users_v1__", list3).catch(() => {
     });
   }
 }
@@ -2010,6 +1141,7 @@ async function hydrateDeletedUsersFromSupabaseIfNeeded() {
 function isValidUuid(str) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str.trim());
 }
+var USERS_BATCH = 1e3;
 async function adminListAppUsers() {
   const client = getSupabaseClient();
   const nowMs = Date.now();
@@ -2034,42 +1166,41 @@ async function adminListAppUsers() {
     });
   }
   if (client) {
-    try {
-      const { data, error } = await client.from("sportstats_users").select("*").neq("status", "deleted").order("created_at", { ascending: false });
-      if (!error && Array.isArray(data)) {
-        for (const row of data) {
-          const uname = String(row.username || "").toLowerCase().trim();
-          if (!uname || deletedSet.has(uname) || row.status === "deleted" || row.plan_type === "DELETED" || row.notes === "[DELETED]") {
-            continue;
-          }
-          const isPending = row.status === "pending";
-          const daysRemaining = isPending ? 0 : row.expires_at ? Math.max(0, Math.ceil((row.expires_at - nowMs) / (24 * 60 * 60 * 1e3))) : null;
-          const isExpired = isPending ? false : row.expires_at ? row.expires_at < nowMs : false;
-          const item = {
-            id: row.id,
-            username: uname,
-            displayName: row.display_name || void 0,
-            pin: "[PROTECTED]",
-            role: row.role || "client",
-            status: row.status || "active",
-            planType: isPending ? "PENDING" : row.plan_type || "30D",
-            planLabel: isPending ? "Pendiente de Activaci\xF3n" : row.plan_label || "Pase Mensual",
-            createdAt: Number(row.created_at || nowMs),
-            expiresAt: isPending ? null : row.expires_at ? Number(row.expires_at) : null,
-            boundDeviceId: row.bound_device_id,
-            boundDeviceName: row.bound_device_name,
-            boundDeviceUpdatedAt: row.bound_device_updated_at,
-            lastActiveAt: row.last_active_at ? Number(row.last_active_at) : null,
-            whatsappNumber: row.whatsapp_number,
-            notes: row.notes,
-            daysRemaining,
-            isExpired
-          };
-          mergedMap.set(uname, item);
+    for (let from = 0; ; from += USERS_BATCH) {
+      const { data, error } = await client.from("sportstats_users").select("*").neq("status", "deleted").order("created_at", { ascending: false }).order("id").range(from, from + USERS_BATCH - 1);
+      if (error) throw new Error(`[adminListAppUsers] ${error.message}`);
+      for (const row of data) {
+        const uname = String(row.username || "").toLowerCase().trim();
+        if (!uname || deletedSet.has(uname) || row.status === "deleted" || row.plan_type === "DELETED" || row.notes === "[DELETED]") {
+          continue;
         }
+        const isPending = row.status === "pending";
+        const daysRemaining = isPending ? 0 : row.expires_at ? Math.max(0, Math.ceil((row.expires_at - nowMs) / (24 * 60 * 60 * 1e3))) : null;
+        const isExpired = isPending ? false : row.expires_at ? row.expires_at < nowMs : false;
+        const item = {
+          id: row.id,
+          username: uname,
+          displayName: row.display_name || void 0,
+          email: row.email || void 0,
+          pin: "[PROTECTED]",
+          role: row.role || "client",
+          status: row.status || "active",
+          planType: isPending ? "PENDING" : row.plan_type || "30D",
+          planLabel: isPending ? "Pendiente de Activaci\xF3n" : row.plan_label || "Pase Mensual",
+          createdAt: Number(row.created_at || nowMs),
+          expiresAt: isPending ? null : row.expires_at ? Number(row.expires_at) : null,
+          boundDeviceId: row.bound_device_id,
+          boundDeviceName: row.bound_device_name,
+          boundDeviceUpdatedAt: row.bound_device_updated_at,
+          lastActiveAt: row.last_active_at ? Number(row.last_active_at) : null,
+          whatsappNumber: row.whatsapp_number,
+          notes: row.notes,
+          daysRemaining,
+          isExpired
+        };
+        mergedMap.set(uname, item);
       }
-    } catch (err) {
-      console.error("[adminListAppUsers Error]:", err);
+      if (data.length < USERS_BATCH) break;
     }
   }
   return Array.from(mergedMap.values()).sort((a, b) => b.createdAt - a.createdAt);
@@ -2200,72 +1331,6 @@ async function adminToggleAppUserStatus(userId, newStatus, username) {
     }
   }
   return updatedLocal;
-}
-async function adminUpsertAppUser(user) {
-  if (!user.username) return false;
-  const cleanUser = normalizeUsername(user.username);
-  if (!cleanUser) return false;
-  const deletedSet = getDeletedUsernamesSet();
-  if (deletedSet.has(cleanUser)) {
-    deletedSet.delete(cleanUser);
-    saveDeletedUsernamesSet(deletedSet);
-  }
-  const nowMs = Date.now();
-  const defaultExpiry = nowMs + 30 * 24 * 60 * 60 * 1e3;
-  const localUsers = getLocalUsersDb();
-  const existingIdx = localUsers.findIndex((u) => u.username === cleanUser);
-  const incomingPin = user.pin && user.pin !== "[PROTECTED]" ? String(user.pin).trim() : "";
-  const resolvedPinHash = incomingPin ? hashUserPin(incomingPin) : existingIdx >= 0 ? localUsers[existingIdx].pin : hashUserPin("1234");
-  const localRecord = {
-    id: existingIdx >= 0 ? localUsers[existingIdx].id : crypto2.randomUUID ? crypto2.randomUUID() : `USR-${Date.now().toString(36).toUpperCase()}`,
-    username: cleanUser,
-    displayName: user.displayName ? sanitizeText(user.displayName, 60) : existingIdx >= 0 ? localUsers[existingIdx].displayName : void 0,
-    pin: resolvedPinHash,
-    role: user.role === "admin" ? "admin" : "client",
-    status: user.status || "active",
-    planType: sanitizeText(user.planType || "30D", 16),
-    planLabel: sanitizeText(user.planLabel || "Pase Mensual (30 D\xEDas)", 48),
-    createdAt: user.createdAt || (existingIdx >= 0 ? localUsers[existingIdx].createdAt : nowMs),
-    expiresAt: user.expiresAt !== void 0 ? user.expiresAt : defaultExpiry,
-    boundDeviceId: user.boundDeviceId !== void 0 ? user.boundDeviceId : existingIdx >= 0 ? localUsers[existingIdx].boundDeviceId : null,
-    boundDeviceName: user.boundDeviceName !== void 0 ? user.boundDeviceName : existingIdx >= 0 ? localUsers[existingIdx].boundDeviceName : null,
-    whatsappNumber: user.whatsappNumber ? sanitizePhone(user.whatsappNumber) : existingIdx >= 0 ? localUsers[existingIdx].whatsappNumber : null,
-    notes: user.notes ? sanitizeText(user.notes, 200) : existingIdx >= 0 ? localUsers[existingIdx].notes : null
-  };
-  if (existingIdx >= 0) {
-    localUsers[existingIdx] = localRecord;
-  } else {
-    localUsers.unshift(localRecord);
-  }
-  saveLocalUsersDb(localUsers);
-  const client = getSupabaseClient();
-  if (client) {
-    try {
-      const payloadToUpsert = {
-        username: cleanUser,
-        display_name: localRecord.displayName || null,
-        role: localRecord.role,
-        status: localRecord.status,
-        plan_type: localRecord.planType,
-        plan_label: localRecord.planLabel,
-        created_at: localRecord.createdAt,
-        expires_at: localRecord.expiresAt,
-        bound_device_id: localRecord.boundDeviceId || null,
-        bound_device_name: localRecord.boundDeviceName || null,
-        whatsapp_number: localRecord.whatsappNumber || null,
-        notes: localRecord.notes || null
-      };
-      if (incomingPin || existingIdx < 0) {
-        payloadToUpsert.pin_hash = resolvedPinHash;
-      }
-      await client.from("sportstats_users").upsert(
-        payloadToUpsert,
-        { onConflict: "username" }
-      );
-    } catch {
-    }
-  }
-  return true;
 }
 async function adminDeleteAppUser(userId, username) {
   const cleanId = String(userId || "").trim();
@@ -2731,7 +1796,8 @@ async function verifyOAuthIdentityToken(token, expectedEmail, client) {
   }
   return { verified: false, error: "No se pudo certificar la autenticidad del token con ning\xFAn proveedor" };
 }
-async function loginOrRegisterGoogleUser(rawEmail, rawDisplayName, deviceId, deviceName, deviceFingerprint, accessToken, providerToken, clientSubnetHash, freeAccessMode = false, customUsername, customPin) {
+var OWNER_EMAIL = "dgcontrerasb@gmail.com";
+async function loginOrRegisterGoogleUser(rawEmail, rawDisplayName, deviceId, deviceName, deviceFingerprint, accessToken, providerToken, clientSubnetHash, freeAccessMode = false) {
   const email = String(rawEmail || "").toLowerCase().trim();
   if (!email || !email.includes("@")) {
     return {
@@ -2772,13 +1838,13 @@ async function loginOrRegisterGoogleUser(rawEmail, rawDisplayName, deviceId, dev
   const cleanDevice = sanitizeText(String(deviceId || ""), 48).toUpperCase();
   const friendlyDevName = sanitizeText(String(deviceName || "Dispositivo Web / M\xF3vil"), 80);
   const nowMs = Date.now();
-  const isOwnerAdmin = email === "dgcontrerasb@gmail.com" || email === "dgcontreras@gmail.com" || email.startsWith("dgcontreras");
-  if (isOwnerAdmin) {
+  if (email === OWNER_EMAIL) {
     const sessionToken = createSessionJwt({
       userId: "admin-owner",
       username: "admin",
       role: "admin",
       deviceId: cleanDevice,
+      authProvider: "google",
       ttlDays: 30
     });
     return {
@@ -2845,13 +1911,6 @@ async function loginOrRegisterGoogleUser(rawEmail, rawDisplayName, deviceId, dev
       }
     }
     if (existingUser) {
-      if (customPin && customPin.trim().length >= 4) {
-        const newPinHash = hashUserPin(customPin.trim());
-        await client.from("sportstats_users").update({
-          pin_hash: newPinHash
-        }).eq("id", existingUser.id);
-        existingUser.pin_hash = newPinHash;
-      }
       const isLocalOrDev3 = process.env.NODE_ENV !== "production" || !process.env.VERCEL;
       const isAdminTestDevice2 = isLocalOrDev3 || cleanDevice.startsWith("DEV-");
       if (!existingUser.bound_device_id || isAdminTestDevice2 && existingUser.bound_device_id !== cleanDevice) {
@@ -2891,7 +1950,7 @@ async function loginOrRegisterGoogleUser(rawEmail, rawDisplayName, deviceId, dev
       const sessionToken2 = createSessionJwt({
         userId: existingUser.id,
         username: existingUser.username,
-        role: existingUser.role || "client",
+        role: "client",
         deviceId: cleanDevice,
         authProvider: "google",
         ttlDays: 30
@@ -2907,7 +1966,7 @@ async function loginOrRegisterGoogleUser(rawEmail, rawDisplayName, deviceId, dev
           email: existingUser.email,
           displayName: existingUser.display_name || rawDisplayName,
           pin: "[PROTECTED]",
-          role: existingUser.role || "client",
+          role: "client",
           status: isExpired ? "expired" : existingUser.status || "active",
           planType: isPromoActive && !hasExplicitActiveVip ? "FREE_PROMO" : existingUser.plan_type || "GOOGLE_TRIAL",
           planLabel: resolvedPlanLabel,
@@ -2963,31 +2022,11 @@ async function loginOrRegisterGoogleUser(rawEmail, rawDisplayName, deviceId, dev
     if (generatedUsername.length < 3) {
       generatedUsername = `user${Math.floor(100 + Math.random() * 900)}`;
     }
-    let chosenUsername = generatedUsername;
-    if (customUsername && customUsername.trim().length >= 3) {
-      const cleanCustom = customUsername.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 20);
-      if (cleanCustom.length >= 3) {
-        try {
-          const { data: userWithSameName } = await client.from("sportstats_users").select("id").eq("username", cleanCustom).maybeSingle();
-          if (!userWithSameName) {
-            chosenUsername = cleanCustom;
-          } else {
-            chosenUsername = `${cleanCustom.slice(0, 16)}${Math.floor(10 + Math.random() * 89)}`;
-          }
-        } catch {
-          chosenUsername = cleanCustom;
-        }
-      }
-    }
-    let chosenPinHash = "GOOGLE_OAUTH";
-    if (customPin && customPin.trim().length >= 4) {
-      chosenPinHash = hashUserPin(customPin.trim());
-    }
     const newUserData = {
-      username: chosenUsername,
+      username: generatedUsername,
       email,
-      display_name: rawDisplayName || chosenUsername,
-      pin_hash: chosenPinHash,
+      display_name: rawDisplayName || generatedUsername,
+      pin_hash: "GOOGLE_OAUTH",
       role: "client",
       status: isPro ? "active" : "expired",
       plan_type: planType,
@@ -3463,274 +2502,6 @@ async function purgeOldPickLedgerRows(maxDays = 35) {
     return 0;
   }
 }
-var PARLAY_KV_FALLBACK_KEY = "__gmetrics_smart_parlays_v3__";
-var SINGLES_KV_FALLBACK_KEY = "__gmetrics_singles_history_v1__";
-function isMissingTableError(err) {
-  if (!err) return false;
-  const code = String(err.code || "");
-  const msg = String(err.message || "");
-  return code === "42P01" || code === "PGRST205" || /does not exist|could not find the table/i.test(msg);
-}
-function getCutoffDateStr(maxDays) {
-  const ts = Date.now() - Math.max(0, maxDays) * 864e5;
-  return new Date(ts - 5 * 36e5).toISOString().slice(0, 10);
-}
-function isNonSeedSlip(s) {
-  return Boolean(
-    s && s.id && !String(s.id).includes("seed") && !s.legs?.some((l) => String(l?.fixtureId || "").startsWith("seed_"))
-  );
-}
-function mapParlayRowToSlip(row) {
-  return {
-    id: String(row.id),
-    date: String(row.bet_date),
-    weekKey: String(row.week_key || getIsoWeekKey(String(row.bet_date))),
-    profile: row.profile,
-    legs: Array.isArray(row.legs) ? row.legs : [],
-    totalOdds: Number(row.total_odds || 1),
-    effectiveOdds: row.effective_odds !== null && row.effective_odds !== void 0 ? Number(row.effective_odds) : Number(row.total_odds || 1),
-    status: row.status || "PENDING",
-    evaluationDate: row.settled_at ? new Date(Number(row.settled_at)).toISOString() : void 0,
-    engineVersion: row.engine_version || void 0,
-    createdAt: Number(row.created_at || Date.now())
-  };
-}
-function mapSlipToParlayRow(s) {
-  const settledAt = s.status !== "PENDING" ? s.evaluationDate ? Date.parse(s.evaluationDate) || Date.now() : Date.now() : null;
-  return {
-    id: s.id,
-    bet_date: s.date,
-    week_key: s.weekKey || getIsoWeekKey(s.date),
-    profile: s.profile,
-    total_odds: Number(s.totalOdds || 1),
-    effective_odds: Number(s.effectiveOdds ?? s.totalOdds ?? 1),
-    legs: s.legs || [],
-    status: s.status || "PENDING",
-    engine_version: s.engineVersion || null,
-    created_at: s.createdAt || Date.now(),
-    settled_at: settledAt
-  };
-}
-function mapSingleRowToItem(row) {
-  return {
-    id: String(row.id),
-    fixtureId: String(row.fixture_id),
-    espnEventId: row.espn_event_id ? String(row.espn_event_id) : void 0,
-    sport: row.sport === "NBA" ? "NBA" : "SOCCER",
-    matchTitle: String(row.match_title),
-    homeTeamName: String(row.home_team || ""),
-    awayTeamName: String(row.away_team || ""),
-    leagueName: String(row.league || ""),
-    matchDate: String(row.bet_date),
-    matchTime: "",
-    weekKey: String(row.week_key || getIsoWeekKey(String(row.bet_date))),
-    marketKey: String(row.market_key),
-    selectionLabel: String(row.selection_label),
-    categoryLabel: String(row.category_label || ""),
-    betType: row.bet_type === "HIGH_VALUE" ? "HIGH_VALUE" : "BANKER",
-    probability: Number(row.probability || 0),
-    fairMinOdd: Number(row.fair_odd || 1.3),
-    estimatedBookieOdd: Number(row.estimated_odd || 1.4),
-    valueEdgePct: Number(row.value_edge_pct || 0),
-    // La base no guarda si la cuota era real; solo HIGH_VALUE la exigió siempre
-    hasRealOdds: row.bet_type === "HIGH_VALUE",
-    recommendedKellyStakePct: row.bet_type === "HIGH_VALUE" ? priceSelection(Number(row.probability || 0), Number(row.estimated_odd)).kellyStakePct : 0,
-    reasoning: "",
-    tacticalFactor: "",
-    status: row.status || "PENDING",
-    actualResult: row.actual_result || void 0,
-    settledAt: row.settled_at ? Number(row.settled_at) : void 0,
-    createdAt: Number(row.created_at || Date.now())
-  };
-}
-async function loadParlayHistory(maxDays = 35) {
-  const client = getSupabaseClient();
-  const cutoff = getCutoffDateStr(maxDays);
-  if (client) {
-    try {
-      const { data, error } = await client.from("gmetrics_parlay_history").select("*").gte("bet_date", cutoff).order("bet_date", { ascending: false }).order("created_at", { ascending: false }).limit(300);
-      if (!error && Array.isArray(data)) {
-        const tableSlips = data.map(mapParlayRowToSlip).filter(isNonSeedSlip);
-        if (tableSlips.length > 0) {
-          return { slips: tableSlips, storageMode: "table" };
-        }
-        const kvOld = await getSupabaseKvCache(PARLAY_KV_FALLBACK_KEY);
-        const kvSlips = (kvOld?.data?.slips || []).filter((s) => isNonSeedSlip(s) && s.date >= cutoff);
-        if (kvSlips.length > 0) {
-          await client.from("gmetrics_parlay_history").upsert(kvSlips.map(mapSlipToParlayRow), { onConflict: "id", ignoreDuplicates: true });
-          return { slips: kvSlips, storageMode: "table" };
-        }
-        return { slips: [], storageMode: "table" };
-      }
-      if (error && !isMissingTableError(error)) {
-        console.warn("[ParlayHistory] query error:", error.message);
-      }
-    } catch (err) {
-      console.warn("[ParlayHistory] load exception:", err);
-    }
-  }
-  const kv = await getSupabaseKvCache(PARLAY_KV_FALLBACK_KEY);
-  const slips = (kv?.data?.slips || []).filter((s) => isNonSeedSlip(s) && s.date >= cutoff).map((s) => ({ ...s, weekKey: s.weekKey || getIsoWeekKey(s.date) }));
-  return { slips, storageMode: "kv_fallback" };
-}
-async function upsertParlayHistory(slips, replacePendingDate) {
-  const cleanSlips = (slips || []).filter(isNonSeedSlip);
-  const client = getSupabaseClient();
-  if (client) {
-    try {
-      if (replacePendingDate) {
-        const { error: delErr } = await client.from("gmetrics_parlay_history").delete().eq("bet_date", replacePendingDate).eq("status", "PENDING");
-        if (delErr && isMissingTableError(delErr)) {
-          throw new Error("MISSING_TABLE");
-        }
-      }
-      if (cleanSlips.length > 0) {
-        const ids = cleanSlips.map((s) => s.id);
-        const { data: existingRows, error: selErr } = await client.from("gmetrics_parlay_history").select("id,status").in("id", ids);
-        if (selErr && isMissingTableError(selErr)) {
-          throw new Error("MISSING_TABLE");
-        }
-        const settledIds = new Set(
-          (existingRows || []).filter((r) => r.status && r.status !== "PENDING").map((r) => String(r.id))
-        );
-        const toWrite = cleanSlips.filter((s) => !(s.status === "PENDING" && settledIds.has(s.id)));
-        if (toWrite.length > 0) {
-          const { error: upErr } = await client.from("gmetrics_parlay_history").upsert(toWrite.map(mapSlipToParlayRow), { onConflict: "id" });
-          if (upErr) {
-            if (isMissingTableError(upErr)) throw new Error("MISSING_TABLE");
-            console.warn("[ParlayHistory] upsert error:", upErr.message);
-            return false;
-          }
-        }
-      }
-      return true;
-    } catch (err) {
-      if (err?.message !== "MISSING_TABLE") {
-        console.warn("[ParlayHistory] upsert exception:", err);
-      }
-    }
-  }
-  const kv = await getSupabaseKvCache(PARLAY_KV_FALLBACK_KEY);
-  let pool = (kv?.data?.slips || []).filter(isNonSeedSlip);
-  if (replacePendingDate) {
-    pool = pool.filter((s) => !(s.date === replacePendingDate && s.status === "PENDING"));
-  }
-  const map = /* @__PURE__ */ new Map();
-  pool.forEach((s) => map.set(s.id, s));
-  cleanSlips.forEach((s) => {
-    const prev = map.get(s.id);
-    if (prev && prev.status !== "PENDING" && s.status === "PENDING") return;
-    map.set(s.id, { ...s, weekKey: s.weekKey || getIsoWeekKey(s.date) });
-  });
-  const merged = Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 200);
-  return setSupabaseKvCache(PARLAY_KV_FALLBACK_KEY, { updatedAt: Date.now(), slips: merged });
-}
-async function loadSinglesHistory(maxDays = 35) {
-  const client = getSupabaseClient();
-  const cutoff = getCutoffDateStr(maxDays);
-  if (client) {
-    try {
-      const { data, error } = await client.from("gmetrics_singles_history").select("*").gte("bet_date", cutoff).order("bet_date", { ascending: false }).order("created_at", { ascending: false }).limit(800);
-      if (!error && Array.isArray(data)) {
-        return { singles: data.map(mapSingleRowToItem), storageMode: "table" };
-      }
-      if (error && !isMissingTableError(error)) {
-        console.warn("[SinglesHistory] query error:", error.message);
-      }
-    } catch (err) {
-      console.warn("[SinglesHistory] load exception:", err);
-    }
-  }
-  const kv = await getSupabaseKvCache(SINGLES_KV_FALLBACK_KEY);
-  const singles = (kv?.data?.singles || []).filter((s) => s && s.matchDate >= cutoff).map((s) => ({ ...s, weekKey: s.weekKey || getIsoWeekKey(s.matchDate) }));
-  return { singles, storageMode: "kv_fallback" };
-}
-async function updateSinglesSettlement(updates) {
-  if (!updates || updates.length === 0) return 0;
-  const client = getSupabaseClient();
-  let updatedCount = 0;
-  if (client) {
-    try {
-      let useFallback = false;
-      for (const u of updates) {
-        const { error } = await client.from("gmetrics_singles_history").update({
-          status: u.status,
-          actual_result: u.actualResult,
-          settled_at: u.settledAt
-        }).eq("id", u.id).eq("status", "PENDING");
-        if (error) {
-          if (isMissingTableError(error)) {
-            useFallback = true;
-            break;
-          }
-        } else {
-          updatedCount++;
-        }
-      }
-      if (!useFallback) return updatedCount;
-    } catch {
-    }
-  }
-  const kv = await getSupabaseKvCache(SINGLES_KV_FALLBACK_KEY);
-  const pool = kv?.data?.singles || [];
-  if (pool.length === 0) return 0;
-  const updMap = new Map(updates.map((u) => [u.id, u]));
-  const next = pool.map((s) => {
-    const u = updMap.get(s.id);
-    if (u && (!s.status || s.status === "PENDING")) {
-      updatedCount++;
-      return { ...s, status: u.status, actualResult: u.actualResult, settledAt: u.settledAt };
-    }
-    return s;
-  });
-  if (updatedCount > 0) {
-    await setSupabaseKvCache(SINGLES_KV_FALLBACK_KEY, { updatedAt: Date.now(), singles: next });
-  }
-  return updatedCount;
-}
-async function purgeOldParlaysAndSingles(maxDays = 35) {
-  const client = getSupabaseClient();
-  const cutoff = getCutoffDateStr(maxDays);
-  let purgedParlays = 0;
-  let purgedSingles = 0;
-  if (client) {
-    try {
-      const pQuery = client.from("gmetrics_parlay_history").delete({ count: "exact" });
-      const pRes = maxDays <= 0 ? await pQuery.gte("created_at", 0) : await pQuery.lt("bet_date", cutoff);
-      if (!pRes.error) purgedParlays = pRes.count || 0;
-    } catch {
-    }
-    try {
-      const sQuery = client.from("gmetrics_singles_history").delete({ count: "exact" });
-      const sRes = maxDays <= 0 ? await sQuery.gte("created_at", 0) : await sQuery.lt("bet_date", cutoff);
-      if (!sRes.error) purgedSingles = sRes.count || 0;
-    } catch {
-    }
-  }
-  try {
-    const kvP = await getSupabaseKvCache(PARLAY_KV_FALLBACK_KEY);
-    if (kvP?.data?.slips) {
-      const kept = maxDays <= 0 ? [] : kvP.data.slips.filter((s) => s.date >= cutoff);
-      if (kept.length !== kvP.data.slips.length) {
-        purgedParlays = Math.max(purgedParlays, kvP.data.slips.length - kept.length);
-        await setSupabaseKvCache(PARLAY_KV_FALLBACK_KEY, { updatedAt: Date.now(), slips: kept });
-      }
-    }
-  } catch {
-  }
-  try {
-    const kvS = await getSupabaseKvCache(SINGLES_KV_FALLBACK_KEY);
-    if (kvS?.data?.singles) {
-      const kept = maxDays <= 0 ? [] : kvS.data.singles.filter((s) => s.matchDate >= cutoff);
-      if (kept.length !== kvS.data.singles.length) {
-        purgedSingles = Math.max(purgedSingles, kvS.data.singles.length - kept.length);
-        await setSupabaseKvCache(SINGLES_KV_FALLBACK_KEY, { updatedAt: Date.now(), singles: kept });
-      }
-    }
-  } catch {
-  }
-  return { purgedParlays, purgedSingles };
-}
 function isMissingColumnError(error) {
   return error?.code === "42703" || error?.code === "PGRST204";
 }
@@ -3928,7 +2699,6 @@ async function purgeOldModelPredictions(retentionDays = 180) {
 }
 
 // src/services/backtesting.ts
-var MODEL_VERSION = "2026-12-27";
 function normalizeProbability01(prob) {
   if (!Number.isFinite(prob)) return 0;
   const scaled = prob > 1 ? prob / 100 : prob;
@@ -4078,16 +2848,16 @@ function buildBacktestReport(predictions) {
     const key = marketGroup(r.market);
     groups.set(key, [...groups.get(key) || [], r]);
   }
-  const markets = Array.from(groups.entries()).map(([market, list2]) => {
-    const summary = calculateBrierScore(list2);
-    const rate = list2.filter((r) => Number(r.actual_result) === 1).length / list2.length;
+  const markets = Array.from(groups.entries()).map(([market, list3]) => {
+    const summary = calculateBrierScore(list3);
+    const rate = list3.filter((r) => Number(r.actual_result) === 1).length / list3.length;
     const baseBrier = rate * (1 - rate);
     return {
       market,
       summary,
-      gap: calibrationGap(list2),
+      gap: calibrationGap(list3),
       skillVsBaseRate: baseBrier > 0 ? Number((1 - summary.brierScore / baseBrier).toFixed(3)) : null,
-      vsClose: compareWithClose(list2)
+      vsClose: compareWithClose(list3)
     };
   }).sort((a, b) => b.summary.sampleSize - a.summary.sampleSize);
   return {
@@ -4110,273 +2880,6 @@ function buildBacktestReport(predictions) {
     calibration,
     markets
   };
-}
-var SESSION_SENT_KEY = "gmetrics_model_predictions_sent_v1";
-var MAX_BATCH_SIZE = 50;
-var FLUSH_DELAY_MS = 1500;
-var sentKeysMemory = /* @__PURE__ */ new Set();
-var pendingQueue = [];
-var flushTimer = null;
-var initializedFromStorage = false;
-function hydrateSentKeys() {
-  if (initializedFromStorage || typeof window === "undefined") return;
-  initializedFromStorage = true;
-  try {
-    const raw = sessionStorage.getItem(SESSION_SENT_KEY);
-    if (!raw) return;
-    const arr = JSON.parse(raw);
-    if (Array.isArray(arr)) {
-      for (const k of arr) {
-        if (typeof k === "string") sentKeysMemory.add(k);
-      }
-    }
-  } catch {
-  }
-}
-function persistSentKeys() {
-  if (typeof window === "undefined") return;
-  try {
-    const recent = Array.from(sentKeysMemory).slice(-1500);
-    sessionStorage.setItem(SESSION_SENT_KEY, JSON.stringify(recent));
-  } catch {
-  }
-}
-async function flushPredictionQueue() {
-  flushTimer = null;
-  if (pendingQueue.length === 0 || typeof window === "undefined") return;
-  const batch = pendingQueue.splice(0, MAX_BATCH_SIZE);
-  try {
-    await fetch("/api/backtesting/predictions", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ predictions: batch })
-    });
-  } catch {
-  }
-}
-function enqueuePrediction(rec) {
-  if (typeof window === "undefined") return;
-  hydrateSentKeys();
-  const dedupeKey = `${rec.match_id}::${rec.market}`;
-  if (sentKeysMemory.has(dedupeKey)) return;
-  sentKeysMemory.add(dedupeKey);
-  persistSentKeys();
-  pendingQueue.push(rec);
-  if (pendingQueue.length >= MAX_BATCH_SIZE) {
-    if (flushTimer) clearTimeout(flushTimer);
-    void flushPredictionQueue();
-  } else if (!flushTimer) {
-    flushTimer = setTimeout(() => {
-      void flushPredictionQueue();
-    }, FLUSH_DELAY_MS);
-  }
-}
-function mapTopPickMarketKey(analysis) {
-  const top = analysis.verdict?.topSafePick;
-  if (!top) return "1X2";
-  const label = String(top.label || "").toLowerCase();
-  if (top.id === "goals_over15") return "over_1.5";
-  if (top.id === "goals_under35") return "under_3.5";
-  if (top.id === "dc_1x") return "dc_1x";
-  if (top.id === "dc_x2") return "dc_x2";
-  if (top.id === "btts_pick") return isBttsNoLabel(label) ? "btts_no" : "btts_yes";
-  if (top.id === "winner_1x2") {
-    return analysis.dixonColes.pHomeWin >= analysis.dixonColes.pAwayWin ? "1X2_HOME" : "1X2_AWAY";
-  }
-  if (top.category === "CORNERS") {
-    const m = label.match(/(\d+(?:\.\d+)?)/);
-    return `corners_${label.includes("menos") ? "under" : "over"}_${m ? m[1] : "8.5"}`;
-  }
-  if (top.category === "CARDS") {
-    const m = label.match(/(\d+(?:\.\d+)?)/);
-    return `cards_${label.includes("menos") ? "under" : "over"}_${m ? m[1] : "3.5"}`;
-  }
-  return String(top.id || top.category || "1X2").toLowerCase();
-}
-function enqueueMarketProbability(matchId, market, probPct, explicitOdd, hasRealOdds = false) {
-  if (!Number.isFinite(probPct) || probPct <= 0) return;
-  const clampedProb = Math.max(1, Math.min(99, probPct));
-  const hasExplicit = Number.isFinite(explicitOdd) && explicitOdd > 1 && explicitOdd <= 100;
-  const computedOdd = hasExplicit ? explicitOdd : Math.min(100, Math.max(1.01, 100 / clampedProb));
-  enqueuePrediction({
-    match_id: matchId,
-    market,
-    predicted_probability: Number((clampedProb / 100).toFixed(4)),
-    odds_at_pick: Number(computedOdd.toFixed(2)),
-    odds_at_close: null,
-    actual_result: null,
-    has_real_odds: Boolean(hasRealOdds && hasExplicit),
-    model_version: MODEL_VERSION
-  });
-}
-function parseRecommendedLineKey(prefix, label) {
-  const clean = String(label || "").toLowerCase();
-  const match = clean.match(/(\d+(?:\.\d+)?)/);
-  if (!match) return null;
-  const dir = clean.includes("menos") || clean.includes("under") ? "under" : "over";
-  return `${prefix}_${dir}_${match[1]}`;
-}
-function isBeforeKickoff(fixture, nowMs = Date.now()) {
-  return fixture.status === "SCHEDULED" && Number(fixture.startTimestamp) > nowMs;
-}
-function recordModelPredictionFromAnalysis(fixture, analysis) {
-  if (typeof window === "undefined") return;
-  if (!fixture || !isBeforeKickoff(fixture)) return;
-  const matchId = String(fixture.espnEventId || fixture.id || "").trim();
-  if (!matchId) return;
-  const mo = analysis.marketOdds;
-  const ext = fixture.externalOdds;
-  const realHomeOdd = typeof ext?.homeOdds === "number" && Number.isFinite(ext.homeOdds) && ext.homeOdds > 1 ? ext.homeOdds : void 0;
-  const realAwayOdd = typeof ext?.awayOdds === "number" && Number.isFinite(ext.awayOdds) && ext.awayOdds > 1 ? ext.awayOdds : void 0;
-  const realDrawOdd = typeof ext?.drawOdds === "number" && Number.isFinite(ext.drawOdds) && ext.drawOdds > 1 ? ext.drawOdds : void 0;
-  if (mo?.valueBetDetected && mo.valueSide) {
-    const sideProb = mo.valueSide === "1" ? analysis.dixonColes.pHomeWin : mo.valueSide === "2" ? analysis.dixonColes.pAwayWin : analysis.dixonColes.pDraw;
-    const realSideOdd = mo.valueSide === "1" ? realHomeOdd : mo.valueSide === "2" ? realAwayOdd : realDrawOdd;
-    const sideOdd = realSideOdd ?? (mo.valueSide === "1" ? mo.bookmakerHomeOdds : mo.valueSide === "2" ? mo.bookmakerAwayOdds : mo.bookmakerDrawOdds);
-    const market = mo.valueSide === "1" ? "1X2_HOME" : mo.valueSide === "2" ? "1X2_AWAY" : "1X2_DRAW";
-    if (Number.isFinite(sideOdd) && sideOdd > 1 && Number.isFinite(sideProb)) {
-      enqueueMarketProbability(matchId, market, sideProb, sideOdd, Boolean(realSideOdd));
-    }
-  }
-  const top = analysis.verdict?.topSafePick;
-  if (top && Number.isFinite(top.probability) && Number.isFinite(top.fairOdd) && top.fairOdd > 1) {
-    const mappedTopKey = mapTopPickMarketKey(analysis);
-    if (mappedTopKey !== "half_2h_goal" && mappedTopKey !== "shots_on_target") {
-      enqueueMarketProbability(matchId, mappedTopKey, top.probability, top.fairOdd, false);
-    }
-  }
-  const dc = analysis.dixonColes;
-  if (dc) {
-    if (dc.pHomeWin >= dc.pDraw && dc.pHomeWin >= dc.pAwayWin) {
-      enqueueMarketProbability(
-        matchId,
-        "1X2_HOME",
-        dc.pHomeWin,
-        realHomeOdd ?? mo?.bookmakerHomeOdds ?? dc.fairOddsHome,
-        Boolean(realHomeOdd)
-      );
-    } else if (dc.pAwayWin >= dc.pDraw) {
-      enqueueMarketProbability(
-        matchId,
-        "1X2_AWAY",
-        dc.pAwayWin,
-        realAwayOdd ?? mo?.bookmakerAwayOdds ?? dc.fairOddsAway,
-        Boolean(realAwayOdd)
-      );
-    } else {
-      enqueueMarketProbability(
-        matchId,
-        "1X2_DRAW",
-        dc.pDraw,
-        realDrawOdd ?? mo?.bookmakerDrawOdds ?? dc.fairOddsDraw,
-        Boolean(realDrawOdd)
-      );
-    }
-  }
-  const gm = analysis.goalsMarket;
-  if (gm) {
-    enqueueMarketProbability(matchId, "over_1.5", gm.over15);
-    enqueueMarketProbability(matchId, "over_2.5", gm.over25);
-    enqueueMarketProbability(matchId, "under_3.5", gm.under35);
-    if (gm.bttsYes >= gm.bttsNo) {
-      enqueueMarketProbability(matchId, "btts_yes", gm.bttsYes);
-    } else {
-      enqueueMarketProbability(matchId, "btts_no", gm.bttsNo);
-    }
-    if (gm.doubleChance1X >= gm.doubleChanceX2) {
-      enqueueMarketProbability(matchId, "dc_1x", gm.doubleChance1X);
-    } else {
-      enqueueMarketProbability(matchId, "dc_x2", gm.doubleChanceX2);
-    }
-  }
-  const cm = analysis.cornersMarket;
-  if (cm && Number.isFinite(cm.recommendedProb)) {
-    const cornersKey = parseRecommendedLineKey("corners", cm.recommendedLine);
-    if (cornersKey) {
-      enqueueMarketProbability(matchId, cornersKey, cm.recommendedProb, cm.recommendedOdd);
-    }
-  }
-  const rc = analysis.refereeCards;
-  if (rc && Number.isFinite(rc.recommendedCardProb)) {
-    const cardsKey = parseRecommendedLineKey("cards", rc.recommendedCardPick);
-    if (cardsKey) {
-      enqueueMarketProbability(matchId, cardsKey, rc.recommendedCardProb, rc.recommendedCardOdd);
-    }
-  }
-}
-function recordNBAModelPredictionFromAnalysis(fixture, analysis) {
-  if (typeof window === "undefined") return;
-  if (!fixture || !isBeforeKickoff(fixture)) return;
-  const matchId = String(fixture.espnEventId || fixture.id || "").trim();
-  if (!matchId) return;
-  const mo = analysis.marketOdds;
-  const realHomeMl = fixture.externalOdds?.homeMoneyline || fixture.currentOdds?.homeMoneyline;
-  const realAwayMl = fixture.externalOdds?.awayMoneyline || fixture.currentOdds?.awayMoneyline;
-  const hasRealHomeMl = typeof realHomeMl === "number" && Number.isFinite(realHomeMl) && realHomeMl > 1.02;
-  const hasRealAwayMl = typeof realAwayMl === "number" && Number.isFinite(realAwayMl) && realAwayMl > 1.02;
-  if (Number.isFinite(analysis.pHomeWin) && Number.isFinite(analysis.pAwayWin)) {
-    if (analysis.pHomeWin >= analysis.pAwayWin) {
-      enqueueMarketProbability(
-        matchId,
-        "nba_ml_home",
-        analysis.pHomeWin,
-        hasRealHomeMl ? realHomeMl : mo?.bookmakerHomeOdds || mo?.fairHomeOdds,
-        hasRealHomeMl
-      );
-    } else {
-      enqueueMarketProbability(
-        matchId,
-        "nba_ml_away",
-        analysis.pAwayWin,
-        hasRealAwayMl ? realAwayMl : mo?.bookmakerAwayOdds || mo?.fairAwayOdds,
-        hasRealAwayMl
-      );
-    }
-  }
-  const rawRealTotal = fixture.externalOdds?.totalPoint ?? fixture.currentOdds?.total ?? parseMarketLine(fixture.consensusOdds?.total);
-  const hasRealBookieTotal = typeof rawRealTotal === "number" && Number.isFinite(rawRealTotal) && rawRealTotal > 50;
-  const realOverOdd = fixture.externalOdds?.overOdds || fixture.currentOdds?.overOdds;
-  const realUnderOdd = fixture.externalOdds?.underOdds || fixture.currentOdds?.underOdds;
-  const hasRealOverOdd = typeof realOverOdd === "number" && Number.isFinite(realOverOdd) && realOverOdd > 1.05;
-  const hasRealUnderOdd = typeof realUnderOdd === "number" && Number.isFinite(realUnderOdd) && realUnderOdd > 1.05;
-  const totalLine = hasRealBookieTotal ? rawRealTotal : analysis.fairTotalLine;
-  const projectedTotal = analysis.preMatchTotalPoints ?? analysis.projectedTotalPoints;
-  if (Number.isFinite(totalLine) && totalLine > 50 && Number.isFinite(projectedTotal)) {
-    const lineLabel = Number(totalLine.toFixed(1));
-    const isFiba = Boolean(fixture.league?.id && fixture.league.id !== "nba");
-    const sigma = isFiba ? 11.5 : 13.5;
-    let overProbForLine;
-    if (hasRealBookieTotal) {
-      const z = (projectedTotal - totalLine) / sigma;
-      const rawOver = 100 / (1 + Math.exp(-Math.max(-10, Math.min(10, z))));
-      overProbForLine = Number((rawOver * 0.72 + 50 * 0.28).toFixed(1));
-    } else {
-      const z = (projectedTotal - totalLine) / sigma;
-      const rawOver = 100 / (1 + Math.exp(-Math.max(-10, Math.min(10, z))));
-      overProbForLine = Number((rawOver * 0.8 + 50 * 0.2).toFixed(1));
-    }
-    const underProbForLine = Number((100 - overProbForLine).toFixed(1));
-    if (Number.isFinite(overProbForLine) && Number.isFinite(underProbForLine)) {
-      if (overProbForLine >= underProbForLine) {
-        enqueueMarketProbability(
-          matchId,
-          `nba_over_${lineLabel}`,
-          overProbForLine,
-          hasRealBookieTotal && hasRealOverOdd ? realOverOdd : void 0,
-          Boolean(hasRealBookieTotal && hasRealOverOdd)
-        );
-      } else {
-        enqueueMarketProbability(
-          matchId,
-          `nba_under_${lineLabel}`,
-          underProbForLine,
-          hasRealBookieTotal && hasRealUnderOdd ? realUnderOdd : void 0,
-          Boolean(hasRealBookieTotal && hasRealUnderOdd)
-        );
-      }
-    }
-  }
 }
 function evaluateModelPredictionOutcome(market, match) {
   if (!match || !Number.isFinite(match.homeScore) || !Number.isFinite(match.awayScore)) {
@@ -5384,4067 +3887,11 @@ function computeLedgerMarketStats(rows, minSample = 30) {
   return stats.sort((x, y) => y.n - x.n);
 }
 
-// src/services/nbaRostersData.ts
-var NBA_30_TEAMS_ROSTERS = {
-  // 1. Atlanta Hawks
-  hawks: {
-    coach: "Quin Snyder",
-    starters: [
-      { id: "atl1", name: "Trae Young", number: 11, position: "PG", ppg: 26.4, apg: 10.8, rpg: 3, threePm: 3.2 },
-      { id: "atl2", name: "Dyson Daniels", number: 5, position: "SG", ppg: 14.1, apg: 3.5, rpg: 4.8, threePm: 1.3 },
-      { id: "atl3", name: "Zaccharie Risacher", number: 10, position: "SF", ppg: 12, apg: 1.4, rpg: 3.8, threePm: 1.6 },
-      { id: "atl4", name: "Jalen Johnson", number: 1, position: "PF", ppg: 19.2, apg: 5.4, rpg: 10.2, threePm: 1.4 },
-      { id: "atl5", name: "Clint Capela", number: 15, position: "C", ppg: 10.8, apg: 1.2, rpg: 9.8, threePm: 0 }
-    ],
-    bench: [
-      { id: "atl6", name: "Bogdan Bogdanovic", number: 13, position: "SG", ppg: 15.6, apg: 3.1, rpg: 3.4, threePm: 2.9 },
-      { id: "atl7", name: "De'Andre Hunter", number: 12, position: "SF", ppg: 16.4, apg: 1.8, rpg: 4.2, threePm: 2.1 },
-      { id: "atl8", name: "Onyeka Okongwu", number: 17, position: "C", ppg: 11.2, apg: 1.6, rpg: 7.2, threePm: 0.5 }
-    ]
-  },
-  // 2. Boston Celtics
-  celtics: {
-    coach: "Joe Mazzulla",
-    starters: [
-      { id: "bos1", name: "Jrue Holiday", number: 4, position: "PG", ppg: 12.8, apg: 4.8, rpg: 5.4, threePm: 2 },
-      { id: "bos2", name: "Derrick White", number: 9, position: "SG", ppg: 16.4, apg: 5.1, rpg: 4.2, threePm: 3.1 },
-      { id: "bos3", name: "Jaylen Brown", number: 7, position: "SF", ppg: 23.8, apg: 3.8, rpg: 5.8, threePm: 2.4 },
-      { id: "bos4", name: "Jayson Tatum", number: 0, position: "PF", ppg: 28.2, apg: 5.4, rpg: 8.6, threePm: 3.5 },
-      { id: "bos5", name: "Kristaps Porzingis", number: 8, position: "C", ppg: 19.8, apg: 2, rpg: 7, threePm: 2.1 }
-    ],
-    bench: [
-      { id: "bos6", name: "Al Horford", number: 42, position: "C", ppg: 8.6, apg: 2.6, rpg: 6.4, threePm: 1.5 },
-      { id: "bos7", name: "Payton Pritchard", number: 11, position: "PG", ppg: 14.5, apg: 3.4, rpg: 3.2, threePm: 3.3 },
-      { id: "bos8", name: "Sam Hauser", number: 30, position: "SF", ppg: 9, apg: 1, rpg: 3.5, threePm: 2.5 }
-    ]
-  },
-  // 3. Brooklyn Nets
-  nets: {
-    coach: "Jordi Fernandez",
-    starters: [
-      { id: "bkn1", name: "Dennis Schroder", number: 17, position: "PG", ppg: 18.2, apg: 6.6, rpg: 3, threePm: 2.4 },
-      { id: "bkn2", name: "Cam Thomas", number: 24, position: "SG", ppg: 24.6, apg: 3.2, rpg: 3.5, threePm: 2.8 },
-      { id: "bkn3", name: "Cameron Johnson", number: 2, position: "SF", ppg: 17.5, apg: 2.8, rpg: 4.4, threePm: 2.7 },
-      { id: "bkn4", name: "Dorian Finney-Smith", number: 28, position: "PF", ppg: 10.4, apg: 1.8, rpg: 4.8, threePm: 1.9 },
-      { id: "bkn5", name: "Nicolas Claxton", number: 33, position: "C", ppg: 9.8, apg: 2.3, rpg: 8.2, threePm: 0 }
-    ],
-    bench: [
-      { id: "bkn6", name: "Ben Simmons", number: 10, position: "PG", ppg: 6.2, apg: 6.8, rpg: 6, threePm: 0 },
-      { id: "bkn7", name: "Jalen Wilson", number: 9, position: "SF", ppg: 9.6, apg: 1.8, rpg: 3.4, threePm: 1.6 },
-      { id: "bkn8", name: "Day'Ron Sharpe", number: 20, position: "C", ppg: 7.2, apg: 1.4, rpg: 6.6, threePm: 0 }
-    ]
-  },
-  // 4. Charlotte Hornets
-  hornets: {
-    coach: "Charles Lee",
-    starters: [
-      { id: "cha1", name: "LaMelo Ball", number: 1, position: "PG", ppg: 29.8, apg: 7.2, rpg: 5.1, threePm: 4.6 },
-      { id: "cha2", name: "Brandon Miller", number: 24, position: "SG", ppg: 19.4, apg: 3.8, rpg: 4.8, threePm: 2.9 },
-      { id: "cha3", name: "Josh Green", number: 10, position: "SF", ppg: 9.2, apg: 1.8, rpg: 2.8, threePm: 1.4 },
-      { id: "cha4", name: "Miles Bridges", number: 0, position: "PF", ppg: 16.5, apg: 3.2, rpg: 7.2, threePm: 1.8 },
-      { id: "cha5", name: "Nick Richards", number: 4, position: "C", ppg: 11, apg: 1.5, rpg: 10, threePm: 0 }
-    ],
-    bench: [
-      { id: "cha6", name: "Tre Mann", number: 23, position: "PG", ppg: 14.8, apg: 3.2, rpg: 3.1, threePm: 2.2 },
-      { id: "cha7", name: "Grant Williams", number: 2, position: "PF", ppg: 10.4, apg: 2.3, rpg: 5.1, threePm: 1.6 },
-      { id: "cha8", name: "Cody Martin", number: 11, position: "SG", ppg: 7.5, apg: 2.1, rpg: 4.2, threePm: 0.9 }
-    ]
-  },
-  // 5. Chicago Bulls
-  bulls: {
-    coach: "Billy Donovan",
-    starters: [
-      { id: "chi1", name: "Josh Giddey", number: 3, position: "PG", ppg: 13.5, apg: 6.8, rpg: 6.4, threePm: 1.3 },
-      { id: "chi2", name: "Coby White", number: 0, position: "SG", ppg: 19.2, apg: 4.8, rpg: 3.6, threePm: 3 },
-      { id: "chi3", name: "Zach LaVine", number: 8, position: "SF", ppg: 22.4, apg: 4.2, rpg: 4.8, threePm: 2.8 },
-      { id: "chi4", name: "Patrick Williams", number: 44, position: "PF", ppg: 10.2, apg: 2.1, rpg: 4.4, threePm: 1.5 },
-      { id: "chi5", name: "Nikola Vucevic", number: 9, position: "C", ppg: 20.8, apg: 3.2, rpg: 9.8, threePm: 1.9 }
-    ],
-    bench: [
-      { id: "chi6", name: "Ayo Dosunmu", number: 12, position: "SG", ppg: 12, apg: 4.2, rpg: 3.5, threePm: 1.4 },
-      { id: "chi7", name: "Lonzo Ball", number: 2, position: "PG", ppg: 6.8, apg: 4.2, rpg: 3, threePm: 1.5 },
-      { id: "chi8", name: "Jalen Smith", number: 25, position: "PF", ppg: 10.1, apg: 1.1, rpg: 5.6, threePm: 1.2 }
-    ]
-  },
-  // 6. Cleveland Cavaliers
-  cavaliers: {
-    coach: "Kenny Atkinson",
-    starters: [
-      { id: "cle1", name: "Darius Garland", number: 10, position: "PG", ppg: 20.5, apg: 6.8, rpg: 2.8, threePm: 2.6 },
-      { id: "cle2", name: "Donovan Mitchell", number: 45, position: "SG", ppg: 24.2, apg: 4.2, rpg: 4.5, threePm: 3.4 },
-      { id: "cle3", name: "Max Strus", number: 1, position: "SF", ppg: 12.2, apg: 3.8, rpg: 4.6, threePm: 2.4 },
-      { id: "cle4", name: "Evan Mobley", number: 4, position: "PF", ppg: 18.4, apg: 2.8, rpg: 8.8, threePm: 0.9 },
-      { id: "cle5", name: "Jarrett Allen", number: 31, position: "C", ppg: 14.5, apg: 1.9, rpg: 11.2, threePm: 0 }
-    ],
-    bench: [
-      { id: "cle6", name: "Caris LeVert", number: 3, position: "SG", ppg: 11.8, apg: 4.1, rpg: 3, threePm: 1.5 },
-      { id: "cle7", name: "Georges Niang", number: 20, position: "PF", ppg: 8.4, apg: 1.2, rpg: 3.2, threePm: 1.7 },
-      { id: "cle8", name: "Ty Jerome", number: 2, position: "PG", ppg: 9.8, apg: 3.2, rpg: 2, threePm: 1.4 }
-    ]
-  },
-  // 7. Dallas Mavericks
-  mavericks: {
-    coach: "Jason Kidd",
-    starters: [
-      { id: "dal1", name: "Luka Doncic", number: 77, position: "PG", ppg: 28.8, apg: 8.2, rpg: 8.4, threePm: 3.4 },
-      { id: "dal2", name: "Kyrie Irving", number: 11, position: "SG", ppg: 24.5, apg: 5.2, rpg: 4.6, threePm: 3 },
-      { id: "dal3", name: "Klay Thompson", number: 31, position: "SF", ppg: 14.2, apg: 1.9, rpg: 3.5, threePm: 3.1 },
-      { id: "dal4", name: "P.J. Washington", number: 25, position: "PF", ppg: 11.8, apg: 1.8, rpg: 7.2, threePm: 1.5 },
-      { id: "dal5", name: "Dereck Lively II", number: 2, position: "C", ppg: 9.2, apg: 2.4, rpg: 8, threePm: 0 }
-    ],
-    bench: [
-      { id: "dal6", name: "Daniel Gafford", number: 21, position: "C", ppg: 11.5, apg: 1.4, rpg: 6.8, threePm: 0 },
-      { id: "dal7", name: "Spencer Dinwiddie", number: 26, position: "PG", ppg: 7.8, apg: 3.2, rpg: 2.2, threePm: 1.2 },
-      { id: "dal8", name: "Naji Marshall", number: 13, position: "SF", ppg: 9.4, apg: 2.6, rpg: 3.8, threePm: 0.8 }
-    ]
-  },
-  // 8. Denver Nuggets
-  nuggets: {
-    coach: "Michael Malone",
-    starters: [
-      { id: "den1", name: "Jamal Murray", number: 27, position: "PG", ppg: 20.8, apg: 6.2, rpg: 4, threePm: 2.4 },
-      { id: "den2", name: "Christian Braun", number: 0, position: "SG", ppg: 15.4, apg: 2.2, rpg: 5.2, threePm: 1.5 },
-      { id: "den3", name: "Michael Porter Jr.", number: 1, position: "SF", ppg: 18.6, apg: 2.6, rpg: 7.4, threePm: 2.9 },
-      { id: "den4", name: "Aaron Gordon", number: 50, position: "PF", ppg: 14.8, apg: 3.2, rpg: 6.8, threePm: 1 },
-      { id: "den5", name: "Nikola Jokic", number: 15, position: "C", ppg: 29.5, apg: 11.2, rpg: 13.4, threePm: 2.1 }
-    ],
-    bench: [
-      { id: "den6", name: "Russell Westbrook", number: 4, position: "PG", ppg: 11.2, apg: 5.8, rpg: 4.2, threePm: 0.9 },
-      { id: "den7", name: "Peyton Watson", number: 8, position: "SF", ppg: 8.6, apg: 1.4, rpg: 3.4, threePm: 0.9 },
-      { id: "den8", name: "Julian Strawther", number: 3, position: "SG", ppg: 8.9, apg: 1.1, rpg: 2.2, threePm: 1.4 }
-    ]
-  },
-  // 9. Detroit Pistons
-  pistons: {
-    coach: "J.B. Bickerstaff",
-    starters: [
-      { id: "det1", name: "Cade Cunningham", number: 2, position: "PG", ppg: 23.4, apg: 8.8, rpg: 7.2, threePm: 1.9 },
-      { id: "det2", name: "Jaden Ivey", number: 23, position: "SG", ppg: 18.5, apg: 4, rpg: 4.5, threePm: 2.1 },
-      { id: "det3", name: "Tim Hardaway Jr.", number: 5, position: "SF", ppg: 12, apg: 1.8, rpg: 2.5, threePm: 2.2 },
-      { id: "det4", name: "Tobias Harris", number: 12, position: "PF", ppg: 13.8, apg: 2.4, rpg: 7.1, threePm: 1.4 },
-      { id: "det5", name: "Jalen Duren", number: 0, position: "C", ppg: 9.2, apg: 2.6, rpg: 9.8, threePm: 0 }
-    ],
-    bench: [
-      { id: "det6", name: "Malik Beasley", number: 8, position: "SG", ppg: 14.5, apg: 1.8, rpg: 3.2, threePm: 3.2 },
-      { id: "det7", name: "Isaiah Stewart", number: 28, position: "C", ppg: 6.2, apg: 1.4, rpg: 5.8, threePm: 0.6 },
-      { id: "det8", name: "Simone Fontecchio", number: 19, position: "SF", ppg: 8.4, apg: 1.2, rpg: 3.4, threePm: 1.6 }
-    ]
-  },
-  // 10. Golden State Warriors
-  warriors: {
-    coach: "Steve Kerr",
-    starters: [
-      { id: "gsw1", name: "Stephen Curry", number: 30, position: "PG", ppg: 23, apg: 6.5, rpg: 5.2, threePm: 4.2 },
-      { id: "gsw2", name: "Brandin Podziemski", number: 2, position: "SG", ppg: 10.5, apg: 3.8, rpg: 4.6, threePm: 1.4 },
-      { id: "gsw3", name: "Andrew Wiggins", number: 22, position: "SF", ppg: 17.2, apg: 2.4, rpg: 4.5, threePm: 2.2 },
-      { id: "gsw4", name: "Jonathan Kuminga", number: 0, position: "PF", ppg: 16.5, apg: 2.1, rpg: 5, threePm: 1.1 },
-      { id: "gsw5", name: "Draymond Green", number: 23, position: "C", ppg: 8.8, apg: 5.8, rpg: 5.6, threePm: 1.4 }
-    ],
-    bench: [
-      { id: "gsw6", name: "Buddy Hield", number: 7, position: "SG", ppg: 15.8, apg: 1.8, rpg: 3.8, threePm: 3.4 },
-      { id: "gsw7", name: "Moses Moody", number: 4, position: "SG", ppg: 9.2, apg: 1.2, rpg: 2.4, threePm: 1.5 },
-      { id: "gsw8", name: "Kevon Looney", number: 5, position: "C", ppg: 5.6, apg: 1.8, rpg: 7.8, threePm: 0 }
-    ]
-  },
-  // 11. Houston Rockets
-  rockets: {
-    coach: "Ime Udoka",
-    starters: [
-      { id: "hou1", name: "Fred VanVleet", number: 5, position: "PG", ppg: 14.8, apg: 6.2, rpg: 4, threePm: 2.4 },
-      { id: "hou2", name: "Jalen Green", number: 4, position: "SG", ppg: 19.8, apg: 2.8, rpg: 5, threePm: 2.8 },
-      { id: "hou3", name: "Dillon Brooks", number: 9, position: "SF", ppg: 12.5, apg: 1.6, rpg: 3.8, threePm: 1.8 },
-      { id: "hou4", name: "Jabari Smith Jr.", number: 10, position: "PF", ppg: 12, apg: 1.2, rpg: 7, threePm: 1.6 },
-      { id: "hou5", name: "Alperen Sengun", number: 28, position: "C", ppg: 19, apg: 5, rpg: 10.8, threePm: 0.3 }
-    ],
-    bench: [
-      { id: "hou6", name: "Amen Thompson", number: 1, position: "SF", ppg: 12.4, apg: 2.2, rpg: 6.8, threePm: 0.2 },
-      { id: "hou7", name: "Tari Eason", number: 17, position: "PF", ppg: 11.8, apg: 1.2, rpg: 6.2, threePm: 1.1 },
-      { id: "hou8", name: "Reed Sheppard", number: 15, position: "PG", ppg: 4.8, apg: 1.8, rpg: 1.5, threePm: 0.8 }
-    ]
-  },
-  // 12. Indiana Pacers
-  pacers: {
-    coach: "Rick Carlisle",
-    starters: [
-      { id: "ind1", name: "Tyrese Haliburton", number: 0, position: "PG", ppg: 17.5, apg: 8.8, rpg: 3.8, threePm: 2.5 },
-      { id: "ind2", name: "Andrew Nembhard", number: 2, position: "SG", ppg: 10.2, apg: 5, rpg: 2.2, threePm: 1 },
-      { id: "ind3", name: "Aaron Nesmith", number: 23, position: "SF", ppg: 11.4, apg: 1.5, rpg: 4, threePm: 1.8 },
-      { id: "ind4", name: "Pascal Siakam", number: 43, position: "PF", ppg: 20.6, apg: 4.2, rpg: 6.8, threePm: 1.4 },
-      { id: "ind5", name: "Myles Turner", number: 33, position: "C", ppg: 17.2, apg: 1.6, rpg: 7.2, threePm: 2.1 }
-    ],
-    bench: [
-      { id: "ind6", name: "Bennedict Mathurin", number: 0, position: "SG", ppg: 18.8, apg: 2, rpg: 6.4, threePm: 1.6 },
-      { id: "ind7", name: "Obi Toppin", number: 1, position: "PF", ppg: 10.2, apg: 1.8, rpg: 4, threePm: 1.4 },
-      { id: "ind8", name: "T.J. McConnell", number: 9, position: "PG", ppg: 9.8, apg: 4.6, rpg: 2.6, threePm: 0.3 }
-    ]
-  },
-  // 13. LA Clippers
-  clippers: {
-    coach: "Tyronn Lue",
-    starters: [
-      { id: "lac1", name: "James Harden", number: 1, position: "PG", ppg: 20.8, apg: 8.6, rpg: 7.2, threePm: 2.6 },
-      { id: "lac2", name: "Norman Powell", number: 24, position: "SG", ppg: 23.5, apg: 2.4, rpg: 3.4, threePm: 3.4 },
-      { id: "lac3", name: "Terance Mann", number: 14, position: "SF", ppg: 6.8, apg: 1.8, rpg: 3.8, threePm: 0.8 },
-      { id: "lac4", name: "Derrick Jones Jr.", number: 55, position: "PF", ppg: 10.4, apg: 1, rpg: 3.5, threePm: 1.2 },
-      { id: "lac5", name: "Ivica Zubac", number: 40, position: "C", ppg: 15.2, apg: 2.6, rpg: 12.4, threePm: 0 }
-    ],
-    bench: [
-      { id: "lac6", name: "Kawhi Leonard", number: 2, position: "SF", ppg: 23.7, apg: 3.6, rpg: 6.1, threePm: 2.1 },
-      { id: "lac7", name: "Kevin Porter Jr.", number: 7, position: "SG", ppg: 8.8, apg: 3.1, rpg: 3.2, threePm: 0.9 },
-      { id: "lac8", name: "Nicolas Batum", number: 33, position: "PF", ppg: 5.6, apg: 1.8, rpg: 3, threePm: 1.2 }
-    ]
-  },
-  // 14. Los Angeles Lakers
-  lakers: {
-    coach: "JJ Redick",
-    starters: [
-      { id: "lal1", name: "D'Angelo Russell", number: 1, position: "PG", ppg: 13.8, apg: 5.2, rpg: 2.6, threePm: 2.2 },
-      { id: "lal2", name: "Austin Reaves", number: 15, position: "SG", ppg: 17.6, apg: 5.4, rpg: 3.8, threePm: 2.4 },
-      { id: "lal3", name: "LeBron James", number: 23, position: "SF", ppg: 23.2, apg: 9.1, rpg: 8, threePm: 2.2 },
-      { id: "lal4", name: "Rui Hachimura", number: 28, position: "PF", ppg: 12.8, apg: 1.6, rpg: 6.1, threePm: 1.6 },
-      { id: "lal5", name: "Anthony Davis", number: 3, position: "C", ppg: 28.5, apg: 3.4, rpg: 11.4, threePm: 0.5 }
-    ],
-    bench: [
-      { id: "lal6", name: "Dalton Knecht", number: 4, position: "SG", ppg: 11.4, apg: 1.2, rpg: 2.8, threePm: 2.3 },
-      { id: "lal7", name: "Gabe Vincent", number: 7, position: "PG", ppg: 4.8, apg: 1.4, rpg: 1.2, threePm: 1 },
-      { id: "lal8", name: "Jaxson Hayes", number: 11, position: "C", ppg: 6.4, apg: 0.8, rpg: 4.6, threePm: 0 }
-    ]
-  },
-  // 15. Memphis Grizzlies
-  grizzlies: {
-    coach: "Taylor Jenkins",
-    starters: [
-      { id: "mem1", name: "Ja Morant", number: 12, position: "PG", ppg: 20.6, apg: 9.1, rpg: 5, threePm: 1.6 },
-      { id: "mem2", name: "Desmond Bane", number: 22, position: "SG", ppg: 18.8, apg: 4.2, rpg: 5.6, threePm: 2.8 },
-      { id: "mem3", name: "Marcus Smart", number: 36, position: "SF", ppg: 9.8, apg: 3.8, rpg: 2.5, threePm: 1.5 },
-      { id: "mem4", name: "Jaren Jackson Jr.", number: 13, position: "PF", ppg: 23.2, apg: 1.8, rpg: 5.8, threePm: 2 },
-      { id: "mem5", name: "Zach Edey", number: 14, position: "C", ppg: 11.2, apg: 0.8, rpg: 8.2, threePm: 0.6 }
-    ],
-    bench: [
-      { id: "mem6", name: "Santi Aldama", number: 7, position: "PF", ppg: 12.5, apg: 3.2, rpg: 7.4, threePm: 1.8 },
-      { id: "mem7", name: "Scotty Pippen Jr.", number: 1, position: "PG", ppg: 11.8, apg: 5.6, rpg: 3.8, threePm: 1.2 },
-      { id: "mem8", name: "Luke Kennard", number: 10, position: "SG", ppg: 8.6, apg: 3.2, rpg: 2.2, threePm: 1.9 }
-    ]
-  },
-  // 16. Miami Heat
-  heat: {
-    coach: "Erik Spoelstra",
-    starters: [
-      { id: "mia1", name: "Terry Rozier", number: 2, position: "PG", ppg: 14.2, apg: 3.8, rpg: 3.6, threePm: 2.1 },
-      { id: "mia2", name: "Tyler Herro", number: 14, position: "SG", ppg: 24.2, apg: 5.2, rpg: 5, threePm: 3.6 },
-      { id: "mia3", name: "Jimmy Butler", number: 22, position: "SF", ppg: 18, apg: 5, rpg: 5.4, threePm: 0.6 },
-      { id: "mia4", name: "Nikola Jovic", number: 5, position: "PF", ppg: 9.8, apg: 2.8, rpg: 4.8, threePm: 1.4 },
-      { id: "mia5", name: "Bam Adebayo", number: 13, position: "C", ppg: 16.4, apg: 4.4, rpg: 9.8, threePm: 1 }
-    ],
-    bench: [
-      { id: "mia6", name: "Jaime Jaquez Jr.", number: 11, position: "SF", ppg: 10.2, apg: 2.6, rpg: 6.2, threePm: 0.8 },
-      { id: "mia7", name: "Duncan Robinson", number: 55, position: "SG", ppg: 10.8, apg: 2.2, rpg: 2.4, threePm: 2.6 },
-      { id: "mia8", name: "Haywood Highsmith", number: 24, position: "PF", ppg: 7.2, apg: 1.4, rpg: 3.6, threePm: 1.2 }
-    ]
-  },
-  // 17. Milwaukee Bucks
-  bucks: {
-    coach: "Doc Rivers",
-    starters: [
-      { id: "mil1", name: "Damian Lillard", number: 0, position: "PG", ppg: 25.4, apg: 6.8, rpg: 4.4, threePm: 3.2 },
-      { id: "mil2", name: "Gary Trent Jr.", number: 5, position: "SG", ppg: 9.8, apg: 1.2, rpg: 1.8, threePm: 1.8 },
-      { id: "mil3", name: "Taurean Prince", number: 12, position: "SF", ppg: 8.5, apg: 1.8, rpg: 4.8, threePm: 1.6 },
-      { id: "mil4", name: "Giannis Antetokounmpo", number: 34, position: "PF", ppg: 32.4, apg: 6.2, rpg: 12, threePm: 0.2 },
-      { id: "mil5", name: "Brook Lopez", number: 11, position: "C", ppg: 12.8, apg: 1.8, rpg: 5.2, threePm: 2 }
-    ],
-    bench: [
-      { id: "mil6", name: "Bobby Portis", number: 9, position: "PF", ppg: 13.6, apg: 1.2, rpg: 8, threePm: 1.1 },
-      { id: "mil7", name: "Khris Middleton", number: 22, position: "SF", ppg: 15.1, apg: 5.3, rpg: 4.7, threePm: 1.7 },
-      { id: "mil8", name: "Pat Connaughton", number: 24, position: "SG", ppg: 5.8, apg: 1.8, rpg: 3, threePm: 1.2 }
-    ]
-  },
-  // 18. Minnesota Timberwolves
-  timberwolves: {
-    coach: "Chris Finch",
-    starters: [
-      { id: "min1", name: "Mike Conley", number: 10, position: "PG", ppg: 8.8, apg: 4.8, rpg: 3, threePm: 1.8 },
-      { id: "min2", name: "Anthony Edwards", number: 5, position: "SG", ppg: 28.1, apg: 3.8, rpg: 5.4, threePm: 4.6 },
-      { id: "min3", name: "Jaden McDaniels", number: 3, position: "SF", ppg: 10.4, apg: 1.6, rpg: 3.6, threePm: 1.2 },
-      { id: "min4", name: "Julius Randle", number: 30, position: "PF", ppg: 21.6, apg: 4.4, rpg: 6.8, threePm: 1.8 },
-      { id: "min5", name: "Rudy Gobert", number: 27, position: "C", ppg: 11, apg: 1.8, rpg: 11.2, threePm: 0 }
-    ],
-    bench: [
-      { id: "min6", name: "Naz Reid", number: 11, position: "C", ppg: 14.8, apg: 1.8, rpg: 5.6, threePm: 2.3 },
-      { id: "min7", name: "Donte DiVincenzo", number: 0, position: "SG", ppg: 10.2, apg: 3.4, rpg: 3.2, threePm: 2.2 },
-      { id: "min8", name: "Nickeil Alexander-Walker", number: 9, position: "SG", ppg: 9.6, apg: 2.6, rpg: 2.8, threePm: 1.9 }
-    ]
-  },
-  // 19. New Orleans Pelicans
-  pelicans: {
-    coach: "Willie Green",
-    starters: [
-      { id: "nop1", name: "Dejounte Murray", number: 5, position: "PG", ppg: 18.4, apg: 6.8, rpg: 5.6, threePm: 1.8 },
-      { id: "nop2", name: "CJ McCollum", number: 3, position: "SG", ppg: 19.2, apg: 3.8, rpg: 3.6, threePm: 3 },
-      { id: "nop3", name: "Brandon Ingram", number: 14, position: "SF", ppg: 22.8, apg: 5.4, rpg: 5.8, threePm: 2.2 },
-      { id: "nop4", name: "Zion Williamson", number: 1, position: "PF", ppg: 22.7, apg: 5.3, rpg: 8, threePm: 0.1 },
-      { id: "nop5", name: "Daniel Theis", number: 10, position: "C", ppg: 5.2, apg: 1.8, rpg: 4.8, threePm: 0.4 }
-    ],
-    bench: [
-      { id: "nop6", name: "Trey Murphy III", number: 25, position: "SF", ppg: 15.6, apg: 2.4, rpg: 4.8, threePm: 2.8 },
-      { id: "nop7", name: "Herb Jones", number: 5, position: "SF", ppg: 10.2, apg: 2.4, rpg: 3.6, threePm: 1.4 },
-      { id: "nop8", name: "Jordan Hawkins", number: 24, position: "SG", ppg: 12.8, apg: 1.4, rpg: 3.2, threePm: 2.2 }
-    ]
-  },
-  // 20. New York Knicks
-  knicks: {
-    coach: "Tom Thibodeau",
-    starters: [
-      { id: "nyk1", name: "Jalen Brunson", number: 11, position: "PG", ppg: 25.2, apg: 7.4, rpg: 3.2, threePm: 2.4 },
-      { id: "nyk2", name: "Mikal Bridges", number: 25, position: "SG", ppg: 16.5, apg: 3.8, rpg: 3.8, threePm: 2.2 },
-      { id: "nyk3", name: "OG Anunoby", number: 8, position: "SF", ppg: 17.4, apg: 2.4, rpg: 5, threePm: 2.4 },
-      { id: "nyk4", name: "Josh Hart", number: 3, position: "PF", ppg: 13.8, apg: 5.8, rpg: 8.8, threePm: 1.2 },
-      { id: "nyk5", name: "Karl-Anthony Towns", number: 32, position: "C", ppg: 25.8, apg: 3.2, rpg: 12.6, threePm: 2.5 }
-    ],
-    bench: [
-      { id: "nyk6", name: "Miles McBride", number: 2, position: "PG", ppg: 10.8, apg: 2.4, rpg: 2.6, threePm: 2.4 },
-      { id: "nyk7", name: "Cameron Payne", number: 1, position: "PG", ppg: 6.8, apg: 3.2, rpg: 1.8, threePm: 1.2 },
-      { id: "nyk8", name: "Precious Achiuwa", number: 5, position: "C", ppg: 7.4, apg: 1.1, rpg: 6.2, threePm: 0.2 }
-    ]
-  },
-  // 21. Oklahoma City Thunder
-  thunder: {
-    coach: "Mark Daigneault",
-    starters: [
-      { id: "okc1", name: "Shai Gilgeous-Alexander", number: 2, position: "PG", ppg: 28.5, apg: 6.4, rpg: 5.3, threePm: 1.9 },
-      { id: "okc2", name: "Cason Wallace", number: 22, position: "SG", ppg: 7.2, apg: 2.2, rpg: 3.4, threePm: 1.2 },
-      { id: "okc3", name: "Luguentz Dort", number: 5, position: "SF", ppg: 10.8, apg: 1.6, rpg: 3.8, threePm: 2.2 },
-      { id: "okc4", name: "Jalen Williams", number: 8, position: "PF", ppg: 21.8, apg: 5.2, rpg: 6.4, threePm: 1.8 },
-      { id: "okc5", name: "Chet Holmgren", number: 7, position: "C", ppg: 16.4, apg: 2.2, rpg: 8.7, threePm: 1.5 }
-    ],
-    bench: [
-      { id: "okc6", name: "Alex Caruso", number: 9, position: "SG", ppg: 6.4, apg: 2.4, rpg: 3, threePm: 1.1 },
-      { id: "okc7", name: "Isaiah Hartenstein", number: 55, position: "C", ppg: 12, apg: 3.8, rpg: 11, threePm: 0 },
-      { id: "okc8", name: "Aaron Wiggins", number: 21, position: "SG", ppg: 10.4, apg: 1.8, rpg: 3.6, threePm: 1.5 }
-    ]
-  },
-  // 22. Orlando Magic
-  magic: {
-    coach: "Jamahl Mosley",
-    starters: [
-      { id: "orl1", name: "Jalen Suggs", number: 4, position: "PG", ppg: 15, apg: 4, rpg: 4.8, threePm: 2.2 },
-      { id: "orl2", name: "Kentavious Caldwell-Pope", number: 3, position: "SG", ppg: 8.8, apg: 2, rpg: 2.4, threePm: 1.5 },
-      { id: "orl3", name: "Franz Wagner", number: 22, position: "SF", ppg: 23.5, apg: 5.6, rpg: 5.8, threePm: 2 },
-      { id: "orl4", name: "Paolo Banchero", number: 5, position: "PF", ppg: 29, apg: 5.6, rpg: 8.8, threePm: 2.2 },
-      { id: "orl5", name: "Wendell Carter Jr.", number: 34, position: "C", ppg: 8.6, apg: 2, rpg: 8.4, threePm: 0.8 }
-    ],
-    bench: [
-      { id: "orl6", name: "Moritz Wagner", number: 21, position: "C", ppg: 12.6, apg: 1.6, rpg: 4.8, threePm: 0.8 },
-      { id: "orl7", name: "Cole Anthony", number: 50, position: "PG", ppg: 6.8, apg: 2.8, rpg: 2.6, threePm: 0.9 },
-      { id: "orl8", name: "Jonathan Isaac", number: 1, position: "PF", ppg: 6.2, apg: 0.8, rpg: 4.6, threePm: 0.8 }
-    ]
-  },
-  // 23. Philadelphia 76ers
-  sixers: {
-    coach: "Nick Nurse",
-    starters: [
-      { id: "phi1", name: "Tyrese Maxey", number: 0, position: "PG", ppg: 27.6, apg: 4.2, rpg: 3.4, threePm: 3.2 },
-      { id: "phi2", name: "Kelly Oubre Jr.", number: 9, position: "SG", ppg: 14.2, apg: 1.8, rpg: 4.8, threePm: 1.5 },
-      { id: "phi3", name: "Paul George", number: 8, position: "SF", ppg: 16.5, apg: 5.2, rpg: 5.6, threePm: 2.2 },
-      { id: "phi4", name: "Caleb Martin", number: 16, position: "PF", ppg: 9.8, apg: 2.4, rpg: 5, threePm: 1.1 },
-      { id: "phi5", name: "Joel Embiid", number: 21, position: "C", ppg: 28, apg: 4.5, rpg: 10.2, threePm: 1.2 }
-    ],
-    bench: [
-      { id: "phi6", name: "Kyle Lowry", number: 7, position: "PG", ppg: 6.5, apg: 3.8, rpg: 2.6, threePm: 1.2 },
-      { id: "phi7", name: "Andre Drummond", number: 5, position: "C", ppg: 8.8, apg: 1.2, rpg: 9.2, threePm: 0 },
-      { id: "phi8", name: "Guerschon Yabusele", number: 28, position: "PF", ppg: 9.4, apg: 2, rpg: 4.6, threePm: 1.2 }
-    ]
-  },
-  // 24. Phoenix Suns
-  suns: {
-    coach: "Mike Budenholzer",
-    starters: [
-      { id: "phx1", name: "Tyus Jones", number: 21, position: "PG", ppg: 10.8, apg: 6.8, rpg: 2.8, threePm: 1.6 },
-      { id: "phx2", name: "Devin Booker", number: 1, position: "SG", ppg: 24.8, apg: 6.6, rpg: 3.8, threePm: 2.6 },
-      { id: "phx3", name: "Bradley Beal", number: 3, position: "SF", ppg: 18.2, apg: 3.6, rpg: 3.8, threePm: 2.4 },
-      { id: "phx4", name: "Kevin Durant", number: 35, position: "PF", ppg: 27.6, apg: 3.4, rpg: 6.6, threePm: 2.8 },
-      { id: "phx5", name: "Jusuf Nurkic", number: 20, position: "C", ppg: 9.2, apg: 1.8, rpg: 9.8, threePm: 0.5 }
-    ],
-    bench: [
-      { id: "phx6", name: "Grayson Allen", number: 8, position: "SG", ppg: 11.2, apg: 1.8, rpg: 3.2, threePm: 2.5 },
-      { id: "phx7", name: "Royce O'Neale", number: 0, position: "SF", ppg: 10.6, apg: 2.4, rpg: 6, threePm: 2.2 },
-      { id: "phx8", name: "Mason Plumlee", number: 22, position: "C", ppg: 5, apg: 1.6, rpg: 5.6, threePm: 0 }
-    ]
-  },
-  // 25. Portland Trail Blazers
-  blazers: {
-    coach: "Chauncey Billups",
-    starters: [
-      { id: "por1", name: "Anfernee Simons", number: 1, position: "PG", ppg: 16.8, apg: 4.6, rpg: 2.6, threePm: 2.6 },
-      { id: "por2", name: "Shaedon Sharpe", number: 17, position: "SG", ppg: 17.4, apg: 2.4, rpg: 4.2, threePm: 1.8 },
-      { id: "por3", name: "Toumani Camara", number: 33, position: "SF", ppg: 9.2, apg: 2.2, rpg: 4.8, threePm: 1.2 },
-      { id: "por4", name: "Jerami Grant", number: 9, position: "PF", ppg: 16.5, apg: 2.2, rpg: 3.4, threePm: 2.2 },
-      { id: "por5", name: "Deandre Ayton", number: 2, position: "C", ppg: 14.2, apg: 1.4, rpg: 10.8, threePm: 0.2 }
-    ],
-    bench: [
-      { id: "por6", name: "Deni Avdija", number: 8, position: "SF", ppg: 10.8, apg: 3.2, rpg: 5.8, threePm: 1 },
-      { id: "por7", name: "Scoot Henderson", number: 0, position: "PG", ppg: 11.8, apg: 5.2, rpg: 3, threePm: 1.2 },
-      { id: "por8", name: "Donovan Clingan", number: 23, position: "C", ppg: 6, apg: 0.8, rpg: 6.2, threePm: 0.1 }
-    ]
-  },
-  // 26. Sacramento Kings
-  kings: {
-    coach: "Mike Brown",
-    starters: [
-      { id: "sac1", name: "De'Aaron Fox", number: 5, position: "PG", ppg: 28.8, apg: 4.8, rpg: 5, threePm: 2.4 },
-      { id: "sac2", name: "Keon Ellis", number: 23, position: "SG", ppg: 8.2, apg: 1.6, rpg: 2.8, threePm: 1.6 },
-      { id: "sac3", name: "DeMar DeRozan", number: 10, position: "SF", ppg: 22.8, apg: 4.2, rpg: 4.2, threePm: 1 },
-      { id: "sac4", name: "Keegan Murray", number: 13, position: "PF", ppg: 13.6, apg: 1.8, rpg: 7.8, threePm: 2.2 },
-      { id: "sac5", name: "Domantas Sabonis", number: 11, position: "C", ppg: 20.2, apg: 6.6, rpg: 12.8, threePm: 0.6 }
-    ],
-    bench: [
-      { id: "sac6", name: "Malik Monk", number: 0, position: "SG", ppg: 13.4, apg: 3.2, rpg: 3, threePm: 1.6 },
-      { id: "sac7", name: "Kevin Huerter", number: 9, position: "SG", ppg: 10.5, apg: 1.8, rpg: 3.4, threePm: 1.8 },
-      { id: "sac8", name: "Trey Lyles", number: 41, position: "PF", ppg: 7.8, apg: 1.2, rpg: 4.6, threePm: 1.4 }
-    ]
-  },
-  // 27. San Antonio Spurs
-  spurs: {
-    coach: "Gregg Popovich",
-    starters: [
-      { id: "sas1", name: "Chris Paul", number: 3, position: "PG", ppg: 10.6, apg: 8.4, rpg: 3.8, threePm: 1.8 },
-      { id: "sas2", name: "Devin Vassell", number: 24, position: "SG", ppg: 17.5, apg: 3.4, rpg: 3.8, threePm: 2.4 },
-      { id: "sas3", name: "Harrison Barnes", number: 40, position: "SF", ppg: 11.8, apg: 1.6, rpg: 4.2, threePm: 1.8 },
-      { id: "sas4", name: "Jeremy Sochan", number: 10, position: "PF", ppg: 15.4, apg: 3, rpg: 7.8, threePm: 0.6 },
-      { id: "sas5", name: "Victor Wembanyama", number: 1, position: "C", ppg: 24.2, apg: 3.8, rpg: 10.6, threePm: 3.2 }
-    ],
-    bench: [
-      { id: "sas6", name: "Keldon Johnson", number: 0, position: "SF", ppg: 12.6, apg: 1.6, rpg: 5.4, threePm: 1.2 },
-      { id: "sas7", name: "Stephon Castle", number: 5, position: "PG", ppg: 11.2, apg: 3.6, rpg: 2.8, threePm: 0.9 },
-      { id: "sas8", name: "Zach Collins", number: 23, position: "C", ppg: 6.8, apg: 1.8, rpg: 3.8, threePm: 0.5 }
-    ]
-  },
-  // 28. Toronto Raptors
-  raptors: {
-    coach: "Darko Rajakovic",
-    starters: [
-      { id: "tor1", name: "Immanuel Quickley", number: 5, position: "PG", ppg: 15.6, apg: 5.8, rpg: 3.2, threePm: 2.2 },
-      { id: "tor2", name: "Gradey Dick", number: 1, position: "SG", ppg: 18.2, apg: 2.4, rpg: 3, threePm: 2.6 },
-      { id: "tor3", name: "RJ Barrett", number: 9, position: "SF", ppg: 23.2, apg: 6.2, rpg: 6.4, threePm: 1.8 },
-      { id: "tor4", name: "Scottie Barnes", number: 4, position: "PF", ppg: 20.4, apg: 6.8, rpg: 8.6, threePm: 1.2 },
-      { id: "tor5", name: "Jakob Poeltl", number: 19, position: "C", ppg: 15.8, apg: 2.8, rpg: 11.6, threePm: 0 }
-    ],
-    bench: [
-      { id: "tor6", name: "Davion Mitchell", number: 45, position: "PG", ppg: 8.8, apg: 5, rpg: 2, threePm: 1 },
-      { id: "tor7", name: "Ochai Agbaji", number: 30, position: "SG", ppg: 11.4, apg: 1.8, rpg: 4.8, threePm: 1.4 },
-      { id: "tor8", name: "Chris Boucher", number: 25, position: "PF", ppg: 9.8, apg: 0.8, rpg: 4.4, threePm: 1.4 }
-    ]
-  },
-  // 29. Utah Jazz
-  jazz: {
-    coach: "Will Hardy",
-    starters: [
-      { id: "uta1", name: "Keyonte George", number: 3, position: "PG", ppg: 15.2, apg: 5.6, rpg: 3.2, threePm: 2.4 },
-      { id: "uta2", name: "Collin Sexton", number: 2, position: "SG", ppg: 17.8, apg: 3.4, rpg: 2.8, threePm: 1.6 },
-      { id: "uta3", name: "Lauri Markkanen", number: 23, position: "SF", ppg: 19.8, apg: 2, rpg: 6.4, threePm: 2.8 },
-      { id: "uta4", name: "John Collins", number: 20, position: "PF", ppg: 18.2, apg: 2.6, rpg: 8.8, threePm: 1.4 },
-      { id: "uta5", name: "Walker Kessler", number: 24, position: "C", ppg: 9.6, apg: 1.2, rpg: 10.8, threePm: 0 }
-    ],
-    bench: [
-      { id: "uta6", name: "Jordan Clarkson", number: 0, position: "SG", ppg: 15.4, apg: 3.8, rpg: 3.8, threePm: 2 },
-      { id: "uta7", name: "Cody Williams", number: 5, position: "SF", ppg: 7.8, apg: 1.6, rpg: 2.8, threePm: 0.8 },
-      { id: "uta8", name: "Kyle Filipowski", number: 22, position: "PF", ppg: 8.4, apg: 2, rpg: 4.8, threePm: 0.6 }
-    ]
-  },
-  // 30. Washington Wizards
-  wizards: {
-    coach: "Brian Keefe",
-    starters: [
-      { id: "was1", name: "Jordan Poole", number: 13, position: "PG", ppg: 21.2, apg: 4.8, rpg: 2.4, threePm: 3.6 },
-      { id: "was2", name: "Carlton Carrington", number: 8, position: "SG", ppg: 10.2, apg: 4.8, rpg: 4.4, threePm: 1.5 },
-      { id: "was3", name: "Bilal Coulibaly", number: 0, position: "SF", ppg: 14.8, apg: 2.8, rpg: 5.6, threePm: 1.4 },
-      { id: "was4", name: "Alexandre Sarr", number: 20, position: "PF", ppg: 11.8, apg: 2.2, rpg: 6.4, threePm: 1.6 },
-      { id: "was5", name: "Jonas Valanciunas", number: 17, position: "C", ppg: 12.6, apg: 2.2, rpg: 8.2, threePm: 0.2 }
-    ],
-    bench: [
-      { id: "was6", name: "Kyle Kuzma", number: 33, position: "PF", ppg: 17, apg: 3, rpg: 6.2, threePm: 1.4 },
-      { id: "was7", name: "Corey Kispert", number: 24, position: "SF", ppg: 11.2, apg: 1.6, rpg: 2.8, threePm: 2 },
-      { id: "was8", name: "Kyshawn George", number: 18, position: "SG", ppg: 8.6, apg: 2.4, rpg: 3.8, threePm: 1.6 }
-    ]
-  }
-};
-function findNBARosterForTeam(teamNameOrAbbrev) {
-  if (!teamNameOrAbbrev) return null;
-  const lower = teamNameOrAbbrev.toLowerCase().trim();
-  if (lower.length < 3) return null;
-  if (NBA_30_TEAMS_ROSTERS[lower]) {
-    return NBA_30_TEAMS_ROSTERS[lower];
-  }
-  const matchingKey = Object.keys(NBA_30_TEAMS_ROSTERS).find((k) => {
-    return new RegExp(`(^|[^a-z0-9])${k}($|[^a-z0-9])`).test(lower);
-  });
-  if (matchingKey) {
-    return NBA_30_TEAMS_ROSTERS[matchingKey];
-  }
-  const ALIAS_MAP = {
-    gsw: "warriors",
-    golden: "warriors",
-    lal: "lakers",
-    la_lakers: "lakers",
-    lac: "clippers",
-    la_clippers: "clippers",
-    bos: "celtics",
-    boston: "celtics",
-    bkn: "nets",
-    brooklyn: "nets",
-    nyk: "knicks",
-    new_york: "knicks",
-    phi: "sixers",
-    philly: "sixers",
-    philadelphia: "sixers",
-    tor: "raptors",
-    toronto: "raptors",
-    chi: "bulls",
-    chicago: "bulls",
-    cle: "cavaliers",
-    cleveland: "cavaliers",
-    det: "pistons",
-    detroit: "pistons",
-    ind: "pacers",
-    indiana: "pacers",
-    mil: "bucks",
-    milwaukee: "bucks",
-    atl: "hawks",
-    atlanta: "hawks",
-    cha: "hornets",
-    charlotte: "hornets",
-    mia: "heat",
-    miami: "heat",
-    orl: "magic",
-    orlando: "magic",
-    was: "wizards",
-    wsh: "wizards",
-    washington: "wizards",
-    den: "nuggets",
-    denver: "nuggets",
-    min: "timberwolves",
-    minnesota: "timberwolves",
-    wolves: "timberwolves",
-    okc: "thunder",
-    oklahoma: "thunder",
-    por: "blazers",
-    portland: "blazers",
-    trail: "blazers",
-    uta: "jazz",
-    utah: "jazz",
-    dal: "mavericks",
-    dallas: "mavericks",
-    hou: "rockets",
-    houston: "rockets",
-    mem: "grizzlies",
-    memphis: "grizzlies",
-    nop: "pelicans",
-    orleans: "pelicans",
-    sas: "spurs",
-    san_antonio: "spurs",
-    sac: "kings",
-    sacramento: "kings",
-    phx: "suns",
-    phoenix: "suns"
-  };
-  for (const [alias, canonicalKey] of Object.entries(ALIAS_MAP)) {
-    if (lower === alias || new RegExp(`\\b${alias.replace(/_/g, "[_ ]")}\\b`, "i").test(lower)) {
-      return NBA_30_TEAMS_ROSTERS[canonicalKey] || null;
-    }
-  }
-  return null;
+// src/services/matchId.ts
+function normalizeMatchId(rawId) {
+  if (rawId === void 0 || rawId === null) return "";
+  return String(rawId).trim().replace(/^nba-espn-/i, "").replace(/^espn-/i, "").replace(/^soccer-espn-/i, "").trim();
 }
-
-// src/services/lineupService.ts
-var EXCLUSIVE_CLUB_STARS = {
-  "lautaro mart\xEDnez": /\b(inter milan|inter milano|internazionale|fc internazionale|argentina)\b/i,
-  "lautaro martinez": /\b(inter milan|inter milano|internazionale|fc internazionale|argentina)\b/i,
-  "kylian mbapp\xE9": /\b(real madrid|france|francia)\b/i,
-  "kylian mbappe": /\b(real madrid|france|francia)\b/i,
-  "robert lewandowski": /\b(fc barcelona|barcelona|poland|polonia)\b/i,
-  "erling haaland": /\b(manchester city|man city|norway|noruega)\b/i,
-  "bukayo saka": /\b(arsenal|england|inglaterra)\b/i,
-  "mohamed salah": /\b(liverpool|egypt|egipto)\b/i,
-  "cole palmer": /\b(chelsea|england|inglaterra)\b/i,
-  "harry kane": /\b(bayern|england|inglaterra)\b/i,
-  "ousmane demb\xE9l\xE9": /\b(paris saint-germain|paris sg|psg|france|francia)\b/i,
-  "ousmane dembele": /\b(paris saint-germain|paris sg|psg|france|francia)\b/i,
-  "du\u0161an vlahovi\u0107": /\b(juventus|serbia)\b/i,
-  "dusan vlahovic": /\b(juventus|serbia)\b/i,
-  "rafael le\xE3o": /\b(ac milan|milan|portugal)\b/i,
-  "rafael leao": /\b(ac milan|milan|portugal)\b/i,
-  "antoine griezmann": /\b(atlético de madrid|atletico de madrid|atletico madrid|atlético madrid)\b/i,
-  "serhou guirassy": /\b(dortmund|borussia dortmund|guinea)\b/i,
-  "florian wirtz": /\b(leverkusen|bayer leverkusen|germany|alemania)\b/i,
-  "miguel borja": /\b(river plate|ca river plate|colombia)\b/i,
-  "edinson cavani": /\b(boca juniors|ca boca juniors)\b/i,
-  "est\xEAv\xE3o": /\b(palmeiras|se palmeiras|brazil|brasil)\b/i,
-  "isaac romero": /\b(sevilla)\b/i,
-  "hugo duro": /\b(valencia cf|valencia)\b/i,
-  "javi puado": /\b(espanyol|rcd espanyol)\b/i,
-  "ollie watkins": /\b(aston villa|england|inglaterra)\b/i,
-  "son heung-min": /\b(tottenham|south korea|corea)\b/i
-};
-function isContaminatedForeignStar(playerName, teamName) {
-  if (!playerName || !teamName) return false;
-  const pLower = playerName.trim().toLowerCase();
-  const tLower = teamName.trim().toLowerCase();
-  const allowedTeamRegex = EXCLUSIVE_CLUB_STARS[pLower];
-  if (!allowedTeamRegex) return false;
-  if (pLower.includes("lewandowski") && (tLower.includes("barcelona sc") || tLower.includes("guayaquil"))) {
-    return true;
-  }
-  if (pLower.includes("saka") && tLower.includes("sarand")) {
-    return true;
-  }
-  if (pLower.includes("salah") && (tLower.includes("montevideo") || tLower.includes("uru"))) {
-    return true;
-  }
-  if (pLower.includes("borja") && (tLower.includes("boston river") || tLower.includes("montevideo") || tLower.includes("asuncion"))) {
-    return true;
-  }
-  if (pLower.includes("cavani") && tLower.includes("cali")) {
-    return true;
-  }
-  return !allowedTeamRegex.test(tLower);
-}
-function isGenericPlaceholderPlayerName(name, teamName) {
-  if (!name) return true;
-  const trimmed = name.trim();
-  if (!trimmed || trimmed.length < 2) return true;
-  const genericPlaceholders = /^(jugador|player|titular|suplente|sustituto)\b/i;
-  if (genericPlaceholders.test(trimmed)) {
-    return true;
-  }
-  if (/#\d+/.test(trimmed)) return true;
-  if (teamName) {
-    if (isContaminatedForeignStar(trimmed, teamName)) {
-      return true;
-    }
-  }
-  return false;
-}
-function sanitizePlayerName(rawName, teamName) {
-  return isGenericPlaceholderPlayerName(rawName, teamName) ? "" : rawName.trim();
-}
-var SOCCER_REAL_ROSTERS = {
-  // Alianza Valledupar / Alianza FC (Colombia Primera A)
-  "alianza valledupar": {
-    coach: "Hubert Bodhert",
-    formation: "4-3-3",
-    starters: [
-      { id: "ali01", name: "Pier Graziani", number: 1, position: "POR", matchYellowCards: 0 },
-      { id: "ali02", name: "Efra\xEDn Navarro", number: 22, position: "DEF", matchYellowCards: 0 },
-      { id: "ali03", name: "Pedro Franco", number: 5, position: "DEF", isCaptain: true, matchYellowCards: 0 },
-      { id: "ali04", name: "Jes\xFAs Figueroa", number: 2, position: "DEF", matchYellowCards: 0 },
-      { id: "ali05", name: "Leonardo Salda\xF1a", number: 16, position: "DEF", matchYellowCards: 0 },
-      { id: "ali06", name: "Royscer Colpa", number: 14, position: "MED", matchYellowCards: 0 },
-      { id: "ali07", name: "Jair Castillo", number: 6, position: "MED", matchYellowCards: 0 },
-      { id: "ali08", name: "Rub\xE9n Manjarr\xE9s", number: 8, position: "MED", matchYellowCards: 0 },
-      { id: "ali09", name: "Emerson Batalla", number: 7, position: "DEL", matchYellowCards: 0 },
-      { id: "ali10", name: "Andr\xE9s Renter\xEDa", number: 9, position: "DEL", matchYellowCards: 0 },
-      { id: "ali11", name: "Mayer Gil", number: 11, position: "DEL", matchYellowCards: 0 }
-    ],
-    subs: [
-      { id: "ali12", name: "Carlos Mosquera", number: 12, position: "POR", matchYellowCards: 0 },
-      { id: "ali13", name: "Misael Mart\xEDnez", number: 19, position: "DEL", matchYellowCards: 0 },
-      { id: "ali14", name: "Diego Mendoza", number: 15, position: "MED", matchYellowCards: 0 },
-      { id: "ali15", name: "Jhonatan Mu\xF1oz", number: 3, position: "DEF", matchYellowCards: 0 }
-    ]
-  },
-  // Internacional de Bogotá / Internacional FC (Colombia)
-  "internacional de bogota": {
-    coach: "Carlos Hern\xE1ndez",
-    formation: "4-2-3-1",
-    starters: [
-      { id: "ib01", name: "Ramiro S\xE1nchez", number: 1, position: "POR", matchYellowCards: 0 },
-      { id: "ib02", name: "Juan Camilo Angulo", number: 4, position: "DEF", isCaptain: true, matchYellowCards: 0 },
-      { id: "ib03", name: "Geisson Perea", number: 3, position: "DEF", matchYellowCards: 0 },
-      { id: "ib04", name: "Jos\xE9 Cuen\xFA", number: 2, position: "DEF", matchYellowCards: 0 },
-      { id: "ib05", name: "Kalaz\xE1n Su\xE1rez", number: 13, position: "DEF", matchYellowCards: 0 },
-      { id: "ib06", name: "Larry V\xE1squez", number: 6, position: "MED", matchYellowCards: 0 },
-      { id: "ib07", name: "Juan Pablo Ram\xEDrez", number: 10, position: "MED", matchYellowCards: 0 },
-      { id: "ib08", name: "Johan Caballero", number: 11, position: "DEL", matchYellowCards: 0 },
-      { id: "ib09", name: "Cristian Barrios", number: 7, position: "DEL", matchYellowCards: 0 },
-      { id: "ib10", name: "Brayan Fern\xE1ndez", number: 9, position: "DEL", matchYellowCards: 0 },
-      { id: "ib11", name: "Dar\xEDo Rodr\xEDguez", number: 19, position: "DEL", matchYellowCards: 0 }
-    ],
-    subs: [
-      { id: "ib12", name: "Aldair Quintana", number: 12, position: "POR", matchYellowCards: 0 },
-      { id: "ib13", name: "Kevin Londo\xF1o", number: 17, position: "MED", matchYellowCards: 0 },
-      { id: "ib14", name: "Jhonier Viveros", number: 20, position: "DEL", matchYellowCards: 0 },
-      { id: "ib15", name: "Yuli\xE1n G\xF3mez", number: 15, position: "DEF", matchYellowCards: 0 }
-    ]
-  },
-  // Millonarios FC (Colombia Primera A)
-  "millonarios": {
-    coach: "David Gonz\xE1lez",
-    formation: "4-2-3-1",
-    starters: [
-      { id: "mil01", name: "\xC1lvaro Montero", number: 31, position: "POR", matchYellowCards: 0 },
-      { id: "mil02", name: "Delvin Alfonzo", number: 22, position: "DEF", matchYellowCards: 0 },
-      { id: "mil03", name: "Andr\xE9s Llin\xE1s", number: 26, position: "DEF", matchYellowCards: 0 },
-      { id: "mil04", name: "Juan Pablo Vargas", number: 4, position: "DEF", matchYellowCards: 0 },
-      { id: "mil05", name: "Danovis Banguero", number: 20, position: "DEF", matchYellowCards: 0 },
-      { id: "mil06", name: "Daniel Giraldo", number: 8, position: "MED", matchYellowCards: 0 },
-      { id: "mil07", name: "Stiven Vega", number: 28, position: "MED", matchYellowCards: 0 },
-      { id: "mil08", name: "Mackalister Silva", number: 14, position: "MED", isCaptain: true, matchYellowCards: 0 },
-      { id: "mil09", name: "Daniel Ruiz", number: 18, position: "DEL", matchYellowCards: 0 },
-      { id: "mil10", name: "Leonardo Castro", number: 23, position: "DEL", matchYellowCards: 0 },
-      { id: "mil11", name: "Radamel Falcao Garc\xEDa", number: 9, position: "DEL", matchYellowCards: 0 }
-    ],
-    subs: [
-      { id: "mil12", name: "Diego Novoa", number: 12, position: "POR", matchYellowCards: 0 },
-      { id: "mil13", name: "Santiago Giordana", number: 32, position: "DEL", matchYellowCards: 0 },
-      { id: "mil14", name: "Jhon C\xF3rdoba", number: 15, position: "DEL", matchYellowCards: 0 },
-      { id: "mil15", name: "Daniel Cata\xF1o", number: 10, position: "MED", matchYellowCards: 0 }
-    ]
-  },
-  // Atlético Nacional (Colombia Primera A)
-  "atletico nacional": {
-    coach: "Efra\xEDn Ju\xE1rez",
-    formation: "4-3-3",
-    starters: [
-      { id: "nal01", name: "David Ospina", number: 1, position: "POR", isCaptain: true, matchYellowCards: 0 },
-      { id: "nal02", name: "Andr\xE9s Rom\xE1n", number: 6, position: "DEF", matchYellowCards: 0 },
-      { id: "nal03", name: "Felipe Aguirre", number: 3, position: "DEF", matchYellowCards: 0 },
-      { id: "nal04", name: "William Tesillo", number: 16, position: "DEF", matchYellowCards: 0 },
-      { id: "nal05", name: "\xC1lvaro Angulo", number: 77, position: "DEF", matchYellowCards: 0 },
-      { id: "nal06", name: "Jorman Campuzano", number: 21, position: "MED", matchYellowCards: 0 },
-      { id: "nal07", name: "Sebasti\xE1n Guzm\xE1n", number: 32, position: "MED", matchYellowCards: 0 },
-      { id: "nal08", name: "Edwin Cardona", number: 10, position: "MED", matchYellowCards: 0 },
-      { id: "nal09", name: "Marino Hinestroza", number: 18, position: "DEL", matchYellowCards: 0 },
-      { id: "nal10", name: "Alfredo Morelos", number: 9, position: "DEL", matchYellowCards: 0 },
-      { id: "nal11", name: "Andr\xE9s Sarmiento", number: 29, position: "DEL", matchYellowCards: 0 }
-    ],
-    subs: [
-      { id: "nal12", name: "Harlen Castillo", number: 15, position: "POR", matchYellowCards: 0 },
-      { id: "nal13", name: "Pablo Ceppelini", number: 8, position: "MED", matchYellowCards: 0 },
-      { id: "nal14", name: "Dairon Asprilla", number: 27, position: "DEL", matchYellowCards: 0 },
-      { id: "nal15", name: "Kevin Viveros", number: 19, position: "DEL", matchYellowCards: 0 }
-    ]
-  },
-  // América de Cali (Colombia Primera A)
-  "america de cali": {
-    coach: "Jorge da Silva",
-    formation: "4-2-3-1",
-    starters: [
-      { id: "ame01", name: "Jorge Soto", number: 12, position: "POR", matchYellowCards: 0 },
-      { id: "ame02", name: "Yerson Candelo", number: 13, position: "DEF", matchYellowCards: 0 },
-      { id: "ame03", name: "Daniel Bocanegra", number: 4, position: "DEF", matchYellowCards: 0 },
-      { id: "ame04", name: "Andr\xE9s Mosquera", number: 26, position: "DEF", matchYellowCards: 0 },
-      { id: "ame05", name: "Edwin Velasco", number: 32, position: "DEF", matchYellowCards: 0 },
-      { id: "ame06", name: "\xC9der \xC1lvarez Balanta", number: 3, position: "MED", matchYellowCards: 0 },
-      { id: "ame07", name: "Harold Rivera", number: 17, position: "MED", matchYellowCards: 0 },
-      { id: "ame08", name: "Juan Fernando Quintero", number: 8, position: "MED", matchYellowCards: 0 },
-      { id: "ame09", name: "Cristian Barrios", number: 7, position: "DEL", matchYellowCards: 0 },
-      { id: "ame10", name: "Rodrigo Holgado", number: 9, position: "DEL", matchYellowCards: 0 },
-      { id: "ame11", name: "Duv\xE1n Vergara", number: 11, position: "DEL", isCaptain: true, matchYellowCards: 0 }
-    ],
-    subs: [
-      { id: "ame12", name: "Joel Graterol", number: 1, position: "POR", matchYellowCards: 0 },
-      { id: "ame13", name: "Adri\xE1n Ramos", number: 20, position: "DEL", matchYellowCards: 0 },
-      { id: "ame14", name: "Franco Leys", number: 15, position: "MED", matchYellowCards: 0 },
-      { id: "ame15", name: "Jader Qui\xF1ones", number: 18, position: "MED", matchYellowCards: 0 }
-    ]
-  },
-  // Junior de Barranquilla (Colombia Primera A)
-  "junior barranquilla": {
-    coach: "C\xE9sar Far\xEDas",
-    formation: "4-2-3-1",
-    starters: [
-      { id: "jun01", name: "Santiago Mele", number: 77, position: "POR", matchYellowCards: 0 },
-      { id: "jun02", name: "Edwin Herrera", number: 3, position: "DEF", matchYellowCards: 0 },
-      { id: "jun03", name: "Emanuel Olivera", number: 28, position: "DEF", matchYellowCards: 0 },
-      { id: "jun04", name: "Jermein Pe\xF1a", number: 4, position: "DEF", matchYellowCards: 0 },
-      { id: "jun05", name: "Gabriel Fuentes", number: 12, position: "DEF", matchYellowCards: 0 },
-      { id: "jun06", name: "Didier Moreno", number: 6, position: "MED", matchYellowCards: 0 },
-      { id: "jun07", name: "V\xEDctor Cantillo", number: 24, position: "MED", matchYellowCards: 0 },
-      { id: "jun08", name: "Yimmi Char\xE1", number: 8, position: "MED", matchYellowCards: 0 },
-      { id: "jun09", name: "Jos\xE9 Enamorado", number: 99, position: "DEL", matchYellowCards: 0 },
-      { id: "jun10", name: "Carlos Bacca", number: 70, position: "DEL", isCaptain: true, matchYellowCards: 0 },
-      { id: "jun11", name: "Bryan Castrill\xF3n", number: 88, position: "DEL", matchYellowCards: 0 }
-    ],
-    subs: [
-      { id: "jun12", name: "Jefersson Mart\xEDnez", number: 30, position: "POR", matchYellowCards: 0 },
-      { id: "jun13", name: "Marco P\xE9rez", number: 9, position: "DEL", matchYellowCards: 0 },
-      { id: "jun14", name: "Steven Rodr\xEDguez", number: 23, position: "DEL", matchYellowCards: 0 },
-      { id: "jun15", name: "Luis Gonz\xE1lez", number: 10, position: "MED", matchYellowCards: 0 }
-    ]
-  },
-  // Independiente Santa Fe (Colombia Primera A)
-  "santa fe": {
-    coach: "Pablo Peirano",
-    formation: "5-3-2",
-    starters: [
-      { id: "sfe01", name: "Andr\xE9s Mosquera Marmolejo", number: 1, position: "POR", matchYellowCards: 0 },
-      { id: "sfe02", name: "Elvis Perlaza", number: 32, position: "DEF", matchYellowCards: 0 },
-      { id: "sfe03", name: "Marcelo Ortiz", number: 2, position: "DEF", matchYellowCards: 0 },
-      { id: "sfe04", name: "Juli\xE1n Mill\xE1n", number: 29, position: "DEF", matchYellowCards: 0 },
-      { id: "sfe05", name: "Dairon Mosquera", number: 3, position: "DEF", matchYellowCards: 0 },
-      { id: "sfe06", name: "Daniel Torres", number: 16, position: "MED", matchYellowCards: 0 },
-      { id: "sfe07", name: "Yilmar Vel\xE1squez", number: 5, position: "MED", matchYellowCards: 0 },
-      { id: "sfe08", name: "Juan Pablo Zuluaga", number: 8, position: "MED", matchYellowCards: 0 },
-      { id: "sfe09", name: "Omar Albornoz", number: 18, position: "DEL", matchYellowCards: 0 },
-      { id: "sfe10", name: "Hugo Rodallega", number: 11, position: "DEL", isCaptain: true, matchYellowCards: 0 },
-      { id: "sfe11", name: "Harold Santiago Mosquera", number: 23, position: "DEL", matchYellowCards: 0 }
-    ],
-    subs: [
-      { id: "sfe12", name: "Juan Espitia", number: 12, position: "POR", matchYellowCards: 0 },
-      { id: "sfe13", name: "Agust\xEDn Rodr\xEDguez", number: 9, position: "DEL", matchYellowCards: 0 },
-      { id: "sfe14", name: "Edwar L\xF3pez", number: 28, position: "DEL", matchYellowCards: 0 },
-      { id: "sfe15", name: "Jhojan Torres", number: 14, position: "MED", matchYellowCards: 0 }
-    ]
-  },
-  // Chile U17 W (Mundial Sub-17 Femenino)
-  "chile u17": {
-    coach: "\xC1lex Castro",
-    formation: "4-3-3",
-    starters: [
-      { id: "chi01", name: "Catalina Mellado", number: 1, position: "POR", matchYellowCards: 0 },
-      { id: "chi02", name: "Monserrat Hern\xE1ndez", number: 2, position: "DEF", matchYellowCards: 0 },
-      { id: "chi03", name: "Catalina Figueroa", number: 3, position: "DEF", isCaptain: true, matchYellowCards: 0, hasPreviousYellow: true },
-      { id: "chi04", name: "Ana\xEDs Cifuentes", number: 4, position: "DEF", matchYellowCards: 0 },
-      { id: "chi05", name: "Emma Gonz\xE1lez", number: 5, position: "DEF", matchYellowCards: 0 },
-      { id: "chi06", name: "Ana\xEDs \xC1lvarez", number: 6, position: "MED", matchYellowCards: 0, hasPreviousYellow: true },
-      { id: "chi07", name: "Nicole Carter", number: 8, position: "MED", matchYellowCards: 0 },
-      { id: "chi08", name: "Paloma Bustamante", number: 10, position: "MED", matchYellowCards: 0 },
-      { id: "chi09", name: "Natsumy Millones", number: 7, position: "DEL", matchYellowCards: 0 },
-      { id: "chi10", name: "Maitte Tapia", number: 9, position: "DEL", matchYellowCards: 0 },
-      { id: "chi11", name: "Vaitiare Pardo", number: 11, position: "DEL", matchYellowCards: 0 }
-    ],
-    subs: [
-      { id: "chi12", name: "Jazm\xEDn Torrealba", number: 12, position: "POR", matchYellowCards: 0 },
-      { id: "chi13", name: "Arantza Suazo", number: 14, position: "DEL", matchYellowCards: 0 },
-      { id: "chi14", name: "Tamy Palma", number: 15, position: "MED", matchYellowCards: 0 },
-      { id: "chi15", name: "Sabrina Clavijo", number: 16, position: "DEF", matchYellowCards: 0 },
-      { id: "chi16", name: "Mariana Morales", number: 18, position: "MED", matchYellowCards: 0, isInjured: true, injuryNote: "Esguince de Tobillo" }
-    ]
-  },
-  // Spain U17 W (Mundial Sub-17 Femenino)
-  "spain u17": {
-    coach: "Kenio Gonzalo",
-    formation: "4-3-3",
-    starters: [
-      { id: "esp01", name: "Laia L\xF3pez", number: 1, position: "POR", matchYellowCards: 0 },
-      { id: "esp02", name: "Martina Gonz\xE1lez", number: 2, position: "DEF", matchYellowCards: 0 },
-      { id: "esp03", name: "Amaya Garc\xEDa", number: 3, position: "DEF", matchYellowCards: 0 },
-      { id: "esp04", name: "Claudia de la Fuente", number: 4, position: "DEF", matchYellowCards: 0 },
-      { id: "esp05", name: "Aiara Agirrezabala", number: 5, position: "DEF", matchYellowCards: 0 },
-      { id: "esp06", name: "Clara Serrajordi", number: 6, position: "MED", matchYellowCards: 0 },
-      { id: "esp07", name: "Ainoa G\xF3mez", number: 8, position: "MED", matchYellowCards: 0 },
-      { id: "esp08", name: "Irune Dorado", number: 10, position: "MED", isCaptain: true, matchYellowCards: 0 },
-      { id: "esp09", name: "Celia Segura", number: 7, position: "DEL", matchYellowCards: 0 },
-      { id: "esp10", name: "Pau Comendador", number: 9, position: "DEL", matchYellowCards: 0 },
-      { id: "esp11", name: "Iris Ashley Santiago", number: 11, position: "DEL", matchYellowCards: 0 }
-    ],
-    subs: [
-      { id: "esp12", name: "Ziara Vega", number: 13, position: "POR", matchYellowCards: 0 },
-      { id: "esp13", name: "Noa Ortega", number: 14, position: "DEL", matchYellowCards: 0 },
-      { id: "esp14", name: "Emma Moreno", number: 15, position: "MED", matchYellowCards: 0 },
-      { id: "esp15", name: "Lorena Cubo", number: 16, position: "DEF", matchYellowCards: 0 }
-    ]
-  },
-  // Bayer Leverkusen
-  "bayer leverkusen": {
-    coach: "Xabi Alonso",
-    formation: "3-4-2-1",
-    starters: [
-      { id: "b01", name: "Lukas Hradecky", number: 1, position: "POR", isCaptain: true, matchYellowCards: 0 },
-      { id: "b02", name: "Edmond Tapsoba", number: 12, position: "DEF", matchYellowCards: 0 },
-      { id: "b03", name: "Jonathan Tah", number: 4, position: "DEF", matchYellowCards: 0, hasPreviousYellow: true },
-      { id: "b04", name: "Piero Hincapi\xE9", number: 3, position: "DEF", matchYellowCards: 0 },
-      { id: "b05", name: "Jeremie Frimpong", number: 30, position: "MED", matchYellowCards: 0 },
-      { id: "b06", name: "Granit Xhaka", number: 34, position: "MED", matchYellowCards: 0, hasPreviousYellow: true },
-      { id: "b07", name: "Robert Andrich", number: 8, position: "MED", matchYellowCards: 0 },
-      { id: "b08", name: "Alejandro Grimaldo", number: 20, position: "MED", matchYellowCards: 0 },
-      { id: "b09", name: "Florian Wirtz", number: 10, position: "DEL", matchYellowCards: 0 },
-      { id: "b10", name: "Jonas Hofmann", number: 7, position: "DEL", matchYellowCards: 0 },
-      { id: "b11", name: "Victor Boniface", number: 22, position: "DEL", matchYellowCards: 0 }
-    ],
-    subs: [
-      { id: "b12", name: "Matej Kovar", number: 17, position: "POR", matchYellowCards: 0 },
-      { id: "b13", name: "Patrik Schick", number: 14, position: "DEL", matchYellowCards: 0 },
-      { id: "b14", name: "Martin Terrier", number: 11, position: "DEL", matchYellowCards: 0 },
-      { id: "b15", name: "Nathan Tella", number: 19, position: "MED", matchYellowCards: 0 },
-      { id: "b16", name: "Exequiel Palacios", number: 25, position: "MED", matchYellowCards: 0, isInjured: true, injuryNote: "Lesi\xF3n Muscular" }
-    ]
-  },
-  // TSG Hoffenheim
-  "hoffenheim": {
-    coach: "Pellegrino Matarazzo",
-    formation: "3-4-1-2",
-    starters: [
-      { id: "h01", name: "Oliver Baumann", number: 1, position: "POR", isCaptain: true, matchYellowCards: 0 },
-      { id: "h02", name: "Tim Drexler", number: 34, position: "DEF", matchYellowCards: 0 },
-      { id: "h03", name: "Florian Grillitsch", number: 11, position: "DEF", matchYellowCards: 0 },
-      { id: "h04", name: "Kevin Akpoguma", number: 25, position: "DEF", matchYellowCards: 0, hasPreviousYellow: true },
-      { id: "h05", name: "Valentin Gendrey", number: 15, position: "MED", matchYellowCards: 0 },
-      { id: "h06", name: "Anton Stach", number: 16, position: "MED", matchYellowCards: 0 },
-      { id: "h07", name: "Tom Bischof", number: 7, position: "MED", matchYellowCards: 0 },
-      { id: "h08", name: "Alexander Prass", number: 19, position: "MED", matchYellowCards: 0 },
-      { id: "h09", name: "Andrej Kramari\u0107", number: 27, position: "DEL", matchYellowCards: 0 },
-      { id: "h10", name: "Adam Hlo\u017Eek", number: 23, position: "DEL", matchYellowCards: 0 },
-      { id: "h11", name: "Marius B\xFClter", number: 21, position: "DEL", matchYellowCards: 0 }
-    ],
-    subs: [
-      { id: "h12", name: "Luca Philipp", number: 37, position: "POR", matchYellowCards: 0 },
-      { id: "h13", name: "Ihlas Bebou", number: 9, position: "DEL", matchYellowCards: 0, isInjured: true, injuryNote: "Molestia en Rodilla" },
-      { id: "h14", name: "Mergim Berisha", number: 8, position: "DEL", matchYellowCards: 0 },
-      { id: "h15", name: "Dennis Geiger", number: 6, position: "MED", matchYellowCards: 0 }
-    ]
-  },
-  // Real Madrid
-  "real madrid": {
-    coach: "Carlo Ancelotti",
-    formation: "4-3-3",
-    starters: [
-      { id: "rm01", name: "Thibaut Courtois", number: 1, position: "POR", matchYellowCards: 0 },
-      { id: "rm02", name: "Dani Carvajal", number: 2, position: "DEF", matchYellowCards: 0, isCaptain: true, hasPreviousYellow: true },
-      { id: "rm03", name: "Eder Milit\xE3o", number: 3, position: "DEF", matchYellowCards: 0 },
-      { id: "rm04", name: "Antonio R\xFCdiger", number: 22, position: "DEF", matchYellowCards: 0 },
-      { id: "rm05", name: "Ferland Mendy", number: 23, position: "DEF", matchYellowCards: 0 },
-      { id: "rm06", name: "Federico Valverde", number: 8, position: "MED", matchYellowCards: 0 },
-      { id: "rm07", name: "Aur\xE9lien Tchouam\xE9ni", number: 14, position: "MED", matchYellowCards: 0 },
-      { id: "rm08", name: "Jude Bellingham", number: 5, position: "MED", matchYellowCards: 0 },
-      { id: "rm09", name: "Rodrygo Goes", number: 11, position: "DEL", matchYellowCards: 0 },
-      { id: "rm10", name: "Kylian Mbapp\xE9", number: 9, position: "DEL", matchYellowCards: 0 },
-      { id: "rm11", name: "Vin\xEDcius J\xFAnior", number: 7, position: "DEL", matchYellowCards: 0, hasPreviousYellow: true }
-    ],
-    subs: [
-      { id: "rm12", name: "Andriy Lunin", number: 13, position: "POR", matchYellowCards: 0 },
-      { id: "rm13", name: "Luka Modri\u0107", number: 10, position: "MED", matchYellowCards: 0 },
-      { id: "rm14", name: "Eduardo Camavinga", number: 6, position: "MED", matchYellowCards: 0 },
-      { id: "rm15", name: "Brahim D\xEDaz", number: 21, position: "DEL", matchYellowCards: 0 },
-      { id: "rm16", name: "Endrick", number: 16, position: "DEL", matchYellowCards: 0 },
-      { id: "rm17", name: "David Alaba", number: 4, position: "DEF", matchYellowCards: 0, isInjured: true, injuryNote: "Rotura Ligamento Cruzado" }
-    ]
-  },
-  // FC Barcelona
-  "fc barcelona": {
-    coach: "Hansi Flick",
-    formation: "4-2-3-1",
-    starters: [
-      { id: "fcb01", name: "I\xF1aki Pe\xF1a", number: 13, position: "POR", matchYellowCards: 0 },
-      { id: "fcb02", name: "Jules Kound\xE9", number: 23, position: "DEF", matchYellowCards: 0 },
-      { id: "fcb03", name: "Pau Cubars\xED", number: 2, position: "DEF", matchYellowCards: 0 },
-      { id: "fcb04", name: "\xCD\xF1igo Mart\xEDnez", number: 5, position: "DEF", matchYellowCards: 0 },
-      { id: "fcb05", name: "Alejandro Balde", number: 3, position: "DEF", matchYellowCards: 0 },
-      { id: "fcb06", name: "Marc Casad\xF3", number: 17, position: "MED", matchYellowCards: 0 },
-      { id: "fcb07", name: "Pedri Gonz\xE1lez", number: 8, position: "MED", matchYellowCards: 0 },
-      { id: "fcb08", name: "Lamine Yamal", number: 19, position: "DEL", matchYellowCards: 0 },
-      { id: "fcb09", name: "Dani Olmo", number: 20, position: "MED", matchYellowCards: 0 },
-      { id: "fcb10", name: "Raphinha Dias", number: 11, position: "DEL", isCaptain: true, matchYellowCards: 0 },
-      { id: "fcb11", name: "Robert Lewandowski", number: 9, position: "DEL", matchYellowCards: 0 }
-    ],
-    subs: [
-      { id: "fcb12", name: "Wojciech Szcz\u0119sny", number: 25, position: "POR", matchYellowCards: 0 },
-      { id: "fcb13", name: "Gavi Pa\xE9z", number: 6, position: "MED", matchYellowCards: 0 },
-      { id: "fcb14", name: "Frenkie de Jong", number: 21, position: "MED", matchYellowCards: 0 },
-      { id: "fcb15", name: "Ferm\xEDn L\xF3pez", number: 16, position: "MED", matchYellowCards: 0 },
-      { id: "fcb16", name: "Marc-Andr\xE9 ter Stegen", number: 1, position: "POR", matchYellowCards: 0, isInjured: true, injuryNote: "Operaci\xF3n Tend\xF3n Rotuliano" }
-    ]
-  }
-};
-function findSoccerRosterForTeam(teamName) {
-  const raw = (teamName || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-  if (!raw) return null;
-  if (raw.includes("alianza valledupar") || raw === "alianza fc" || raw === "alianza petrolera" || raw.includes("alianza") && !raw.includes("lima") && !raw.includes("atletico") && !raw.includes("universidad") && !raw.includes("salvador")) {
-    return SOCCER_REAL_ROSTERS["alianza valledupar"];
-  }
-  if (raw.includes("internacional de bogota") || raw.includes("internacional bogota") || raw.includes("internacional fc") || raw.includes("inter palmira") || raw.includes("internacional de palmira")) {
-    return SOCCER_REAL_ROSTERS["internacional de bogota"];
-  }
-  if (raw.includes("millonarios")) {
-    return SOCCER_REAL_ROSTERS["millonarios"];
-  }
-  if (raw.includes("atletico nacional") || raw === "nacional medellin") {
-    return SOCCER_REAL_ROSTERS["atletico nacional"];
-  }
-  if (raw.includes("america de cali") || raw === "america cali") {
-    return SOCCER_REAL_ROSTERS["america de cali"];
-  }
-  if (raw.includes("junior barranquilla") || raw.includes("atletico junior") || raw === "junior" || raw === "junior fc") {
-    return SOCCER_REAL_ROSTERS["junior barranquilla"];
-  }
-  if (raw.includes("santa fe") && !raw.includes("union")) {
-    return SOCCER_REAL_ROSTERS["santa fe"];
-  }
-  if (raw.includes("chile u17")) {
-    return SOCCER_REAL_ROSTERS["chile u17"];
-  }
-  if (raw.includes("spain u17") || raw.includes("espana u17")) {
-    return SOCCER_REAL_ROSTERS["spain u17"];
-  }
-  if (raw.includes("leverkusen")) {
-    return SOCCER_REAL_ROSTERS["bayer leverkusen"];
-  }
-  if (raw.includes("hoffenheim")) {
-    return SOCCER_REAL_ROSTERS["hoffenheim"];
-  }
-  if (raw.includes("real madrid")) {
-    return SOCCER_REAL_ROSTERS["real madrid"];
-  }
-  if ((raw === "barcelona" || raw === "fc barcelona" || raw.includes("fc barcelona")) && !raw.includes("sc") && !raw.includes("guayaquil") && !raw.includes("ecuador")) {
-    return SOCCER_REAL_ROSTERS["fc barcelona"];
-  }
-  return null;
-}
-function resolveTeamStarPlayerName(teamName, rawStarName, liveRosterStarters) {
-  if (Array.isArray(liveRosterStarters) && liveRosterStarters.length > 0) {
-    const forward = liveRosterStarters.find((p) => p.number === 9 && !isGenericPlaceholderPlayerName(p.name, teamName)) || liveRosterStarters.find((p) => p.position === "DEL" && !isGenericPlaceholderPlayerName(p.name, teamName));
-    if (forward) {
-      return forward.name.trim();
-    }
-  }
-  const matchedRoster = findSoccerRosterForTeam(teamName);
-  if (matchedRoster) {
-    const del = matchedRoster.starters.find((p) => p.number === 9 || p.position === "DEL") || matchedRoster.starters[9] || matchedRoster.starters[0];
-    if (del) return del.name;
-  }
-  if (!isGenericPlaceholderPlayerName(rawStarName, teamName)) {
-    return rawStarName.trim();
-  }
-  return "";
-}
-function getSoccerMatchEvents(fixture) {
-  if (fixture.status !== "IN_PLAY" && fixture.status !== "FINISHED") return [];
-  return (fixture.liveEvents || []).filter((ev) => !(ev.type === "CORNER" && String(ev.id).includes("_sync_"))).map((ev) => {
-    if (ev.teamSide === "NEUTRAL") return ev;
-    const teamName = ev.teamSide === "HOME" ? fixture.homeTeam.name : fixture.awayTeam.name;
-    return {
-      ...ev,
-      playerPrimary: sanitizePlayerName(ev.playerPrimary, teamName) || void 0,
-      playerSecondary: sanitizePlayerName(ev.playerSecondary, teamName) || void 0
-    };
-  }).sort((a, b) => b.minute - a.minute);
-}
-function hasOfficialLineups(fixture) {
-  return (fixture.liveRosters?.homeStarters?.length ?? 0) >= 7 && (fixture.liveRosters?.awayStarters?.length ?? 0) >= 7;
-}
-function getSoccerLineupData(fixture) {
-  if (fixture.liveRosters && fixture.liveRosters.homeStarters.length > 0 && fixture.liveRosters.awayStarters.length > 0) {
-    const mapLivePlayer = (p, teamName) => ({
-      id: p.id,
-      name: sanitizePlayerName(p.name, teamName) || `Jugador #${p.number}`,
-      number: p.number,
-      position: p.position,
-      isCaptain: p.isCaptain,
-      matchYellowCards: p.matchYellowCards || 0
-    });
-    const homeStarters = fixture.liveRosters.homeStarters.map(
-      (p) => mapLivePlayer(p, fixture.homeTeam.name)
-    );
-    const awayStarters = fixture.liveRosters.awayStarters.map(
-      (p) => mapLivePlayer(p, fixture.awayTeam.name)
-    );
-    const homeSubstitutes = fixture.liveRosters.homeSubstitutes.map(
-      (p) => mapLivePlayer(p, fixture.homeTeam.name)
-    );
-    const awaySubstitutes = fixture.liveRosters.awaySubstitutes.map(
-      (p) => mapLivePlayer(p, fixture.awayTeam.name)
-    );
-    const events = getSoccerMatchEvents(fixture);
-    const cardEvents = events.filter((e) => e.type === "YELLOW_CARD" || e.type === "RED_CARD");
-    const syncPlayerCards = (player) => {
-      if (player.matchYellowCards > 0) return;
-      const pNorm = player.name.toLowerCase();
-      const matched = cardEvents.filter(
-        (e) => e.playerPrimary && (e.playerPrimary.toLowerCase().includes(pNorm) || pNorm.includes(e.playerPrimary.toLowerCase()))
-      );
-      if (matched.length > 0) {
-        player.matchYellowCards = matched.length;
-      }
-    };
-    homeStarters.forEach(syncPlayerCards);
-    homeSubstitutes.forEach(syncPlayerCards);
-    awayStarters.forEach(syncPlayerCards);
-    awaySubstitutes.forEach(syncPlayerCards);
-    return {
-      homeFormation: fixture.liveRosters.homeFormation || "4-3-3",
-      awayFormation: fixture.liveRosters.awayFormation || "4-3-3",
-      homeStarters,
-      awayStarters,
-      homeSubstitutes,
-      awaySubstitutes,
-      homeCoach: fixture.liveRosters.homeCoach || "",
-      awayCoach: fixture.liveRosters.awayCoach || "",
-      stadiumName: fixture.venue?.name || "",
-      stadiumCity: fixture.venue?.city || "",
-      refereeName: fixture.referee?.name,
-      status: hasOfficialLineups(fixture) ? "CONFIRMED" : "PROBABLE"
-    };
-  }
-  const homeRoster = findSoccerRosterForTeam(fixture.homeTeam.name);
-  const awayRoster = findSoccerRosterForTeam(fixture.awayTeam.name);
-  const emptySquad = { coach: "", formation: "", starters: [], subs: [] };
-  const homeData = homeRoster ? {
-    coach: homeRoster.coach,
-    formation: homeRoster.formation,
-    starters: homeRoster.starters.map((p) => ({ ...p, matchYellowCards: 0 })),
-    subs: homeRoster.subs.map((p) => ({ ...p, matchYellowCards: 0 }))
-  } : emptySquad;
-  const awayData = awayRoster ? {
-    coach: awayRoster.coach,
-    formation: awayRoster.formation,
-    starters: awayRoster.starters.map((p) => ({ ...p, matchYellowCards: 0 })),
-    subs: awayRoster.subs.map((p) => ({ ...p, matchYellowCards: 0 }))
-  } : emptySquad;
-  if (fixture.status === "IN_PLAY" || fixture.status === "FINISHED") {
-    const events = getSoccerMatchEvents(fixture);
-    const cardEvents = events.filter((e) => e.type === "YELLOW_CARD" || e.type === "RED_CARD");
-    const matchCardToPlayer = (p) => {
-      const pNorm = p.name.toLowerCase();
-      const cards = cardEvents.filter(
-        (e) => e.playerPrimary && (e.playerPrimary.toLowerCase() === pNorm || e.playerPrimary.toLowerCase().includes(pNorm) || pNorm.includes(e.playerPrimary.toLowerCase()))
-      );
-      p.matchYellowCards = cards.length;
-    };
-    homeData.starters.forEach(matchCardToPlayer);
-    homeData.subs.forEach(matchCardToPlayer);
-    awayData.starters.forEach(matchCardToPlayer);
-    awayData.subs.forEach(matchCardToPlayer);
-  }
-  return {
-    homeFormation: homeData.formation,
-    awayFormation: awayData.formation,
-    homeStarters: homeData.starters,
-    awayStarters: awayData.starters,
-    homeSubstitutes: homeData.subs,
-    awaySubstitutes: awayData.subs,
-    homeCoach: homeData.coach,
-    awayCoach: awayData.coach,
-    stadiumName: fixture.venue?.name || "",
-    stadiumCity: fixture.venue?.city || "",
-    refereeName: fixture.referee?.name,
-    status: homeRoster && awayRoster ? "PROBABLE" : "UNAVAILABLE"
-  };
-}
-function getNBALineupData(fixture) {
-  const hName = fixture.homeTeam.name || "";
-  const aName = fixture.awayTeam.name || "";
-  const hShort = fixture.homeTeam.shortName || "";
-  const aShort = fixture.awayTeam.shortName || "";
-  const homeRoster = findNBARosterForTeam(hName) || findNBARosterForTeam(hShort) || findNBARosterForTeam(fixture.homeTeam.city || "");
-  const awayRoster = findNBARosterForTeam(aName) || findNBARosterForTeam(aShort) || findNBARosterForTeam(fixture.awayTeam.city || "");
-  const homeStarters = homeRoster ? homeRoster.starters.map((p) => ({ ...p })) : [];
-  const awayStarters = awayRoster ? awayRoster.starters.map((p) => ({ ...p })) : [];
-  const homeBench = homeRoster ? homeRoster.bench.map((p) => ({ ...p })) : [];
-  const awayBench = awayRoster ? awayRoster.bench.map((p) => ({ ...p })) : [];
-  if (Array.isArray(fixture.officialInjuries) && fixture.officialInjuries.length > 0) {
-    const applyInjuries = (list2) => {
-      list2.forEach((p) => {
-        const pLower = p.name.toLowerCase();
-        const found = fixture.officialInjuries?.find((inj) => {
-          const injLower = inj.athleteName.toLowerCase();
-          return pLower.includes(injLower) || injLower.includes(pLower);
-        });
-        if (found) {
-          p.isInjured = true;
-          const statusLower = found.status.toLowerCase();
-          if (statusLower.includes("out") || statusLower.includes("fuera")) {
-            p.injuryStatus = "Out";
-          } else if (statusLower.includes("day") || statusLower.includes("question") || statusLower.includes("duda")) {
-            p.injuryStatus = "GTD";
-          } else {
-            p.injuryStatus = "Probable";
-          }
-        }
-      });
-    };
-    applyInjuries(homeStarters);
-    applyInjuries(awayStarters);
-    applyInjuries(homeBench);
-    applyInjuries(awayBench);
-  }
-  return {
-    homeStarters,
-    awayStarters,
-    homeBench,
-    awayBench,
-    homeCoach: homeRoster?.coach || "",
-    awayCoach: awayRoster?.coach || "",
-    arenaName: fixture.arena?.name || "",
-    arenaCity: fixture.arena?.city || "",
-    // Los quintetos salen del plantel guardado: no hay fuente oficial, así que nunca se marcan como confirmados
-    status: homeRoster && awayRoster ? "PROBABLE" : "UNAVAILABLE"
-  };
-}
-
-// src/services/negativeBinomial.ts
-var DEFAULT_DISPERSION_R = {
-  corners: 14,
-  cards: 9,
-  shots_on_target: 24
-};
-var LANCZOS_COEFFICIENTS = [
-  676.5203681218851,
-  -1259.1392167224028,
-  771.3234287776531,
-  -176.6150291621406,
-  12.507343278686905,
-  -0.13857109526572012,
-  9984369578019572e-21,
-  15056327351493116e-23
-];
-function logGamma(z) {
-  if (!Number.isFinite(z) || z <= 0) {
-    return NaN;
-  }
-  if (z < 0.5) {
-    return Math.log(Math.PI / Math.sin(Math.PI * z)) - logGamma(1 - z);
-  }
-  const shifted = z - 1;
-  let x = 0.9999999999998099;
-  for (let i = 0; i < LANCZOS_COEFFICIENTS.length; i += 1) {
-    x += LANCZOS_COEFFICIENTS[i] / (shifted + i + 1);
-  }
-  const t = shifted + LANCZOS_COEFFICIENTS.length - 0.5;
-  return 0.5 * Math.log(2 * Math.PI) + (shifted + 0.5) * Math.log(t) - t + Math.log(x);
-}
-function poissonPmfFallback(k, lambda) {
-  if (k < 0 || !Number.isInteger(k)) return 0;
-  if (lambda <= 0) return k === 0 ? 1 : 0;
-  const logP = -lambda + k * Math.log(lambda) - logGamma(k + 1);
-  return Math.exp(logP);
-}
-function negativeBinomialPmf(k, mean, dispersionR) {
-  if (!Number.isInteger(k) || k < 0) return 0;
-  if (!Number.isFinite(mean) || mean <= 0) return k === 0 ? 1 : 0;
-  if (!Number.isFinite(dispersionR) || dispersionR <= 0) {
-    return poissonPmfFallback(k, mean);
-  }
-  if (dispersionR > 1e5) {
-    return poissonPmfFallback(k, mean);
-  }
-  const r = dispersionR;
-  const p = r / (r + mean);
-  const logProb = logGamma(k + r) - logGamma(r) - logGamma(k + 1) + r * Math.log(p) + k * Math.log(1 - p);
-  const prob = Math.exp(logProb);
-  return Number.isFinite(prob) ? Math.max(0, Math.min(1, prob)) : 0;
-}
-function negativeBinomialCdf(maxK, mean, dispersionR) {
-  const floorK = Math.floor(maxK);
-  if (floorK < 0) return 0;
-  if (!Number.isFinite(mean) || mean <= 0) return 1;
-  let cumulative = 0;
-  for (let k = 0; k <= floorK; k += 1) {
-    cumulative += negativeBinomialPmf(k, mean, dispersionR);
-    if (cumulative >= 1) return 1;
-  }
-  return Math.max(0, Math.min(1, cumulative));
-}
-
-// src/services/math/coreProbabilities.ts
-var factorials = [1, 1, 2, 6, 24, 120, 720, 5040, 40320];
-function factorial(n) {
-  if (n <= 0) return 1;
-  if (n < factorials.length) return factorials[n];
-  let res = factorials[factorials.length - 1];
-  for (let i = factorials.length; i <= n; i++) {
-    res *= i;
-  }
-  return res;
-}
-function poissonPmf(k, lambda) {
-  if (lambda <= 0) return k === 0 ? 1 : 0;
-  if (k < 0) return 0;
-  return Math.pow(lambda, k) * Math.exp(-lambda) / factorial(k);
-}
-function dixonColesTau(x, y, lambdaX, lambdaY, rho = -0.11) {
-  if (x === 0 && y === 0) {
-    return Math.max(0.01, 1 - lambdaX * lambdaY * rho);
-  }
-  if (x === 1 && y === 0) {
-    return Math.max(0.01, 1 + lambdaY * rho);
-  }
-  if (x === 0 && y === 1) {
-    return Math.max(0.01, 1 + lambdaX * rho);
-  }
-  if (x === 1 && y === 1) {
-    return Math.max(0.01, 1 - rho);
-  }
-  return 1;
-}
-
-// src/services/math/eloBradleyTerryModel.ts
-function calculateWeightedFormPoints(form) {
-  const weights = [1.35, 1.18, 1, 0.85, 0.72];
-  if (!form || form.length === 0) {
-    return { weightedPoints: 4.5, maxPossibleWeightedPoints: 15.3, weightedRatio: 0.35 };
-  }
-  let weightedPoints = 0;
-  let maxPossible = 0;
-  for (let i = 0; i < Math.min(form.length, weights.length); i++) {
-    const outcome = form[i];
-    const w = weights[i];
-    maxPossible += 3 * w;
-    if (outcome === "W") {
-      weightedPoints += 3 * w;
-    } else if (outcome === "D") {
-      weightedPoints += 1 * w;
-    }
-  }
-  if (maxPossible <= 0) maxPossible = 15.3;
-  const weightedRatio = Math.max(0.05, Math.min(0.95, weightedPoints / maxPossible));
-  return {
-    weightedPoints: Number(weightedPoints.toFixed(2)),
-    maxPossibleWeightedPoints: Number(maxPossible.toFixed(2)),
-    weightedRatio: Number(weightedRatio.toFixed(3))
-  };
-}
-function evaluateEloAndBradleyTerry(homeTeam, awayTeam, homeRestPenalty = 0, awayTotalPenalty = 0) {
-  const BASE_ELO = 1500;
-  const HOME_ADVANTAGE_ELO = 65;
-  const homeForm = calculateWeightedFormPoints(homeTeam.form);
-  const awayForm = calculateWeightedFormPoints(awayTeam.form);
-  const homeRankFactor = (20 - Math.min(20, Math.max(1, homeTeam.rank || 10))) * 9.5;
-  const awayRankFactor = (20 - Math.min(20, Math.max(1, awayTeam.rank || 10))) * 9.5;
-  const homeAttack = Number(homeTeam.attackStrength) || 1.35;
-  const awayAttack = Number(awayTeam.attackStrength) || 1.15;
-  const homeDefense = Number(homeTeam.defenseStrength) || 0.9;
-  const awayDefense = Number(awayTeam.defenseStrength) || 1.05;
-  const homePwrFactor = (homeAttack - 1) * 130 + (1 - homeDefense) * 110;
-  const awayPwrFactor = (awayAttack - 1) * 130 + (1 - awayDefense) * 110;
-  const homeFormFactor = (homeForm.weightedRatio - 0.4) * 180;
-  const awayFormFactor = (awayForm.weightedRatio - 0.4) * 180;
-  const homeFatiguePenaltyElo = homeRestPenalty * 220;
-  const awayFatiguePenaltyElo = awayTotalPenalty * 240;
-  const homeEloRating = Math.round(
-    BASE_ELO + homeRankFactor + homePwrFactor + homeFormFactor - homeFatiguePenaltyElo
-  );
-  const awayEloRating = Math.round(
-    BASE_ELO + awayRankFactor + awayPwrFactor + awayFormFactor - awayFatiguePenaltyElo
-  );
-  const effectiveHomeElo = homeEloRating + HOME_ADVANTAGE_ELO;
-  const effectiveAwayElo = awayEloRating;
-  const bradleyTerryHomePower = Math.pow(10, effectiveHomeElo / 400);
-  const bradleyTerryAwayPower = Math.pow(10, effectiveAwayElo / 400);
-  const defenseFactor = Math.max(0.8, Math.min(1.4, 2.2 - (homeDefense + awayDefense) / 2));
-  const davidsonNu = Number((0.52 * defenseFactor).toFixed(3));
-  const denominator = bradleyTerryHomePower + bradleyTerryAwayPower + davidsonNu * Math.sqrt(bradleyTerryHomePower * bradleyTerryAwayPower);
-  let pHomeWin = bradleyTerryHomePower / denominator * 100;
-  let pDraw = davidsonNu * Math.sqrt(bradleyTerryHomePower * bradleyTerryAwayPower) / denominator * 100;
-  let pAwayWin = bradleyTerryAwayPower / denominator * 100;
-  pHomeWin = Math.round(pHomeWin * 10) / 10;
-  pDraw = Math.round(pDraw * 10) / 10;
-  pAwayWin = Math.round(pAwayWin * 10) / 10;
-  const sumDiff = 100 - (pHomeWin + pDraw + pAwayWin);
-  pDraw = Math.max(1, Math.round((pDraw + sumDiff) * 10) / 10);
-  const eloDiffAbs = Math.abs(homeEloRating - awayEloRating);
-  const formAgreement = 100 - Math.abs(homeForm.weightedRatio - awayForm.weightedRatio) * 45;
-  const fatigueImpact = (homeRestPenalty + awayTotalPenalty) * 180;
-  const formConsistencyScore = Math.max(
-    25,
-    Math.min(96, Math.round(formAgreement * 0.55 + Math.min(45, eloDiffAbs * 0.15) - fatigueImpact))
-  );
-  return {
-    homeEloRating,
-    awayEloRating,
-    bradleyTerryHomePower: Number(bradleyTerryHomePower.toFixed(2)),
-    bradleyTerryAwayPower: Number(bradleyTerryAwayPower.toFixed(2)),
-    davidsonNu,
-    eloHomeWinProb: pHomeWin,
-    eloDrawProb: pDraw,
-    eloAwayWinProb: pAwayWin,
-    formConsistencyScore
-  };
-}
-
-// src/services/math/regressionModels.ts
-function logisticSigmoid(z) {
-  if (z < -40) return 0;
-  if (z > 40) return 1;
-  return 1 / (1 + Math.exp(-z));
-}
-function predictCornersByMultipleRegression(input) {
-  const {
-    baseHomeShots,
-    baseAwayShots,
-    homeAttack,
-    awayAttack,
-    urgencyScore,
-    derbyOrRivalry = false,
-    eloDiffWithHomeAdvantage = 50,
-    homeAvgCornersFor,
-    awayAvgCornersFor,
-    homeAvgCornersAgainst,
-    awayAvgCornersAgainst
-  } = input;
-  const urgencyCornerBoost = urgencyScore >= 8 ? 1.05 : urgencyScore >= 6.5 ? 1.025 : derbyOrRivalry ? 1.04 : 1;
-  const eloHomeEffect = Math.max(-0.5, Math.min(0.65, eloDiffWithHomeAdvantage * 15e-4));
-  let regHome = (0.95 + baseHomeShots * 0.3 + homeAttack * 0.62 + eloHomeEffect) * urgencyCornerBoost;
-  const eloAwayEffect = Math.max(-0.55, Math.min(0.5, -eloDiffWithHomeAdvantage * 12e-4));
-  let regAway = (0.8 + baseAwayShots * 0.28 + awayAttack * 0.52 + eloAwayEffect) * urgencyCornerBoost;
-  if (homeAvgCornersFor && homeAvgCornersFor > 2) {
-    regHome = regHome * 0.75 + homeAvgCornersFor * 0.25;
-  }
-  if (awayAvgCornersFor && awayAvgCornersFor > 2) {
-    regAway = regAway * 0.75 + awayAvgCornersFor * 0.25;
-  }
-  if (awayAvgCornersAgainst && awayAvgCornersAgainst > 2) {
-    regHome = regHome * 0.85 + awayAvgCornersAgainst * 0.15;
-  }
-  if (homeAvgCornersAgainst && homeAvgCornersAgainst > 2) {
-    regAway = regAway * 0.85 + homeAvgCornersAgainst * 0.15;
-  }
-  const lambdaHomeCorners = Math.min(8.5, Math.max(2.8, Math.round(regHome * 10) / 10));
-  const lambdaAwayCorners = Math.min(7.5, Math.max(2.2, Math.round(regAway * 10) / 10));
-  const expectedTotalCorners = Math.round((lambdaHomeCorners + lambdaAwayCorners) * 10) / 10;
-  return {
-    lambdaHomeCorners,
-    lambdaAwayCorners,
-    expectedTotalCorners,
-    urgencyCornerBoost
-  };
-}
-function predictCardsByMultipleRegression(input) {
-  const {
-    refereeAvgYellowCards,
-    refereeRigor,
-    derbyOrRivalry = false,
-    isTopClash = false,
-    isRelegationBattle = false,
-    homeAttackStrength = 1.35,
-    awayAttackStrength = 1.15,
-    urgencyIndex = 5
-  } = input;
-  let tensionFactor = 1;
-  if (derbyOrRivalry) tensionFactor += 0.11;
-  if (isTopClash) tensionFactor += 0.06;
-  if (isRelegationBattle) tensionFactor += 0.07;
-  if (urgencyIndex >= 8) tensionFactor += 0.03;
-  tensionFactor = Math.round(tensionFactor * 100) / 100;
-  const baseCards = refereeAvgYellowCards || (refereeRigor === "Severo" ? 4.8 : refereeRigor === "Flexible" ? 3.4 : refereeRigor === "Moderado" ? 3.9 : 4.1);
-  const rawExpectedYellow = baseCards * tensionFactor;
-  const expectedYellowCards = Math.round(Math.min(6.5, Math.max(2.6, rawExpectedYellow)) * 10) / 10;
-  const homeShare = homeAttackStrength >= awayAttackStrength ? 0.46 : 0.5;
-  const expectedHomeYellows = Math.round(expectedYellowCards * homeShare * 10) / 10;
-  const expectedAwayYellows = Math.round((expectedYellowCards - expectedHomeYellows) * 10) / 10;
-  return {
-    expectedHomeYellows,
-    expectedAwayYellows,
-    expectedYellowCards,
-    tensionFactor
-  };
-}
-function calibrateGoalsMarketsWithLogisticRegression(raw, ctx) {
-  const { totalXG, lambdaHome, lambdaAway } = ctx;
-  const minXG = Math.min(lambdaHome, lambdaAway);
-  const zBtts = -0.88 + minXG * 1.05 + (totalXG - 2.5) * 0.28;
-  const logisticBttsYes = logisticSigmoid(zBtts) * 100;
-  const zOver15 = 0.22 + (totalXG - 1.5) * 1;
-  const logisticOver15 = logisticSigmoid(zOver15) * 100;
-  const zOver25 = -0.12 + (totalXG - 2.5) * 1.32;
-  const logisticOver25 = logisticSigmoid(zOver25) * 100;
-  const zOver35 = -0.8 + (totalXG - 3.5) * 1.05;
-  const logisticOver35 = logisticSigmoid(zOver35) * 100;
-  const blendBtts = raw.bttsYes * 0.72 + logisticBttsYes * 0.28;
-  const bttsYes = Math.round((blendBtts * 0.8 + 50 * 0.2) * 10) / 10;
-  const blendOver15 = raw.over15 * 0.72 + logisticOver15 * 0.28;
-  const over15 = Math.round((blendOver15 * 0.76 + 50 * 0.24) * 10) / 10;
-  const over25 = Math.round((raw.over25 * 0.75 + logisticOver25 * 0.25) * 10) / 10;
-  const blendOver35 = raw.over35 * 0.72 + logisticOver35 * 0.28;
-  const over35 = Math.round((blendOver35 * 0.82 + 50 * 0.18) * 10) / 10;
-  return {
-    bttsYes: Math.max(18, Math.min(78, bttsYes)),
-    over15: Math.max(25, Math.min(85, over15)),
-    over25: Math.max(15, Math.min(86, over25)),
-    over35: Math.max(12, Math.min(75, over35))
-  };
-}
-function evaluateNBAMultipleAndLogisticRegression(input, baseHomeScore, baseAwayScore, fairTotalLine) {
-  const {
-    homePace,
-    awayPace,
-    homeOffensiveRating,
-    awayOffensiveRating,
-    homeDefensiveRating,
-    awayDefensiveRating,
-    homeThreePointPct = 0.36,
-    awayThreePointPct = 0.35,
-    homeRestDays = 1,
-    awayRestDays = 1,
-    isFibaLeague = false,
-    homeWinPct = 0.52,
-    awayWinPct = 0.48
-  } = input;
-  const leaguePace = isFibaLeague ? 82 : 99;
-  const paceZ = ((homePace + awayPace) / 2 - leaguePace) / 4.5;
-  const threePointFactorHome = (homeThreePointPct - 0.355) * 14;
-  const threePointFactorAway = (awayThreePointPct - 0.355) * 14;
-  const restDiff = Math.min(2, Math.max(-2, homeRestDays - awayRestDays));
-  const restBonusHome = restDiff * 0.8;
-  const regressedHomeScore = Number(
-    (baseHomeScore * 0.85 + (baseHomeScore + paceZ * 1.2 + threePointFactorHome + restBonusHome) * 0.15).toFixed(1)
-  );
-  const regressedAwayScore = Number(
-    (baseAwayScore * 0.85 + (baseAwayScore + paceZ * 1.2 + threePointFactorAway - restBonusHome * 0.5) * 0.15).toFixed(1)
-  );
-  const regressedTotalPoints = Number((regressedHomeScore + regressedAwayScore).toFixed(1));
-  const sigma = isFibaLeague ? 10.5 : 12.8;
-  const zTotal = (regressedTotalPoints - fairTotalLine) / sigma;
-  const logisticOverTotalProb = Number((logisticSigmoid(zTotal) * 100).toFixed(1));
-  const winPctDiff = (homeWinPct - awayWinPct) * 100;
-  const netScoreDiff = regressedHomeScore - regressedAwayScore;
-  const zWin = (netScoreDiff * 0.75 + winPctDiff * 0.08) / 9.8;
-  const eloBradleyTerryHomeWinProb = Number((logisticSigmoid(zWin) * 100).toFixed(1));
-  return {
-    regressedHomeScore,
-    regressedAwayScore,
-    regressedTotalPoints,
-    eloBradleyTerryHomeWinProb,
-    logisticOverTotalProb
-  };
-}
-
-// src/services/math/bayesianUncertaintyModel.ts
-var CATEGORY_PRIORS = {
-  DOUBLE_CHANCE: 69.5,
-  SAFE_GOALS: 71.5,
-  CORNERS: 67.5,
-  CARDS: 66.5,
-  HALF_GOALS: 70,
-  SHOTS: 65.5,
-  BTTS: 51.5,
-  "1X2": 46,
-  NBA_TOTAL_POINTS: 62,
-  NBA_MONEYLINE: 58,
-  NBA_MONEYLINE_2WAY: 50,
-  NBA_PLAYER_PROP: 64,
-  DEFAULT: 60
-};
-function evaluateBayesianCredibility(input) {
-  const {
-    category,
-    observedProbability,
-    formConsistencyScore = 65,
-    sampleMatchesCount = 12,
-    fatiguePenalty = 0,
-    derbyOrRivalry = false
-  } = input;
-  const priorProbability = CATEGORY_PRIORS[category] ?? CATEGORY_PRIORS.DEFAULT;
-  let nEff = sampleMatchesCount * (formConsistencyScore / 70);
-  if (derbyOrRivalry) nEff *= 0.85;
-  if (fatiguePenalty > 0.05) nEff *= 1 - fatiguePenalty * 1.5;
-  nEff = Math.max(3.5, Math.min(25, nEff));
-  const m = 4.8;
-  const credibilityWeight = Math.max(0.35, Math.min(0.92, nEff / (nEff + m)));
-  const posteriorProbability = Number(
-    (credibilityWeight * observedProbability + (1 - credibilityWeight) * priorProbability).toFixed(1)
-  );
-  const pNorm = posteriorProbability / 100;
-  const standardError = Math.sqrt(pNorm * (1 - pNorm) / (nEff + 2));
-  const marginPct = Number((1.05 * standardError * 100).toFixed(1));
-  const lowerCredibleBound = Number(Math.max(20, posteriorProbability - marginPct).toFixed(1));
-  return {
-    priorProbability,
-    credibilityWeight: Number(credibilityWeight.toFixed(3)),
-    posteriorProbability,
-    standardError: Number(standardError.toFixed(4)),
-    lowerCredibleBound
-  };
-}
-function shrinkLambdaBayesian(teamLambda, leaguePriorLambda, formConsistencyScore = 70) {
-  if (teamLambda <= 0 || isNaN(teamLambda)) return leaguePriorLambda;
-  const weight = Math.max(0.6, Math.min(0.92, 0.6 + formConsistencyScore / 100 * 0.3));
-  const shrunken = teamLambda * weight + leaguePriorLambda * (1 - weight);
-  return Number(shrunken.toFixed(2));
-}
-
-// src/services/math/decisionTreePickSelector.ts
-function rankCandidatePicksByDecisionTree(candidates, context) {
-  if (!candidates || candidates.length === 0) return [];
-  const {
-    closeMatchPercent = 50,
-    derbyOrRivalry = false,
-    eloDiffAbs = 80,
-    urgencyScore = 5,
-    formConsistencyScore = 65,
-    homeFatiguePenalty = 0,
-    awayFatiguePenalty = 0
-  } = context;
-  const totalFatigue = homeFatiguePenalty + awayFatiguePenalty;
-  const scored = candidates.map((pick) => {
-    const bayes = evaluateBayesianCredibility({
-      category: pick.category,
-      observedProbability: pick.probability,
-      formConsistencyScore,
-      fatiguePenalty: totalFatigue,
-      derbyOrRivalry
-    });
-    let treeScore = bayes.lowerCredibleBound * 0.6 + pick.probability * 0.4;
-    if (pick.category === "1X2") {
-      if (closeMatchPercent >= 68) treeScore -= 8.5;
-      if (eloDiffAbs < 75) treeScore -= 6;
-      if (derbyOrRivalry) treeScore -= 7.5;
-      const isAwayPick = /visita|visitante/i.test(pick.label) || !/local/i.test(pick.label) && eloDiffAbs < 110;
-      if (isAwayPick && eloDiffAbs < 120) {
-        treeScore -= 12;
-      }
-    }
-    if (pick.category === "BTTS") {
-      if (pick.probability < 74) {
-        treeScore -= 7.5;
-      }
-    }
-    if (pick.category === "DOUBLE_CHANCE") {
-      treeScore += 2.2;
-      if (closeMatchPercent >= 65) treeScore += 3.5;
-    } else if (pick.category === "CORNERS") {
-      treeScore -= 5.5;
-      if (urgencyScore >= 8 && derbyOrRivalry) treeScore += 2;
-    } else if (pick.category === "CARDS") {
-      treeScore -= 6;
-      if (derbyOrRivalry && urgencyScore >= 8) treeScore += 2.5;
-    } else if (pick.category === "SAFE_GOALS") {
-      treeScore += 2;
-      if (pick.label.includes("M\xE1s de 1.5") && urgencyScore >= 6.5) treeScore += 2.5;
-      if (pick.label.includes("Menos de 3.5") && closeMatchPercent >= 70) treeScore += 3;
-    } else if (pick.category === "HALF_GOALS") {
-      if (totalFatigue > 0.05) treeScore += 1.5;
-    }
-    return {
-      pick,
-      treeScore,
-      lcb: bayes.lowerCredibleBound
-    };
-  });
-  scored.sort((a, b) => b.treeScore - a.treeScore);
-  return scored.map((s) => s.pick);
-}
-function selectOptimalCornerLineByDecisionTree(input) {
-  const {
-    cornersOver75,
-    cornersOver85,
-    cornersOver95,
-    cornersUnder105,
-    expectedTotalCorners
-  } = input;
-  let recommendedCornerLine = `M\xE1s de 8.5 Tiros de Esquina`;
-  let recommendedCornerProb = cornersOver85;
-  if (expectedTotalCorners >= 10.4 && cornersOver85 >= 68) {
-    recommendedCornerLine = `M\xE1s de 8.5 Tiros de Esquina`;
-    recommendedCornerProb = cornersOver85;
-  } else if (expectedTotalCorners >= 9.3 && cornersOver75 >= 68) {
-    recommendedCornerLine = `M\xE1s de 7.5 Tiros de Esquina`;
-    recommendedCornerProb = cornersOver75;
-  } else if (expectedTotalCorners < 8.8 && cornersUnder105 >= 68) {
-    recommendedCornerLine = `Menos de 10.5 Tiros de Esquina`;
-    recommendedCornerProb = cornersUnder105;
-  } else if (cornersOver75 >= cornersUnder105) {
-    recommendedCornerLine = `M\xE1s de 7.5 Tiros de Esquina`;
-    recommendedCornerProb = cornersOver75;
-  } else {
-    recommendedCornerLine = `Menos de 10.5 Tiros de Esquina`;
-    recommendedCornerProb = cornersUnder105;
-  }
-  const recommendedCornerOdd = Math.max(
-    1.22,
-    Math.round(100 / Math.max(1, recommendedCornerProb) * 100) / 100
-  );
-  return {
-    recommendedCornerLine,
-    recommendedCornerProb,
-    recommendedCornerOdd
-  };
-}
-function selectOptimalCardLineByDecisionTree(input) {
-  const {
-    over35CardsProb,
-    over45CardsProb,
-    under45CardsProb,
-    under55CardsProb,
-    expectedYellowCards
-  } = input;
-  let recommendedCardPick = `M\xE1s de 3.5 Tarjetas`;
-  let recommendedCardProb = over35CardsProb;
-  if (expectedYellowCards >= 4.7 && over35CardsProb >= 68) {
-    recommendedCardPick = `M\xE1s de 3.5 Tarjetas en el partido`;
-    recommendedCardProb = over35CardsProb;
-  } else if (expectedYellowCards >= 5.2 && over45CardsProb >= 62) {
-    recommendedCardPick = `M\xE1s de 4.5 Tarjetas en el partido`;
-    recommendedCardProb = over45CardsProb;
-  } else if (expectedYellowCards <= 3.8 && under45CardsProb >= 66) {
-    recommendedCardPick = `Menos de 4.5 Tarjetas en el partido`;
-    recommendedCardProb = under45CardsProb;
-  } else if (over35CardsProb >= under55CardsProb - 6) {
-    recommendedCardPick = `M\xE1s de 3.5 Tarjetas en el partido`;
-    recommendedCardProb = over35CardsProb;
-  } else {
-    recommendedCardPick = `Menos de 5.5 Tarjetas en el partido`;
-    recommendedCardProb = under55CardsProb;
-  }
-  const recommendedCardOdd = Math.max(
-    1.22,
-    Math.round(100 / Math.max(1, recommendedCardProb) * 100) / 100
-  );
-  return {
-    recommendedCardPick,
-    recommendedCardProb,
-    recommendedCardOdd
-  };
-}
-
-// src/services/math/marketCalibration.ts
-var MODEL_MARKET_BLEND_WEIGHT = 0.65;
-function removeOverround(oddsArray) {
-  if (!Array.isArray(oddsArray) || oddsArray.length === 0) {
-    return [];
-  }
-  const rawImplied = oddsArray.map(
-    (odd) => Number.isFinite(odd) && odd > 1 ? 1 / odd : 0
-  );
-  const totalImplied = rawImplied.reduce((sum, p) => sum + p, 0);
-  if (totalImplied <= 0) {
-    return oddsArray.map(() => 0);
-  }
-  return rawImplied.map(
-    (p) => Math.round(p / totalImplied * 1e3) / 10
-  );
-}
-function blendModelWithFairMarket(modelProb, fairMarketProb, modelWeight = MODEL_MARKET_BLEND_WEIGHT) {
-  const safeWeight = Math.max(0, Math.min(1, modelWeight));
-  const marketWeight = 1 - safeWeight;
-  const blended = safeWeight * modelProb + marketWeight * fairMarketProb;
-  return Math.round(blended * 10) / 10;
-}
-
-// src/services/math/scoreMatrix.ts
-function buildScoreMatrix(lambdaHome, lambdaAway, maxGoals = 6, rho = -0.11) {
-  const matrix = [];
-  let sum = 0;
-  for (let x = 0; x <= maxGoals; x++) {
-    matrix[x] = [];
-    for (let y = 0; y <= maxGoals; y++) {
-      const p = poissonPmf(x, lambdaHome) * poissonPmf(y, lambdaAway) * dixonColesTau(x, y, lambdaHome, lambdaAway, rho);
-      matrix[x][y] = p;
-      sum += p;
-    }
-  }
-  const total = sum > 0 ? sum : 1;
-  return matrix.map((row) => row.map((p) => p / total));
-}
-function outcomeProbabilities(matrix) {
-  const out = { home: 0, draw: 0, away: 0 };
-  matrix.forEach(
-    (row, x) => row.forEach((p, y) => {
-      if (x > y) out.home += p;
-      else if (x === y) out.draw += p;
-      else out.away += p;
-    })
-  );
-  return out;
-}
-function reconcileScoreModel(lambdaHome, lambdaAway, target, maxGoals = 6) {
-  const targetSum = target.home + target.draw + target.away;
-  if (!(targetSum > 0)) {
-    return { lambdaHome, lambdaAway, matrix: buildScoreMatrix(lambdaHome, lambdaAway, maxGoals) };
-  }
-  const goal = {
-    home: target.home / targetSum,
-    draw: target.draw / targetSum,
-    away: target.away / targetSum
-  };
-  const totalGoals = lambdaHome + lambdaAway;
-  const targetGap = goal.home - goal.away;
-  let low = 0.08;
-  let high = 0.92;
-  for (let i = 0; i < 24; i++) {
-    const share2 = (low + high) / 2;
-    const probs = outcomeProbabilities(
-      buildScoreMatrix(totalGoals * share2, totalGoals * (1 - share2), maxGoals)
-    );
-    if (probs.home - probs.away < targetGap) low = share2;
-    else high = share2;
-  }
-  const share = (low + high) / 2;
-  const fittedHome = totalGoals * share;
-  const fittedAway = totalGoals * (1 - share);
-  const base = buildScoreMatrix(fittedHome, fittedAway, maxGoals);
-  const current = outcomeProbabilities(base);
-  const matrix = base.map(
-    (row, x) => row.map((p, y) => {
-      const key = x > y ? "home" : x === y ? "draw" : "away";
-      return current[key] > 0 ? p * goal[key] / current[key] : p;
-    })
-  );
-  return { lambdaHome: fittedHome, lambdaAway: fittedAway, matrix };
-}
-
-// src/services/nbaEngine.ts
-function normalCDF(z) {
-  if (z < -7) return 0;
-  if (z > 7) return 1;
-  const b1 = 0.31938153;
-  const b2 = -0.356563782;
-  const b3 = 1.781477937;
-  const b4 = -1.821255978;
-  const b5 = 1.330274429;
-  const p = 0.2316419;
-  const c = 0.39894228;
-  if (z >= 0) {
-    const t = 1 / (1 + p * z);
-    return 1 - c * Math.exp(-z * z / 2) * t * (t * (t * (t * (t * b5 + b4) + b3) + b2) + b1);
-  } else {
-    const t = 1 / (1 - p * z);
-    return c * Math.exp(-z * z / 2) * t * (t * (t * (t * (t * b5 + b4) + b3) + b2) + b1);
-  }
-}
-function factorial2(n) {
-  let res = 1;
-  for (let i = 2; i <= n; i++) res *= i;
-  return res;
-}
-function poissonPMF(lambda, k) {
-  if (lambda <= 0) return k === 0 ? 1 : 0;
-  return Math.pow(lambda, k) * Math.exp(-lambda) / factorial2(k);
-}
-function poissonOver(lambda, line) {
-  const threshold = Math.floor(line);
-  let cdf = 0;
-  for (let k = 0; k <= threshold; k++) {
-    cdf += poissonPMF(lambda, k);
-  }
-  const overProb = Math.max(0.01, Math.min(0.99, 1 - cdf));
-  return Math.round(overProb * 1e3) / 10;
-}
-var nbaAnalysisCache = /* @__PURE__ */ new Map();
-function calculateNBAAnalysis(fixture) {
-  const isLive = fixture.status === "IN_PLAY";
-  const isFinished = fixture.status === "FINISHED";
-  const liveKey = `${fixture.id}_${fixture.status}_${fixture.currentScore?.home ?? 0}_${fixture.currentScore?.away ?? 0}_${fixture.livePeriod ?? "PRE"}`;
-  const cached = nbaAnalysisCache.get(liveKey);
-  if (cached && Date.now() - cached.timestamp < 1e4) {
-    return cached.analysis;
-  }
-  const { homeTeam, awayTeam } = fixture;
-  const leagueKey = `${fixture.league?.id || ""} ${fixture.league?.name || ""}`.toLowerCase();
-  const isNcaaWomen = leagueKey.includes("femen") || leagueKey.includes("women");
-  const isNcaaMen = !isNcaaWomen && (leagueKey.includes("ncaa") || leagueKey.includes("college"));
-  const isWnba = leagueKey.includes("wnba");
-  const isFibaLeague = Boolean(fixture.league?.id && fixture.league.id !== "nba");
-  const LEAGUE_AVG_PACE = isNcaaWomen ? 66.5 : isNcaaMen ? 68.5 : isWnba ? 79 : isFibaLeague ? 74 : 99;
-  const LEAGUE_AVG_ORTG = isNcaaWomen ? 99 : isNcaaMen ? 104.5 : isWnba ? 102 : isFibaLeague ? 107 : 112.5;
-  const LEAGUE_AVG_TEAM_SCORE = Number((LEAGUE_AVG_PACE * LEAGUE_AVG_ORTG / 100).toFixed(1));
-  const paceScale = isFibaLeague ? LEAGUE_AVG_PACE / 99.5 : 1;
-  const ortgScale = isFibaLeague ? LEAGUE_AVG_ORTG / 114 : 0.97;
-  const maxLeaguePace = isFibaLeague ? LEAGUE_AVG_PACE * 1.12 : 106;
-  const maxLeagueOrtg = isFibaLeague ? LEAGUE_AVG_ORTG * 1.1 : 115.5;
-  const maxLeagueDrtg = isFibaLeague ? LEAGUE_AVG_ORTG * 1.1 : 114.5;
-  const adjHomePace = isFibaLeague ? Math.min(maxLeaguePace, homeTeam.pace * paceScale) : homeTeam.pace;
-  const adjAwayPace = isFibaLeague ? Math.min(maxLeaguePace, awayTeam.pace * paceScale) : awayTeam.pace;
-  const adjHomeORTG = Math.min(maxLeagueOrtg, homeTeam.offensiveRating * ortgScale);
-  const adjAwayORTG = Math.min(maxLeagueOrtg, awayTeam.offensiveRating * ortgScale);
-  const adjHomeDRTG = Math.min(maxLeagueDrtg, homeTeam.defensiveRating * ortgScale);
-  const adjAwayDRTG = Math.min(maxLeagueDrtg, awayTeam.defensiveRating * ortgScale);
-  const basePace = adjHomePace * adjAwayPace / LEAGUE_AVG_PACE;
-  const homeORTG = adjHomeORTG * adjAwayDRTG / LEAGUE_AVG_ORTG + 2;
-  const awayORTG = adjAwayORTG * adjHomeDRTG / LEAGUE_AVG_ORTG - 0.4;
-  let baseHomeScore = Math.round(basePace * homeORTG / 100 * 10) / 10;
-  let baseAwayScore = Math.round(basePace * awayORTG / 100 * 10) / 10;
-  if (homeTeam.restDays === 0) baseHomeScore -= 1.8;
-  if (awayTeam.restDays === 0) baseAwayScore -= 2.6;
-  if (homeTeam.restDays >= 3) baseHomeScore += 1.2;
-  const nbaLineup = getNBALineupData(fixture);
-  const homeStarNames = new Set((homeTeam.keyPlayers || []).map((kp) => kp.name.toLowerCase()));
-  const awayStarNames = new Set((awayTeam.keyPlayers || []).map((kp) => kp.name.toLowerCase()));
-  const calcInjuryPenalty = (starters, bench, starNames) => {
-    let penalty = 0;
-    starters.forEach((p) => {
-      if (!p.isInjured) return;
-      const isStar = starNames.has((p.name || "").toLowerCase());
-      if (p.injuryStatus === "Out") penalty += isStar ? 4.6 : 2.3;
-      else if (p.injuryStatus === "GTD") penalty += isStar ? 1.9 : 0.9;
-    });
-    bench.forEach((p) => {
-      if (!p.isInjured) return;
-      if (p.injuryStatus === "Out") penalty += 0.6;
-      else if (p.injuryStatus === "GTD") penalty += 0.25;
-    });
-    return Math.min(11, penalty);
-  };
-  baseHomeScore -= calcInjuryPenalty(nbaLineup.homeStarters, nbaLineup.homeBench, homeStarNames);
-  baseAwayScore -= calcInjuryPenalty(nbaLineup.awayStarters, nbaLineup.awayBench, awayStarNames);
-  const rawPreMatchTotalPoints = Math.round((baseHomeScore + baseAwayScore) * 10) / 10;
-  const fairTotalLine = Math.floor(rawPreMatchTotalPoints - 6.5) + 0.5;
-  const homeWinPct = homeTeam.wins && homeTeam.wins + homeTeam.losses > 0 ? homeTeam.wins / (homeTeam.wins + homeTeam.losses) : 0.52;
-  const awayWinPct = awayTeam.wins && awayTeam.wins + awayTeam.losses > 0 ? awayTeam.wins / (awayTeam.wins + awayTeam.losses) : 0.48;
-  const nbaReg = evaluateNBAMultipleAndLogisticRegression(
-    {
-      homePace: homeTeam.pace,
-      awayPace: awayTeam.pace,
-      homeOffensiveRating: homeTeam.offensiveRating,
-      awayOffensiveRating: awayTeam.offensiveRating,
-      homeDefensiveRating: homeTeam.defensiveRating,
-      awayDefensiveRating: awayTeam.defensiveRating,
-      homeThreePointPct: (homeTeam.threePointPct || 36.5) / 100,
-      awayThreePointPct: (awayTeam.threePointPct || 36.5) / 100,
-      homeRestDays: homeTeam.restDays,
-      awayRestDays: awayTeam.restDays,
-      isFibaLeague,
-      homeWinPct,
-      awayWinPct
-    },
-    baseHomeScore,
-    baseAwayScore,
-    fairTotalLine
-  );
-  baseHomeScore = shrinkLambdaBayesian(nbaReg.regressedHomeScore, LEAGUE_AVG_TEAM_SCORE, 75);
-  baseAwayScore = shrinkLambdaBayesian(nbaReg.regressedAwayScore, LEAGUE_AVG_TEAM_SCORE, 75);
-  let preMatchHomeScore = Math.round(baseHomeScore * 10) / 10;
-  let preMatchAwayScore = Math.round(baseAwayScore * 10) / 10;
-  const preMatchTotalPoints = Math.round((preMatchHomeScore + preMatchAwayScore) * 10) / 10;
-  const rawZScore = (preMatchHomeScore - preMatchAwayScore) / 11.2;
-  const pHomeWinRawNormal = normalCDF(rawZScore) * 100;
-  const pHomeWinEnsemble = pHomeWinRawNormal * 0.7 + nbaReg.eloBradleyTerryHomeWinProb * 0.3;
-  const bayesWin = evaluateBayesianCredibility({
-    observedProbability: pHomeWinEnsemble,
-    category: "NBA_MONEYLINE_2WAY",
-    derbyOrRivalry: false,
-    fatiguePenalty: (homeTeam.restDays === 0 ? 0.05 : 0) + (awayTeam.restDays === 0 ? 0.06 : 0)
-  });
-  const modelPHomeWin = Math.round(bayesWin.posteriorProbability * 10) / 10;
-  const realHomeOdds = fixture.externalOdds?.homeMoneyline || fixture.consensusOdds?.homeMoneyline;
-  const realAwayOdds = fixture.externalOdds?.awayMoneyline || fixture.consensusOdds?.awayMoneyline;
-  const realSpread = fixture.externalOdds?.spreadPoint ?? parseMarketLine(fixture.consensusOdds?.spread);
-  const realTotal = fixture.externalOdds?.totalPoint ?? parseMarketLine(fixture.consensusOdds?.total);
-  const realOverOdds = fixture.externalOdds?.overOdds || fixture.consensusOdds?.overOdds;
-  const realUnderOdds = fixture.externalOdds?.underOdds || fixture.consensusOdds?.underOdds;
-  const hasValidTwoWayOdds = Boolean(
-    typeof realHomeOdds === "number" && typeof realAwayOdds === "number" && isFinite(realHomeOdds) && isFinite(realAwayOdds) && realHomeOdds >= 1.03 && realHomeOdds <= 25 && realAwayOdds >= 1.03 && realAwayOdds <= 25 && 1 / realHomeOdds + 1 / realAwayOdds >= 0.98 && 1 / realHomeOdds + 1 / realAwayOdds <= 1.2
-  );
-  let pHomeWin = modelPHomeWin;
-  let marketDivergenceWarning = false;
-  if (hasValidTwoWayOdds && realHomeOdds && realAwayOdds) {
-    const overround = 1 / realHomeOdds + 1 / realAwayOdds;
-    const marketHomeProb = 1 / realHomeOdds / overround * 100;
-    const divergence = Math.abs(modelPHomeWin - marketHomeProb);
-    let anchoredHome = modelPHomeWin;
-    if (divergence <= 12) {
-      anchoredHome = modelPHomeWin * 0.65 + marketHomeProb * 0.35;
-    } else if (divergence <= 25) {
-      anchoredHome = modelPHomeWin * 0.35 + marketHomeProb * 0.65;
-    } else {
-      anchoredHome = modelPHomeWin * 0.15 + marketHomeProb * 0.85;
-      marketDivergenceWarning = true;
-    }
-    pHomeWin = Math.max(8, Math.min(92, Math.round(anchoredHome * 10) / 10));
-    if (divergence > 15) {
-      const targetMargin = typeof realSpread === "number" && isFinite(realSpread) && Math.abs(realSpread) <= 24 ? -realSpread : Math.max(-16, Math.min(16, (pHomeWin - 50) * 0.3));
-      const halfTotal = preMatchTotalPoints / 2;
-      preMatchHomeScore = Math.round((halfTotal + targetMargin / 2) * 10) / 10;
-      preMatchAwayScore = Math.round((preMatchTotalPoints - preMatchHomeScore) * 10) / 10;
-    }
-  }
-  const pAwayWin = Math.round((100 - pHomeWin) * 10) / 10;
-  const preMatchDiff = preMatchHomeScore - preMatchAwayScore;
-  const fairSpread = Math.round(-preMatchDiff * 2) / 2;
-  let projectedHomeScore = preMatchHomeScore;
-  let projectedAwayScore = preMatchAwayScore;
-  let expectedPace = Math.round(basePace * 10) / 10;
-  const totalGameMinutes = isFibaLeague ? 40 : 48;
-  let minutesRemaining = totalGameMinutes;
-  if (isFinished) {
-    minutesRemaining = 0;
-    if (fixture.currentScore) {
-      projectedHomeScore = fixture.currentScore.home;
-      projectedAwayScore = fixture.currentScore.away;
-    } else {
-      projectedHomeScore = preMatchHomeScore;
-      projectedAwayScore = preMatchAwayScore;
-    }
-  } else if (isLive && fixture.currentScore) {
-    const curHome = fixture.currentScore.home;
-    const curAway = fixture.currentScore.away;
-    const curTotal = curHome + curAway;
-    const qMins2 = totalGameMinutes / 4;
-    let elapsedMinutes = qMins2;
-    if (fixture.livePeriod === "Q1") elapsedMinutes = qMins2 * 0.5;
-    else if (fixture.livePeriod === "Q2") elapsedMinutes = qMins2 * 1.5;
-    else if (fixture.livePeriod === "HT") elapsedMinutes = qMins2 * 2;
-    else if (fixture.livePeriod === "Q3") elapsedMinutes = qMins2 * 2.5;
-    else if (fixture.livePeriod === "Q4") elapsedMinutes = qMins2 * 3.5;
-    else if (fixture.livePeriod === "OT") elapsedMinutes = totalGameMinutes;
-    minutesRemaining = Math.max(0, totalGameMinutes - elapsedMinutes);
-    const fractionElapsed = elapsedMinutes / totalGameMinutes;
-    const fractionRemaining = minutesRemaining / totalGameMinutes;
-    if (fractionElapsed > 0.1 && curTotal > 15) {
-      const paceFactor = curTotal / (fractionElapsed * (preMatchHomeScore + preMatchAwayScore));
-      expectedPace = Math.round(basePace * Math.max(0.85, Math.min(1.2, paceFactor)) * 10) / 10;
-      const remainingHomeExp = preMatchHomeScore * fractionRemaining * paceFactor;
-      const remainingAwayExp = preMatchAwayScore * fractionRemaining * paceFactor;
-      projectedHomeScore = Math.round((curHome + remainingHomeExp) * 10) / 10;
-      projectedAwayScore = Math.round((curAway + remainingAwayExp) * 10) / 10;
-    }
-  }
-  const projectedTotalPoints = Math.round((projectedHomeScore + projectedAwayScore) * 10) / 10;
-  const bayesTotal = evaluateBayesianCredibility({
-    observedProbability: nbaReg.logisticOverTotalProb,
-    category: "SAFE_GOALS",
-    derbyOrRivalry: false
-  });
-  const overTotalProb = Math.round(bayesTotal.posteriorProbability * 10) / 10;
-  const underTotalProb = Math.round((100 - overTotalProb) * 10) / 10;
-  const halfMins = totalGameMinutes / 2;
-  const qMins = totalGameMinutes / 4;
-  const quarterWeights = [
-    { key: "Q1", label: "1er Cuarto (1Q)", weight: 0.254, elapsed: minutesRemaining <= totalGameMinutes - qMins },
-    { key: "Q2", label: "2do Cuarto (2Q)", weight: 0.246, elapsed: minutesRemaining <= halfMins },
-    { key: "Q3", label: "3er Cuarto (3Q)", weight: 0.252, elapsed: minutesRemaining <= qMins },
-    { key: "Q4", label: "4to Cuarto (4Q)", weight: 0.248, elapsed: minutesRemaining === 0 }
-  ];
-  const gameTotalSd = isFibaLeague ? 11.5 : 13.5;
-  const periodOverProb = (projectedTotal, line, gameShare) => Math.round(normalCDF((projectedTotal - line) / (gameTotalSd * Math.sqrt(gameShare))) * 1e3) / 10;
-  const quarterProjections = quarterWeights.map((qw, idx) => {
-    const qHome = Math.round(preMatchHomeScore * qw.weight * 10) / 10;
-    const qAway = Math.round(preMatchAwayScore * qw.weight * 10) / 10;
-    const qTotal = Math.round((qHome + qAway) * 10) / 10;
-    const qSpread = Math.round(-(qHome - qAway) * 2) / 2;
-    const minQFloor = isNcaaWomen ? 26.5 : isNcaaMen ? 29.5 : isFibaLeague ? 32.5 : 43.5;
-    const qOverLine = Math.max(minQFloor, Math.floor(qTotal - 2.5) + 0.5);
-    const qOverProb = periodOverProb(qTotal, qOverLine, 0.25);
-    let status = "PENDING";
-    let actualHome;
-    let actualAway;
-    const qKey = qw.key.toLowerCase();
-    if (fixture.quarters && fixture.quarters[qKey]) {
-      const qData = fixture.quarters[qKey];
-      if (qData.isCompleted) {
-        status = "FINAL";
-        actualHome = qData.home;
-        actualAway = qData.away;
-      } else if (qData.isCurrent) {
-        status = "IN_PLAY";
-        actualHome = qData.home;
-        actualAway = qData.away;
-      }
-    } else if ((isFinished || isLive) && fixture.currentScore) {
-      const curH = fixture.currentScore.home;
-      const curA = fixture.currentScore.away;
-      if (isFinished) {
-        status = "FINAL";
-        const splitsH = [
-          Math.round(curH * 0.26),
-          Math.round(curH * 0.24),
-          Math.round(curH * 0.25),
-          curH - Math.round(curH * 0.26) - Math.round(curH * 0.24) - Math.round(curH * 0.25)
-        ];
-        const splitsA = [
-          Math.round(curA * 0.25),
-          Math.round(curA * 0.25),
-          Math.round(curA * 0.24),
-          curA - Math.round(curA * 0.25) - Math.round(curA * 0.25) - Math.round(curA * 0.24)
-        ];
-        actualHome = splitsH[idx];
-        actualAway = splitsA[idx];
-      } else if (qw.elapsed) {
-        status = "FINAL";
-        actualHome = Math.round(qHome);
-        actualAway = Math.round(qAway);
-      }
-    }
-    return {
-      quarter: qw.key,
-      label: qw.label,
-      projectedHome: qHome,
-      projectedAway: qAway,
-      projectedTotal: qTotal,
-      favorite: qHome >= qAway ? homeTeam.shortName : awayTeam.shortName,
-      spread: qSpread,
-      overLine: qOverLine,
-      overProb: qOverProb,
-      underProb: Math.round((100 - qOverProb) * 10) / 10,
-      status,
-      actualHome,
-      actualAway
-    };
-  });
-  const firstHalfHome = Math.round((quarterProjections[0].projectedHome + quarterProjections[1].projectedHome) * 10) / 10;
-  const firstHalfAway = Math.round((quarterProjections[0].projectedAway + quarterProjections[1].projectedAway) * 10) / 10;
-  const q1Status = quarterProjections[0].status;
-  const q2Status = quarterProjections[1].status;
-  const q1ActualH = quarterProjections[0].actualHome;
-  const q2ActualH = quarterProjections[1].actualHome;
-  const q1ActualA = quarterProjections[0].actualAway;
-  const q2ActualA = quarterProjections[1].actualAway;
-  const has1HActuals = q1ActualH !== void 0 && q1ActualA !== void 0;
-  const actual1HHome = has1HActuals ? q1ActualH + (q2ActualH ?? 0) : void 0;
-  const actual1HAway = has1HActuals ? q1ActualA + (q2ActualA ?? 0) : void 0;
-  const firstHalfStatus = q1Status === "FINAL" && q2Status === "FINAL" || isFinished ? "FINAL" : q1Status !== "PENDING" || q2Status !== "PENDING" || isLive ? "IN_PLAY" : "PENDING";
-  const firstHalfLine = Math.max(isFibaLeague ? 69.5 : 88.5, Math.floor(firstHalfHome + firstHalfAway - 4.5) + 0.5);
-  const firstHalfOverProb = periodOverProb(firstHalfHome + firstHalfAway, firstHalfLine, 0.5);
-  quarterProjections.push({
-    quarter: "1H",
-    label: "1ra Mitad (1H)",
-    projectedHome: firstHalfHome,
-    projectedAway: firstHalfAway,
-    projectedTotal: Math.round((firstHalfHome + firstHalfAway) * 10) / 10,
-    favorite: firstHalfHome >= firstHalfAway ? homeTeam.shortName : awayTeam.shortName,
-    spread: Math.round(-(firstHalfHome - firstHalfAway) * 2) / 2,
-    overLine: firstHalfLine,
-    overProb: firstHalfOverProb,
-    underProb: Math.round((100 - firstHalfOverProb) * 10) / 10,
-    status: firstHalfStatus,
-    actualHome: actual1HHome,
-    actualAway: actual1HAway
-  });
-  const allKeyPlayers = [
-    ...homeTeam.keyPlayers || [],
-    ...awayTeam.keyPlayers || []
-  ];
-  const playerProps = allKeyPlayers.map((player, pIdx) => {
-    const isHomePlayer = player.team === homeTeam.name;
-    const playerTeam = isHomePlayer ? homeTeam : awayTeam;
-    const opponentTeam = isHomePlayer ? awayTeam : homeTeam;
-    const basePaceRatio = basePace / playerTeam.pace;
-    const defFactor = opponentTeam.defensiveRating / LEAGUE_AVG_ORTG;
-    const projPoints = Math.round(player.seasonPpg * basePaceRatio * defFactor * 10) / 10;
-    const pointsLine = Math.max(8.5, Math.floor(projPoints) - 0.5);
-    const zPoints = (projPoints - pointsLine) / 3.8;
-    const rawPtsProb = logisticSigmoid(zPoints) * 100;
-    const bayesPts = evaluateBayesianCredibility({
-      observedProbability: rawPtsProb,
-      category: "SHOTS",
-      derbyOrRivalry: false
-    });
-    const overPtsProb = Math.round(bayesPts.posteriorProbability * 10) / 10;
-    const lambda3pm = Math.max(0.05, player.season3pm * basePaceRatio * (opponentTeam.threePointAttemptRate > 0.4 ? 1.06 : 0.96));
-    const threePointersLine = Math.max(0.5, Math.floor(lambda3pm) + 0.5);
-    const raw3pmProb = poissonOver(lambda3pm, threePointersLine);
-    const bayes3pm = evaluateBayesianCredibility({
-      observedProbability: raw3pmProb,
-      category: "SHOTS",
-      derbyOrRivalry: false
-    });
-    const over3pmProb = Math.round(bayes3pm.posteriorProbability * 10) / 10;
-    const under3pmProb = Math.round((100 - over3pmProb) * 10) / 10;
-    const isGuard = player.position === "PG" || player.position === "SG";
-    const isBig = player.position === "PF" || player.position === "C";
-    const hasAstAverage = player.seasonApg > 0;
-    const hasRebAverage = player.seasonRpg > 0;
-    const baseAst = hasAstAverage ? player.seasonApg * basePaceRatio : isGuard ? 6.2 : isBig ? 2.8 : 4.2;
-    const baseReb = hasRebAverage ? player.seasonRpg * basePaceRatio : isBig ? 8.6 : isGuard ? 4.1 : 6.2;
-    const astLine = Math.max(0.5, Math.floor(baseAst) - 0.5);
-    const rebLine = Math.max(0.5, Math.floor(baseReb) - 0.5);
-    const praLine = Math.floor(projPoints + baseAst + baseReb) - 0.5;
-    const zPra = (projPoints + baseAst + baseReb - praLine) / 4.5;
-    const rawPraProb = logisticSigmoid(zPra) * 100;
-    const bayesPra = evaluateBayesianCredibility({
-      observedProbability: rawPraProb,
-      category: "SHOTS",
-      derbyOrRivalry: false
-    });
-    const overAstProb = hasAstAverage ? poissonOver(baseAst, astLine) : void 0;
-    const overRebProb = hasRebAverage ? poissonOver(baseReb, rebLine) : void 0;
-    const overPraProb = hasAstAverage && hasRebAverage ? Math.round(bayesPra.posteriorProbability * 10) / 10 : void 0;
-    return {
-      ...player,
-      projectedPoints: projPoints,
-      pointsLine,
-      overPointsProb: overPtsProb,
-      underPointsProb: Math.round((100 - overPtsProb) * 10) / 10,
-      projected3pm: Math.round(lambda3pm * 10) / 10,
-      threePointersLine,
-      over3pmProb,
-      under3pmProb,
-      astLine,
-      overAstProb,
-      rebLine,
-      overRebProb,
-      praLine,
-      overPraProb
-    };
-  });
-  const home3PA = basePace * (homeTeam.threePointAttemptRate || 0.4);
-  const away3PA = basePace * (awayTeam.threePointAttemptRate || 0.4);
-  const projHome3PM = Math.round(home3PA * ((homeTeam.threePointPct || 36.5) / 100) * 10) / 10;
-  const projAway3PM = Math.round(away3PA * ((awayTeam.threePointPct || 36.5) / 100) * 10) / 10;
-  const projTotal3PM = Math.round((projHome3PM + projAway3PM) * 10) / 10;
-  const threePointLine = Math.floor(projTotal3PM) - 0.5;
-  const over3PMProb = poissonOver(projTotal3PM, threePointLine);
-  const under3PMProb = Math.round((100 - over3PMProb) * 10) / 10;
-  const sortedShooters = [...playerProps].sort((a, b) => b.projected3pm - a.projected3pm);
-  const topShooter = sortedShooters[0];
-  const threePointersMarket = {
-    projectedHome3PM: projHome3PM,
-    projectedAway3PM: projAway3PM,
-    projectedTotal3PM: projTotal3PM,
-    threePointLine,
-    over3PMProb,
-    under3PMProb,
-    topShooterName: sanitizePlayerName(topShooter?.name, homeTeam.name) || homeTeam.shortName,
-    topShooter3PM: topShooter?.projected3pm || 2.8
-  };
-  const paceDiff = Math.abs(homeTeam.pace - awayTeam.pace);
-  const fasterTeam = homeTeam.pace > awayTeam.pace ? homeTeam.shortName : awayTeam.shortName;
-  const slowerTeam = homeTeam.pace > awayTeam.pace ? awayTeam.shortName : homeTeam.shortName;
-  const paceDifferentialExplanation = paceDiff >= 4 ? `Duelo de ritmos: ${fasterTeam} buscar\xE1 transici\xF3n r\xE1pida (${Math.max(homeTeam.pace, awayTeam.pace)} posesiones), mientras que ${slowerTeam} intentar\xE1 frenar el tempo en media cancha.` : `Ritmo emparejado: Ambos conjuntos promedian ~${expectedPace} posesiones por 48 minutos, favoreciendo posesiones ordenadas de media cancha.`;
-  const starHome = sanitizePlayerName(homeTeam.keyPlayers?.[0]?.name, homeTeam.name);
-  const starAway = sanitizePlayerName(awayTeam.keyPlayers?.[0]?.name, awayTeam.name);
-  const hasRealStars = starHome && starAway && starHome !== homeTeam.shortName && starAway !== awayTeam.shortName;
-  const keyMatchup = hasRealStars ? `Emparejamiento estelar: ${starHome} (${homeTeam.shortName}) vs ${starAway} (${awayTeam.shortName}).` : "";
-  const fairOddsHome = Math.max(1.05, Math.min(12, Math.round(100 / Math.max(8, pHomeWin) * 100) / 100));
-  const fairOddsAway = Math.max(1.05, Math.min(12, Math.round(100 / Math.max(8, pAwayWin) * 100) / 100));
-  const bookmakerHomeOdds = hasValidTwoWayOdds && realHomeOdds ? realHomeOdds : fairOddsHome;
-  const bookmakerAwayOdds = hasValidTwoWayOdds && realAwayOdds ? realAwayOdds : fairOddsAway;
-  const bookmakerSpread = realSpread !== void 0 ? realSpread : fairSpread;
-  const bookmakerTotal = realTotal !== void 0 ? realTotal : fairTotalLine;
-  const spreadPick = resolveSpreadPick(bookmakerSpread, preMatchDiff);
-  const realSpreadOdds = spreadPick.pickHome ? fixture.externalOdds?.homeSpreadOdds : fixture.externalOdds?.awaySpreadOdds;
-  const hasRealSpreadOdds = realSpread !== void 0 && isRealOdd(realSpreadOdds);
-  const hasRealTotalOdds = realTotal !== void 0 && isRealOdd(realOverOdds) && isRealOdd(realUnderOdds);
-  const homeEV = (pHomeWin / 100 * (bookmakerHomeOdds - 1) - (1 - pHomeWin / 100)) * 100;
-  const awayEV = (pAwayWin / 100 * (bookmakerAwayOdds - 1) - (1 - pAwayWin / 100)) * 100;
-  let valueBetDetected = false;
-  let valueSide;
-  let valueEdgePercent;
-  let valueExplanation;
-  const bookmakerName = fixture.externalOdds?.bookmaker || fixture.consensusOdds?.provider || "Casas de Apuestas";
-  if (hasValidTwoWayOdds && !marketDivergenceWarning && homeEV >= 2.5 && homeEV <= 15 && pHomeWin >= 45 && bookmakerHomeOdds <= 2.85) {
-    valueBetDetected = true;
-    valueSide = "HOME";
-    valueEdgePercent = Math.round(homeEV * 10) / 10;
-    valueExplanation = `Ventaja +EV en ${homeTeam.shortName} (@${bookmakerHomeOdds.toFixed(2)} en ${bookmakerName}): Probabilidad del modelo (${pHomeWin}%) supera la cuota de mercado.`;
-  } else if (hasValidTwoWayOdds && !marketDivergenceWarning && awayEV >= 2.5 && awayEV <= 15 && pAwayWin >= 42 && bookmakerAwayOdds <= 2.85) {
-    valueBetDetected = true;
-    valueSide = "AWAY";
-    valueEdgePercent = Math.round(awayEV * 10) / 10;
-    valueExplanation = `Ventaja +EV en ${awayTeam.shortName} (@${bookmakerAwayOdds.toFixed(2)} en ${bookmakerName}): Probabilidad del modelo (${pAwayWin}%) supera la cuota de mercado.`;
-  }
-  const analysisResult = {
-    matchId: fixture.id,
-    isLive,
-    expectedPace,
-    projectedHomeScore,
-    projectedAwayScore,
-    projectedTotalPoints,
-    preMatchHomeScore,
-    preMatchAwayScore,
-    preMatchTotalPoints,
-    isPreMatchLocked: Boolean(fixture.preMatchLocked),
-    pHomeWin,
-    pAwayWin,
-    fairSpread,
-    fairTotalLine,
-    overTotalProb,
-    underTotalProb,
-    threePointersMarket,
-    quarterProjections,
-    playerProps,
-    paceDifferentialExplanation,
-    keyMatchup,
-    marketOdds: {
-      bookmakerHomeOdds,
-      bookmakerAwayOdds,
-      bookmakerSpread,
-      bookmakerSpreadOdds: priceSelection(spreadPick.probability, hasRealSpreadOdds ? realSpreadOdds : void 0).odd,
-      bookmakerTotal,
-      bookmakerOverOdds: priceSelection(overTotalProb, hasRealTotalOdds ? realOverOdds : void 0).odd,
-      bookmakerUnderOdds: priceSelection(underTotalProb, hasRealTotalOdds ? realUnderOdds : void 0).odd,
-      hasRealOdds: hasValidTwoWayOdds,
-      hasRealSpreadOdds,
-      hasRealTotalOdds,
-      valueBetDetected,
-      valueSide,
-      valueEdgePercent,
-      valueExplanation,
-      marketDivergenceWarning,
-      fairHomeOdds: fairOddsHome,
-      fairAwayOdds: fairOddsAway
-    }
-  };
-  nbaAnalysisCache.set(liveKey, {
-    analysis: analysisResult,
-    timestamp: Date.now()
-  });
-  recordNBAModelPredictionFromAnalysis(fixture, analysisResult);
-  return analysisResult;
-}
-function extractNBABettingMarketSuggestions(fixture, analysis) {
-  if (!fixture || !fixture.id) return [];
-  const nbaAnalysis = analysis || calculateNBAAnalysis(fixture);
-  const homeName = fixture.homeTeam?.name || "Local";
-  const awayName = fixture.awayTeam?.name || "Visitante";
-  const matchName = `${homeName} vs ${awayName}`;
-  const leagueName = fixture.league?.name || "NBA";
-  const isFibaLeague = Boolean(fixture.league?.id && fixture.league.id !== "nba");
-  const sigma = isFibaLeague ? 11.5 : 13.5;
-  const suggestions = [];
-  const addCandidate = (category, label, probRaw, realOdd) => {
-    if (probRaw < 0.5 || probRaw > 0.95) return;
-    const impliedProb = Number(probRaw.toFixed(3));
-    const price = priceSelection(impliedProb * 100, realOdd);
-    const odds = price.odd;
-    const expectedValue = Number((price.valueEdgePct / 100).toFixed(3));
-    if (odds >= 1.18 && expectedValue >= -0.02) {
-      suggestions.push({
-        fixtureId: fixture.id,
-        espnEventId: fixture.espnEventId || normalizeMatchId(fixture.id),
-        matchName,
-        leagueName,
-        category,
-        label,
-        odds,
-        impliedProb,
-        expectedValue,
-        availableInColombianBooks: true,
-        sport: "NBA"
-      });
-    }
-  };
-  const rawPreMatchTotal = nbaAnalysis.preMatchTotalPoints ?? nbaAnalysis.projectedTotalPoints;
-  const extTotal = fixture.externalOdds?.totalPoint ?? parseMarketLine(fixture.consensusOdds?.total);
-  const preMatchTotal = typeof extTotal === "number" && isFinite(extTotal) && extTotal >= 110 && extTotal <= 270 ? Math.round((rawPreMatchTotal * 0.5 + extTotal * 0.5) * 10) / 10 : rawPreMatchTotal;
-  const safeOverLine = Math.floor(preMatchTotal - 12.5) + 0.5;
-  const zOver = (safeOverLine - preMatchTotal) / sigma;
-  const pOver = Math.max(0.01, Math.min(0.96, 1 - normalCDF(zOver)));
-  if (pOver >= 0.78) {
-    addCandidate("NBA_TOTAL_POINTS" /* NBA_TOTAL_POINTS */, `M\xE1s de ${safeOverLine} Puntos Totales`, pOver);
-  }
-  if (nbaAnalysis.expectedPace <= 100.5) {
-    const safeUnderLine = Math.floor(preMatchTotal + 13.5) + 0.5;
-    const zUnder = (safeUnderLine - preMatchTotal) / sigma;
-    const pUnder = Math.max(0.01, Math.min(0.96, normalCDF(zUnder)));
-    if (pUnder >= 0.78) {
-      addCandidate("NBA_TOTAL_POINTS" /* NBA_TOTAL_POINTS */, `Menos de ${safeUnderLine} Puntos Totales`, pUnder);
-    }
-  }
-  const hasHomeStarOut = (fixture.officialInjuries || []).some(
-    (inj) => inj.teamName?.toLowerCase().includes(fixture.homeTeam.name.toLowerCase()) && inj.status === "Out"
-  );
-  if (!hasHomeStarOut && nbaAnalysis.pHomeWin >= 68) {
-    const pHome = nbaAnalysis.pHomeWin / 100;
-    addCandidate("NBA_MONEYLINE" /* NBA_MONEYLINE */, `Gana ${homeName} (ML)`, pHome, nbaAnalysis.marketOdds?.hasRealOdds ? nbaAnalysis.marketOdds.bookmakerHomeOdds : void 0);
-  } else if (nbaAnalysis.pAwayWin >= 68) {
-    const hasAwayStarOut = (fixture.officialInjuries || []).some(
-      (inj) => inj.teamName?.toLowerCase().includes(fixture.awayTeam.name.toLowerCase()) && inj.status === "Out"
-    );
-    if (!hasAwayStarOut) {
-      const pAway = nbaAnalysis.pAwayWin / 100;
-      addCandidate("NBA_MONEYLINE" /* NBA_MONEYLINE */, `Gana ${awayName} (ML)`, pAway, nbaAnalysis.marketOdds?.hasRealOdds ? nbaAnalysis.marketOdds.bookmakerAwayOdds : void 0);
-    }
-  }
-  const isTrueNBA = fixture.league?.id === "nba" || (fixture.league?.name || "").toLowerCase() === "nba";
-  if (isTrueNBA) {
-    const nbaLineup = getNBALineupData(fixture);
-    const allActiveStarters = [...nbaLineup.homeStarters, ...nbaLineup.awayStarters].filter(
-      (p) => !p.isInjured && p.name && !p.name.includes("Titular") && !p.name.includes("Base") && !p.name.includes("P\xEDvot") && !p.name.includes("Escolta")
-    );
-    let added3pm = false;
-    let addedPts = false;
-    for (const player of allActiveStarters) {
-      if (!added3pm && player.threePm >= 2.4) {
-        const line3pm = Math.floor(player.threePm - 0.5) + 0.5;
-        const probOver = poissonOver(player.threePm, line3pm) / 100;
-        if (probOver >= 0.74) {
-          addCandidate("NBA_PLAYER_THREES" /* NBA_PLAYER_THREES */, `${player.name}: M\xE1s de ${line3pm} Triples`, probOver);
-          added3pm = true;
-        }
-      }
-      if (!addedPts && player.ppg >= 22) {
-        const safePtsLine = Math.floor(player.ppg - 4.5) + 0.5;
-        const zPts = (safePtsLine - player.ppg) / 5.2;
-        const probPts = Math.max(0.01, Math.min(0.96, 1 - normalCDF(zPts)));
-        if (probPts >= 0.74) {
-          addCandidate("NBA_PLAYER_POINTS" /* NBA_PLAYER_POINTS */, `${player.name}: M\xE1s de ${safePtsLine} Puntos`, probPts);
-          addedPts = true;
-        }
-      }
-      if (added3pm && addedPts) break;
-    }
-  }
-  return suggestions;
-}
-
-// src/services/mathEngine.ts
-var analysisCache = /* @__PURE__ */ new Map();
-function calculateMatchAnalysis(fixture) {
-  const liveCornersKey = fixture.liveStats ? `_c${fixture.liveStats.home.corners}_${fixture.liveStats.away.corners}_y${fixture.liveStats.home.yellowCards}_${fixture.liveStats.away.yellowCards}` : "";
-  const liveScoreKey = (fixture.status === "IN_PLAY" || fixture.status === "FINISHED") && fixture.currentScore ? `${fixture.id}_live_${fixture.currentScore.home}_${fixture.currentScore.away}_${fixture.currentScore.minute || 0}${liveCornersKey}` : `${fixture.id}${liveCornersKey}`;
-  if (liveScoreKey && analysisCache.has(liveScoreKey)) {
-    return analysisCache.get(liveScoreKey);
-  }
-  const homeTeam = fixture.homeTeam || { id: "h", name: "Local", shortName: "Local", restHours: 96, attackStrength: 1.35, defenseStrength: 0.9 };
-  const awayTeam = fixture.awayTeam || { id: "a", name: "Visita", shortName: "Visita", restHours: 96, attackStrength: 1.15, defenseStrength: 1.05 };
-  const league = fixture.league || { id: "l", name: "Liga Oficial", avgGoalsPerMatch: 2.7 };
-  const derbyOrRivalry = fixture.derbyOrRivalry;
-  const referee = fixture.referee || { name: "\xC1rbitro Oficial", avgYellowCards: 4.1, avgRedCards: 0.16, rigor: "Equilibrado" };
-  const travel = fixture.travel || { awayDistanceKm: 180, awayFlightHours: 0.5 };
-  const homeShort = homeTeam?.shortName || homeTeam?.name || "Local";
-  const awayShort = awayTeam?.shortName || awayTeam?.name || "Visita";
-  const homeRestHours = Number(homeTeam.restHours ?? 96) || 96;
-  const awayRestHours = Number(awayTeam.restHours ?? 96) || 96;
-  const homeRestPenalty = homeRestHours < 72 ? Math.min(0.09, 0.05 + (72 - homeRestHours) / 72 * 0.04) : 0;
-  const awayRestPenalty = awayRestHours < 72 ? Math.min(0.09, 0.05 + (72 - awayRestHours) / 72 * 0.04) : 0;
-  const awayTravelPenalty = travel.awayFlightHours > 3 ? Math.min(0.05, 0.02 + (travel.awayFlightHours - 3) * 0.01) : 0;
-  const awayTotalPenalty = Math.min(0.12, awayRestPenalty + awayTravelPenalty);
-  const fatigue = {
-    homeRestHours,
-    awayRestHours,
-    awayTravelKm: travel.awayDistanceKm,
-    awayTravelHours: travel.awayFlightHours,
-    awayPenaltyPercent: Math.round(awayTotalPenalty * 1e3) / 10,
-    homePenaltyPercent: Math.round(homeRestPenalty * 1e3) / 10,
-    fatigueDiagnosis: awayTotalPenalty > 0.07 ? `Desgaste severo en el cuadro visitante: ${awayRestHours}h de descanso y ${travel.awayDistanceKm}km de traslado. Penalizaci\xF3n de -${(awayTotalPenalty * 100).toFixed(1)}% en xG.` : awayTotalPenalty > 0.03 ? `Fatiga moderada para ${awayShort} (${awayRestHours}h de recuperaci\xF3n). Ligera desventaja de fondo f\xEDsico.` : `Condici\xF3n atl\xE9tica \xF3ptima en ambos planteles (>72h de recuperaci\xF3n entre competencias).`
-  };
-  const eloBt = evaluateEloAndBradleyTerry(homeTeam, awayTeam, homeRestPenalty, awayTotalPenalty);
-  const leagueMean = league.avgGoalsPerMatch ? league.avgGoalsPerMatch / 2 : 1.35;
-  const homeAdvantageFactor = 1.15;
-  const homeAttack = Number(homeTeam.attackStrength) || 1.35;
-  const awayAttack = Number(awayTeam.attackStrength) || 1.15;
-  const homeDefense = Number(homeTeam.defenseStrength) || 0.9;
-  const awayDefense = Number(awayTeam.defenseStrength) || 1.05;
-  let lambdaHome = leagueMean * homeAttack * awayDefense * homeAdvantageFactor * (1 - homeRestPenalty);
-  let lambdaAway = leagueMean * awayAttack * homeDefense * (1 - awayTotalPenalty);
-  if (isNaN(lambdaHome) || lambdaHome <= 0) lambdaHome = 1.45;
-  if (isNaN(lambdaAway) || lambdaAway <= 0) lambdaAway = 1.1;
-  const lineup = getSoccerLineupData({ ...fixture, liveRosters: void 0 });
-  const homeInjured = [...lineup.homeStarters, ...lineup.homeSubstitutes].filter((p) => p.isInjured);
-  const awayInjured = [...lineup.awayStarters, ...lineup.awaySubstitutes].filter((p) => p.isInjured);
-  homeInjured.forEach((p) => {
-    if (p.position === "DEL" || p.position === "MED") lambdaHome *= 0.94;
-    if (p.position === "DEF" || p.position === "POR") lambdaAway *= 1.05;
-  });
-  awayInjured.forEach((p) => {
-    if (p.position === "DEL" || p.position === "MED") lambdaAway *= 0.94;
-    if (p.position === "DEF" || p.position === "POR") lambdaHome *= 1.05;
-  });
-  lambdaHome = shrinkLambdaBayesian(lambdaHome, leagueMean, eloBt.formConsistencyScore);
-  lambdaAway = shrinkLambdaBayesian(lambdaAway, leagueMean, eloBt.formConsistencyScore);
-  lambdaHome = Math.max(0.35, Math.round(lambdaHome * 100) / 100);
-  lambdaAway = Math.max(0.28, Math.round(lambdaAway * 100) / 100);
-  const totalXG = Math.round((lambdaHome + lambdaAway) * 100) / 100;
-  const dcOutcome = outcomeProbabilities(buildScoreMatrix(lambdaHome, lambdaAway));
-  let pHomeWin = Math.round((70 * dcOutcome.home + 0.3 * eloBt.eloHomeWinProb) * 10) / 10;
-  let pDraw = Math.round((70 * dcOutcome.draw + 0.3 * eloBt.eloDrawProb) * 10) / 10;
-  let pAwayWin = Math.round((70 * dcOutcome.away + 0.3 * eloBt.eloAwayWinProb) * 10) / 10;
-  const extHomeOdd = fixture.externalOdds?.homeOdds;
-  const extDrawOdd = fixture.externalOdds?.drawOdds;
-  const extAwayOdd = fixture.externalOdds?.awayOdds;
-  const hasRealSoccerOdds = Boolean(
-    typeof extHomeOdd === "number" && typeof extAwayOdd === "number" && isFinite(extHomeOdd) && isFinite(extAwayOdd) && extHomeOdd >= 1.03 && extHomeOdd <= 35 && extAwayOdd >= 1.03 && extAwayOdd <= 35 && (!extDrawOdd || isFinite(extDrawOdd) && extDrawOdd >= 1.5 && extDrawOdd <= 25)
-  );
-  if (hasRealSoccerOdds && extHomeOdd && extAwayOdd) {
-    const invH = 1 / extHomeOdd;
-    const invA = 1 / extAwayOdd;
-    const invD = extDrawOdd ? 1 / extDrawOdd : Math.max(0.14, 1.06 - invH - invA);
-    const overround = invH + invD + invA;
-    if (overround >= 0.96 && overround <= 1.25) {
-      const mktH = invH / overround * 100;
-      const mktD = invD / overround * 100;
-      const mktA = invA / overround * 100;
-      const maxDiv = Math.max(Math.abs(pHomeWin - mktH), Math.abs(pAwayWin - mktA));
-      const modelWeight = maxDiv <= 15 ? 0.45 : 0.25;
-      const mktWeight = 1 - modelWeight;
-      pHomeWin = Math.round((pHomeWin * modelWeight + mktH * mktWeight) * 10) / 10;
-      pDraw = Math.round((pDraw * modelWeight + mktD * mktWeight) * 10) / 10;
-      pAwayWin = Math.round((pAwayWin * modelWeight + mktA * mktWeight) * 10) / 10;
-    }
-  }
-  const diff1x2 = 100 - (pHomeWin + pDraw + pAwayWin);
-  pDraw = Math.max(1, Math.round((pDraw + diff1x2) * 10) / 10);
-  const reconciled = reconcileScoreModel(lambdaHome, lambdaAway, {
-    home: pHomeWin,
-    draw: pDraw,
-    away: pAwayWin
-  });
-  lambdaHome = Math.round(reconciled.lambdaHome * 100) / 100;
-  lambdaAway = Math.round((totalXG - lambdaHome) * 100) / 100;
-  let bttsYesProb = 0;
-  let over15Prob = 0;
-  let over25Prob = 0;
-  let over35Prob = 0;
-  let closeMatchProb = 0;
-  let wideWinProb = 0;
-  const scoreRankList = [];
-  const scoreMatrix = reconciled.matrix.map(
-    (row, x) => row.map((cell, y) => {
-      const pct = cell * 100;
-      if (x >= 1 && y >= 1) bttsYesProb += pct;
-      if (x + y > 1.5) over15Prob += pct;
-      if (x + y > 2.5) over25Prob += pct;
-      if (x + y > 3.5) over35Prob += pct;
-      if (Math.abs(x - y) <= 1) closeMatchProb += pct;
-      else wideWinProb += pct;
-      scoreRankList.push({ score: `${x}-${y}`, home: x, away: y, probability: Math.round(pct * 10) / 10 });
-      return Math.round(pct * 100) / 100;
-    })
-  );
-  const fairOddsHome = pHomeWin > 0 ? Math.round(100 / pHomeWin * 100) / 100 : 99;
-  const fairOddsDraw = pDraw > 0 ? Math.round(100 / pDraw * 100) / 100 : 99;
-  const fairOddsAway = pAwayWin > 0 ? Math.round(100 / pAwayWin * 100) / 100 : 99;
-  scoreRankList.sort((a, b) => b.probability - a.probability);
-  const mostLikelyScores = scoreRankList.slice(0, 5);
-  const dixonColes = {
-    lambdaHome,
-    lambdaAway,
-    totalXG,
-    pHomeWin,
-    pDraw,
-    pAwayWin,
-    fairOddsHome,
-    fairOddsDraw,
-    fairOddsAway,
-    scoreMatrix,
-    mostLikelyScores
-  };
-  const isTopClash = homeTeam.rank <= 4 && awayTeam.rank <= 4;
-  const isRelegationBattle = homeTeam.rank >= 17 || awayTeam.rank >= 17;
-  const isDirectTableFight = Math.abs(homeTeam.rank - awayTeam.rank) <= 3;
-  let urgencyScore = 5;
-  let homeContext = "Zona Media de la Tabla";
-  let awayContext = "Zona Media de la Tabla";
-  if (homeTeam.rank <= 2) homeContext = "Pelea frontal por el Liderato y Campeonato";
-  else if (homeTeam.rank <= 4) homeContext = "Puestos de Clasificaci\xF3n a Champions League";
-  else if (homeTeam.rank <= 7) homeContext = "Aspiraci\xF3n a Copas Europeas / Internacionales";
-  else if (homeTeam.rank >= 18) homeContext = "Zona Cr\xEDtica de Descenso Directo";
-  else if (homeTeam.rank >= 16) homeContext = "Alerta de Permanencia en Primera Divisi\xF3n";
-  if (awayTeam.rank <= 2) awayContext = "Pelea frontal por el Liderato y Campeonato";
-  else if (awayTeam.rank <= 4) awayContext = "Puestos de Clasificaci\xF3n a Champions League";
-  else if (awayTeam.rank <= 7) awayContext = "Aspiraci\xF3n a Copas Europeas / Internacionales";
-  else if (awayTeam.rank >= 18) awayContext = "Zona Cr\xEDtica de Descenso Directo";
-  else if (awayTeam.rank >= 16) awayContext = "Alerta de Permanencia en Primera Divisi\xF3n";
-  if (isTopClash) urgencyScore += 3;
-  if (isRelegationBattle) urgencyScore += 2;
-  if (derbyOrRivalry) urgencyScore += 3;
-  if (isDirectTableFight) urgencyScore += 1;
-  urgencyScore = Math.min(10, Math.max(3, urgencyScore));
-  const urgency = {
-    homeRank: homeTeam.rank,
-    awayRank: awayTeam.rank,
-    homePoints: homeTeam.points,
-    awayPoints: awayTeam.points,
-    homeContext,
-    awayContext,
-    urgencyIndex: urgencyScore,
-    motivationSummary: derbyOrRivalry ? `M\xE1xima fricci\xF3n: Derbi / Cl\xE1sico con ${urgencyScore}/10 en \xEDndice de urgencia. Tensi\xF3n multiplicada por rivalidad hist\xF3rica.` : isTopClash ? `Choque en la c\xFAspide (${homeTeam.rank}\xBA vs ${awayTeam.rank}\xBA): Duelo directo por el t\xEDtulo con urgencia ${urgencyScore}/10.` : isRelegationBattle ? `Partidazo dram\xE1tico por la permanencia. Puntos cruciales para evitar el descenso directo.` : `Encuentro de alta demanda competitiva en calendario regular (${urgencyScore}/10 de urgencia).`
-  };
-  const expected1stHalfGoals = Math.round(totalXG * 0.435 * 100) / 100;
-  const expected2ndHalfGoals = Math.round(totalXG * 0.565 * 100) / 100;
-  const firstHalfPercent = 31.5;
-  const secondHalfPercent = 48;
-  const equalPercent = 20.5;
-  const firstHalfGoalProb = Math.min(92, Math.round((1 - Math.exp(-expected1stHalfGoals)) * 1e3) / 10);
-  const secondHalfGoalProb = Math.min(94, Math.round((1 - Math.exp(-expected2ndHalfGoals)) * 1e3) / 10);
-  const halfGoals = {
-    firstHalfPercent,
-    secondHalfPercent,
-    equalPercent,
-    expected1stHalfGoals,
-    expected2ndHalfGoals,
-    rationale: `El modelo proyecta mayor resoluci\xF3n en la 2\xAA Mitad (${secondHalfGoalProb}% de prob. de gol en 2T vs ${firstHalfGoalProb}% en 1T), producto del desgaste f\xEDsico y los ajustes t\xE1cticos (${expected2ndHalfGoals} xG en 2T vs ${expected1stHalfGoals} xG en 1T).`
-  };
-  const calibratedGoals = calibrateGoalsMarketsWithLogisticRegression(
-    {
-      bttsYes: bttsYesProb,
-      over15: over15Prob,
-      over25: over25Prob,
-      over35: over35Prob
-    },
-    {
-      lambdaHome,
-      lambdaAway,
-      totalXG,
-      urgencyScore,
-      homeAttack,
-      awayAttack,
-      homeDefense,
-      awayDefense
-    }
-  );
-  const bttsYes = calibratedGoals.bttsYes;
-  const bttsNo = Math.round((100 - bttsYes) * 10) / 10;
-  const over15 = calibratedGoals.over15;
-  const under15 = Math.round((100 - over15) * 10) / 10;
-  const over25 = calibratedGoals.over25;
-  const under25 = Math.round((100 - over25) * 10) / 10;
-  const over35 = calibratedGoals.over35;
-  const under35 = Math.round((100 - over35) * 10) / 10;
-  const doubleChance1X = Math.min(96, Math.round((pHomeWin + pDraw) * 10) / 10);
-  const doubleChanceX2 = Math.min(96, Math.round((pAwayWin + pDraw) * 10) / 10);
-  const doubleChance12 = Math.min(96, Math.round((pHomeWin + pAwayWin) * 10) / 10);
-  const goalsMarket = {
-    bttsYes,
-    bttsNo,
-    over15,
-    under15,
-    over25,
-    under25,
-    over35,
-    under35,
-    doubleChance1X,
-    doubleChanceX2,
-    doubleChance12,
-    firstHalfGoalProb,
-    secondHalfGoalProb
-  };
-  const isLiveOrDone = fixture.status === "IN_PLAY" || fixture.status === "FINISHED";
-  const homeShotsAvg = Number(homeTeam.avgShotsPerMatch ?? 13) || 13;
-  const homeSOTAvg = Number(homeTeam.avgShotsOnTarget ?? 4.5) || 4.5;
-  const awayShotsAvg = Number(awayTeam.avgShotsPerMatch ?? 10.5) || 10.5;
-  const awaySOTAvg = Number(awayTeam.avgShotsOnTarget ?? 3.6) || 3.6;
-  const baseHomeShots = homeShotsAvg * (awayDefense * 0.95);
-  const baseHomeSOT = homeSOTAvg * (awayDefense * 0.92);
-  const baseAwayShots = awayShotsAvg * (homeDefense * 0.9) * (1 - awayTotalPenalty);
-  const baseAwaySOT = awaySOTAvg * (homeDefense * 0.9) * (1 - awayTotalPenalty);
-  const homeTotalShots = Math.round(baseHomeShots * 10) / 10;
-  const homeShotsOnTarget = Math.round(baseHomeSOT * 10) / 10;
-  const awayTotalShots = Math.round(baseAwayShots * 10) / 10;
-  const awayShotsOnTarget = Math.round(baseAwaySOT * 10) / 10;
-  const homeStarObj = homeTeam.starPlayer || {
-    name: `${homeShort} #9`,
-    position: "DEL",
-    goalConversionRate: 0.24,
-    expectedShots: 2.8,
-    expectedShotsOnTarget: 1.2
-  };
-  const awayStarObj = awayTeam.starPlayer || {
-    name: `${awayShort} #9`,
-    position: "DEL",
-    goalConversionRate: 0.23,
-    expectedShots: 2.5,
-    expectedShotsOnTarget: 1.1
-  };
-  const homeStrikerLambda = lambdaHome * 0.38 * ((homeStarObj.goalConversionRate || 0.24) / 0.25);
-  const homeStrikerGoalProb = Math.round((1 - Math.exp(-homeStrikerLambda)) * 1e3) / 10;
-  const awayStrikerLambda = lambdaAway * 0.4 * ((awayStarObj.goalConversionRate || 0.23) / 0.25);
-  const awayStrikerGoalProb = Math.round((1 - Math.exp(-awayStrikerLambda)) * 1e3) / 10;
-  const resolvedHomeStarName = resolveTeamStarPlayerName(
-    homeTeam.name,
-    homeStarObj.name,
-    fixture.liveRosters?.homeStarters
-  );
-  const resolvedAwayStarName = resolveTeamStarPlayerName(
-    awayTeam.name,
-    awayStarObj.name,
-    fixture.liveRosters?.awayStarters
-  );
-  const shotsAndPlayers = {
-    homeTotalShots,
-    homeShotsOnTarget,
-    awayTotalShots,
-    awayShotsOnTarget,
-    homeStar: {
-      name: resolvedHomeStarName,
-      position: homeStarObj.position || "DEL",
-      expectedShots: Math.round((homeStarObj.expectedShots || 2.8) * (awayDefense * 0.96) * 10) / 10,
-      expectedShotsOnTarget: Math.round((homeStarObj.expectedShotsOnTarget || 1.2) * (awayDefense * 0.95) * 10) / 10,
-      anytimeGoalProb: homeStrikerGoalProb
-    },
-    awayStar: {
-      name: resolvedAwayStarName,
-      position: awayStarObj.position || "DEL",
-      expectedShots: Math.round((awayStarObj.expectedShots || 2.5) * (1 - awayTotalPenalty) * 10) / 10,
-      expectedShotsOnTarget: Math.round((awayStarObj.expectedShotsOnTarget || 1.1) * (1 - awayTotalPenalty) * 10) / 10,
-      anytimeGoalProb: awayStrikerGoalProb
-    }
-  };
-  const cornersReg = predictCornersByMultipleRegression({
-    baseHomeShots,
-    baseAwayShots,
-    homeAttack,
-    awayAttack,
-    urgencyScore,
-    derbyOrRivalry: Boolean(derbyOrRivalry),
-    eloDiffWithHomeAdvantage: eloBt.homeEloRating + 45 - eloBt.awayEloRating,
-    homeAvgCornersFor: 5.4,
-    awayAvgCornersFor: 4.5
-  });
-  const lambdaHomeCorners = cornersReg.lambdaHomeCorners;
-  const lambdaAwayCorners = cornersReg.lambdaAwayCorners;
-  const expectedTotalCorners = cornersReg.expectedTotalCorners;
-  const calcCornerOverProb = (lineFloor) => {
-    return Math.round((1 - negativeBinomialCdf(lineFloor, expectedTotalCorners, DEFAULT_DISPERSION_R.corners)) * 1e3) / 10;
-  };
-  const cornersOver75 = calcCornerOverProb(7);
-  const cornersOver85 = calcCornerOverProb(8);
-  const cornersOver95 = calcCornerOverProb(9);
-  const cornersOver105 = calcCornerOverProb(10);
-  const cornersUnder95 = Math.round((100 - cornersOver95) * 10) / 10;
-  const cornersUnder105 = Math.round((100 - cornersOver105) * 10) / 10;
-  const optimalCorner = selectOptimalCornerLineByDecisionTree({
-    expectedTotalCorners,
-    cornersOver75,
-    cornersOver85,
-    cornersOver95,
-    cornersUnder95,
-    cornersUnder105
-  });
-  const recommendedCornerLine = optimalCorner.recommendedCornerLine;
-  const recommendedCornerProb = optimalCorner.recommendedCornerProb;
-  const recommendedCornerOdd = optimalCorner.recommendedCornerOdd;
-  const cornersMarket = {
-    lambdaHomeCorners,
-    lambdaAwayCorners,
-    expectedTotalCorners,
-    over75: cornersOver75,
-    over85: cornersOver85,
-    over95: cornersOver95,
-    over105: cornersOver105,
-    under95: cornersUnder95,
-    under105: cornersUnder105,
-    recommendedLine: recommendedCornerLine,
-    recommendedProb: recommendedCornerProb,
-    recommendedOdd: recommendedCornerOdd
-  };
-  const cardsReg = predictCardsByMultipleRegression({
-    refereeAvgYellowCards: referee.avgYellowCards,
-    refereeRigor: referee.rigor,
-    derbyOrRivalry: Boolean(derbyOrRivalry),
-    isTopClash,
-    isRelegationBattle,
-    homeAttackStrength: homeAttack,
-    awayAttackStrength: awayAttack,
-    urgencyIndex: urgencyScore
-  });
-  const tensionFactor = cardsReg.tensionFactor;
-  const expectedYellowCards = cardsReg.expectedYellowCards;
-  const expectedHomeYellows = cardsReg.expectedHomeYellows;
-  const expectedAwayYellows = cardsReg.expectedAwayYellows;
-  const calcCardsOverProb = (lineFloor) => {
-    return Math.round((1 - negativeBinomialCdf(lineFloor, expectedYellowCards, DEFAULT_DISPERSION_R.cards)) * 1e3) / 10;
-  };
-  const over35CardsProb = calcCardsOverProb(3);
-  const over45CardsProb = calcCardsOverProb(4);
-  const under45CardsProb = Math.round((100 - over45CardsProb) * 10) / 10;
-  const under55CardsProb = Math.round((100 - calcCardsOverProb(5)) * 10) / 10;
-  const optimalCard = selectOptimalCardLineByDecisionTree({
-    expectedYellowCards,
-    over35CardsProb,
-    over45CardsProb,
-    under45CardsProb,
-    under55CardsProb,
-    refereeRigor: referee.rigor
-  });
-  const recommendedCardPick = optimalCard.recommendedCardPick;
-  const recommendedCardProb = optimalCard.recommendedCardProb;
-  const recommendedCardOdd = optimalCard.recommendedCardOdd;
-  const baseRed = referee.avgRedCards || 0.16;
-  const expectedRedCards = Math.round(Math.min(0.35, Math.max(0.08, baseRed * tensionFactor)) * 100) / 100;
-  const redCardRiskPercent = Math.round((1 - Math.exp(-expectedRedCards)) * 1e3) / 10;
-  const refereeCards = {
-    refereeName: referee.name,
-    rigor: referee.rigor,
-    rigorFactor: 1,
-    matchTensionFactor: Math.round(tensionFactor * 100) / 100,
-    expectedYellowCards,
-    expectedHomeYellows,
-    expectedAwayYellows,
-    expectedRedCards,
-    redCardRiskPercent,
-    over35CardsProb,
-    over45CardsProb,
-    under45CardsProb,
-    under55CardsProb,
-    recommendedCardPick,
-    recommendedCardProb,
-    recommendedCardOdd,
-    tensionExplanation: isLiveOrDone && fixture.liveStats ? `En tiempo real: ${fixture.liveStats.home.yellowCards + fixture.liveStats.away.yellowCards} \u{1F7E8} (${fixture.liveStats.home.yellowCards} ${homeShort} / ${fixture.liveStats.away.yellowCards} ${awayShort}). Proyecci\xF3n final: ~${expectedYellowCards} amarillas.` : referee.rigor === "Severo" ? `\xC1rbitro estricto (${referee.name}). Se proyectan ~${expectedYellowCards} amarillas (${expectedHomeYellows} ${homeShort} / ${expectedAwayYellows} ${awayShort}).` : referee.rigor === "Flexible" ? `\xC1rbitro permisivo (${referee.name}). Tiende a dar fluidez con ~${expectedYellowCards} amarillas (${expectedHomeYellows} ${homeShort} / ${expectedAwayYellows} ${awayShort}).` : `\xC1rbitro equilibrado (${referee.name}). Promedio estimado de ${expectedYellowCards} amarillas (${expectedHomeYellows} ${homeShort} / ${expectedAwayYellows} ${awayShort}).`
-  };
-  const lateGoalLambda = totalXG * 0.28 * (urgencyScore >= 7 ? 1.15 : 1);
-  const lateGoalPercent = Math.round((1 - Math.exp(-lateGoalLambda)) * 1e3) / 10;
-  const dramaRating = lateGoalPercent >= 62 ? "Alta Intensidad" : lateGoalPercent >= 48 ? "Media Intensidad" : "Partido Controlado";
-  const lateGoals = {
-    lateGoalPercent,
-    dramaRating,
-    rationale: lateGoalPercent >= 60 ? `Probabilidad cr\xEDtica de gol tard\xEDo del ${lateGoalPercent}% en el tramo final (min 75-90+), propulsado por la necesidad urgente de puntos y la apertura de l\xEDneas.` : `Estimaci\xF3n est\xE1ndar de gol en el cierre (${lateGoalPercent}%). Menor riesgo de colapso defensivo tard\xEDo.`
-  };
-  const homeCleanSheetPercent = Math.round(Math.exp(-lambdaAway) * 1e3) / 10;
-  const awayCleanSheetPercent = Math.round(Math.exp(-lambdaHome) * 1e3) / 10;
-  const cleanSheet = {
-    homeCleanSheetPercent,
-    awayCleanSheetPercent,
-    homeDefenseRating: homeCleanSheetPercent >= 40 ? "Defensa de Hierro" : homeCleanSheetPercent >= 28 ? "Solidez Moderada" : "Permisiva / Vulnerable",
-    awayDefenseRating: awayCleanSheetPercent >= 35 ? "Bloque Bajo Resiliente" : awayCleanSheetPercent >= 22 ? "Solidez Moderada" : "Riesgo Alto de Encajar"
-  };
-  const closeMatchPercent = Math.round(closeMatchProb * 10) / 10;
-  const wideWinPercent = Math.round(wideWinProb * 10) / 10;
-  const bookmakerHomeOdds = hasRealSoccerOdds && extHomeOdd ? extHomeOdd : fairOddsHome;
-  const bookmakerDrawOdds = hasRealSoccerOdds && extDrawOdd ? extDrawOdd : fairOddsDraw;
-  const bookmakerAwayOdds = hasRealSoccerOdds && extAwayOdd ? extAwayOdd : fairOddsAway;
-  const impliedHomeProb = Math.round(1 / bookmakerHomeOdds * 1e3) / 10;
-  const impliedDrawProb = Math.round(1 / bookmakerDrawOdds * 1e3) / 10;
-  const impliedAwayProb = Math.round(1 / bookmakerAwayOdds * 1e3) / 10;
-  const [fairMarketHomeProb, fairMarketDrawProb, fairMarketAwayProb] = removeOverround([
-    bookmakerHomeOdds,
-    bookmakerDrawOdds,
-    bookmakerAwayOdds
-  ]);
-  const blendedHomeProb = blendModelWithFairMarket(pHomeWin, fairMarketHomeProb);
-  const blendedDrawProb = blendModelWithFairMarket(pDraw, fairMarketDrawProb);
-  const blendedAwayProb = blendModelWithFairMarket(pAwayWin, fairMarketAwayProb);
-  let valueBetDetected = false;
-  let valueSide;
-  let valueEdgePercent;
-  let valueExplanation;
-  const edgeHome = Math.round((blendedHomeProb - impliedHomeProb) * 10) / 10;
-  const edgeAway = Math.round((blendedAwayProb - impliedAwayProb) * 10) / 10;
-  const edgeDraw = Math.round((blendedDrawProb - impliedDrawProb) * 10) / 10;
-  if (hasRealSoccerOdds) {
-    if (edgeHome >= 4) {
-      valueBetDetected = true;
-      valueSide = "1";
-      valueEdgePercent = edgeHome;
-      valueExplanation = `Ventaja en ${homeShort}: Probabilidad calibrada (65% modelo / 35% mercado justo) de ${blendedHomeProb}% vs cuota real ${bookmakerHomeOdds.toFixed(2)} (implica ${impliedHomeProb}%). Valor neto de +${edgeHome}%.`;
-    } else if (edgeAway >= 4) {
-      valueBetDetected = true;
-      valueSide = "2";
-      valueEdgePercent = edgeAway;
-      valueExplanation = `Ventaja en ${awayShort}: Probabilidad calibrada (65% modelo / 35% mercado justo) de ${blendedAwayProb}% vs cuota real ${bookmakerAwayOdds.toFixed(2)} (implica ${impliedAwayProb}%). Valor neto de +${edgeAway}%.`;
-    } else if (edgeDraw >= 4.5) {
-      valueBetDetected = true;
-      valueSide = "X";
-      valueEdgePercent = edgeDraw;
-      valueExplanation = `Ventaja en Empate: Probabilidad calibrada (65% modelo / 35% mercado justo) de ${blendedDrawProb}% vs cuota real ${bookmakerDrawOdds.toFixed(2)} (implica ${impliedDrawProb}%). Valor neto de +${edgeDraw}%.`;
-    }
-  }
-  const marketOdds = {
-    provider: hasRealSoccerOdds ? fixture.externalOdds?.provider || "Consenso Real de Mercado (ESPN)" : "L\xEDnea Justa del Modelo (Sin cuota externa)",
-    bookmakerHomeOdds,
-    bookmakerDrawOdds,
-    bookmakerAwayOdds,
-    impliedHomeProb,
-    impliedDrawProb,
-    impliedAwayProb,
-    hasRealOdds: hasRealSoccerOdds,
-    valueBetDetected,
-    valueSide,
-    valueEdgePercent,
-    valueExplanation
-  };
-  const candidatePicks = [];
-  const maxWinnerProb = Math.max(pHomeWin, pAwayWin);
-  if (doubleChance1X >= doubleChanceX2 && doubleChance1X >= 64 && doubleChance1X <= 87) {
-    const odd = Math.max(1.2, Math.round(100 / doubleChance1X * 100) / 100);
-    candidatePicks.push({
-      id: "dc_1x",
-      category: "DOUBLE_CHANCE",
-      categoryLabel: "\u{1F6E1}\uFE0F Doble Oportunidad",
-      label: `Gana o Empata ${homeShort} (1X)`,
-      plainTitle: `${homeShort} gana o empata el partido (Doble Oportunidad 1X)`,
-      probability: doubleChance1X,
-      fairOdd: odd,
-      riskLevel: doubleChance1X >= 72 ? "Riesgo Bajo" : "Riesgo Moderado",
-      whySaferThanWinner: `Elegir solo ganador directo tiene ${pHomeWin}% de \xE9xito, pero cubriendo tambi\xE9n el empate (${pDraw}%) subes tu probabilidad real al ${doubleChance1X}%.`,
-      stepByStepGuide: {
-        step1: `Entra al partido y busca la secci\xF3n llamada "Doble Oportunidad".`,
-        step2: `Selecciona la opci\xF3n "1X" o "${homeShort} o Empate".`,
-        step3: `Ganas tu apuesta si ${homeShort} gana O si el partido termina empatado.`
-      },
-      glossaryTerm: {
-        term: "Doble Oportunidad (1X)",
-        definition: "Apuesta donde cubres 2 de los 3 resultados posibles del partido al mismo tiempo (Victoria Local + Empate).",
-        example: `Si queda 1-0, 2-0, 0-0 o 1-1, ganas la apuesta. Solo pierdes si gana ${awayShort}.`
-      }
-    });
-  } else if (doubleChanceX2 > doubleChance1X && doubleChanceX2 >= 64 && doubleChanceX2 <= 87) {
-    const odd = Math.max(1.2, Math.round(100 / doubleChanceX2 * 100) / 100);
-    candidatePicks.push({
-      id: "dc_x2",
-      category: "DOUBLE_CHANCE",
-      categoryLabel: "\u{1F6E1}\uFE0F Doble Oportunidad",
-      label: `Gana o Empata ${awayShort} (X2)`,
-      plainTitle: `${awayShort} gana o empata el partido (Doble Oportunidad X2)`,
-      probability: doubleChanceX2,
-      fairOdd: odd,
-      riskLevel: doubleChanceX2 >= 72 ? "Riesgo Bajo" : "Riesgo Moderado",
-      whySaferThanWinner: `Apostar solo a que gana ${awayShort} tiene ${pAwayWin}%, mientras que sumando el empate (${pDraw}%) aseguras un ${doubleChanceX2}% de probabilidad real.`,
-      stepByStepGuide: {
-        step1: `Busca dentro del partido el mercado "Doble Oportunidad".`,
-        step2: `Marca la casilla "X2" o "Empate o ${awayShort}".`,
-        step3: `Cobras si ${awayShort} gana por cualquier marcador o si empatan.`
-      },
-      glossaryTerm: {
-        term: "Doble Oportunidad (X2)",
-        definition: "Te permite ganar con dos resultados: si gana el equipo visitante o si el partido termina en empate.",
-        example: `Si el partido queda 0-0, 1-1 o gana ${awayShort} 0-1, t\xFA ganas.`
-      }
-    });
-  }
-  candidatePicks.push({
-    id: "corners_best",
-    category: "CORNERS",
-    categoryLabel: "\u{1F6A9} Tiros de Esquina",
-    label: `${recommendedCornerLine} (${expectedTotalCorners} proy.)`,
-    plainTitle: `${recommendedCornerLine} en total (${expectedTotalCorners} proyectados)`,
-    probability: recommendedCornerProb,
-    fairOdd: recommendedCornerOdd,
-    riskLevel: recommendedCornerProb >= 70 ? "Riesgo Bajo" : "Riesgo Moderado",
-    whySaferThanWinner: `No importa qui\xE9n gane ni qui\xE9n meta los goles: los dos equipos promedian ${homeTotalShots + awayTotalShots} remates combinados que generan ~${expectedTotalCorners} c\xF3rners (${recommendedCornerProb}% vs ${maxWinnerProb}% del ganador).`,
-    stepByStepGuide: {
-      step1: `Ve a la pesta\xF1a "C\xF3rners" o "Tiros de Esquina" dentro del partido.`,
-      step2: `Busca "Total de C\xF3rners" y elige "${recommendedCornerLine}".`,
-      step3: `Se suman los c\xF3rners de ${homeShort} (~${lambdaHomeCorners}) y ${awayShort} (~${lambdaAwayCorners}). No importa qui\xE9n gane el partido.`
-    },
-    glossaryTerm: {
-      term: recommendedCornerLine,
-      definition: "Suma todos los tiros de esquina que cobren ambos equipos durante los 90 minutos reglamentarios.",
-      example: recommendedCornerLine.includes("M\xE1s de 8.5") ? "Si entre los dos equipos cobran 9, 10 o m\xE1s tiros de esquina, ganas la apuesta." : recommendedCornerLine.includes("M\xE1s de 7.5") ? "Si entre los dos equipos cobran 8 o m\xE1s tiros de esquina en total, ganas." : "Si en todo el partido hay 10 tiros de esquina o menos entre ambos, ganas."
-    }
-  });
-  candidatePicks.push({
-    id: "cards_best",
-    category: "CARDS",
-    categoryLabel: "\u{1F7E8} Tarjetas del Partido",
-    label: `${recommendedCardPick} (~${expectedYellowCards} esp.)`,
-    plainTitle: `${recommendedCardPick} (\xC1rbitro: ${referee.name})`,
-    probability: recommendedCardProb,
-    fairOdd: recommendedCardOdd,
-    riskLevel: recommendedCardProb >= 70 ? "Riesgo Bajo" : "Riesgo Moderado",
-    whySaferThanWinner: `El \xE1rbitro ${referee.name} (${referee.rigor}) y la tensi\xF3n del partido proyectan ${expectedYellowCards} amarillas (${recommendedCardProb}% de probabilidad real frente a ${maxWinnerProb}% de acertar ganador).`,
-    stepByStepGuide: {
-      step1: `Entra a la pesta\xF1a "Tarjetas" en tu aplicaci\xF3n de apuestas.`,
-      step2: `En "Total de Tarjetas", selecciona "${recommendedCardPick}".`,
-      step3: `Cuentan las tarjetas de ambos equipos (${expectedHomeYellows} esp. ${homeShort} + ${expectedAwayYellows} esp. ${awayShort}).`
-    },
-    glossaryTerm: {
-      term: recommendedCardPick,
-      definition: "Pron\xF3stico basado en la cantidad total de tarjetas amarillas/rojas mostradas por el \xE1rbitro a los dos equipos.",
-      example: recommendedCardPick.includes("M\xE1s de 3.5") ? "Con que el \xE1rbitro saque 4 o m\xE1s tarjetas en total entre ambos equipos, ganas." : recommendedCardPick.includes("M\xE1s de 4.5") ? "Con que haya 5 o m\xE1s tarjetas en total en el partido, ganas." : "Ganas si el partido se mantiene limpio y no supera el l\xEDmite de tarjetas indicado."
-    }
-  });
-  if (over15 >= 68 && over15 <= 87) {
-    const odd15 = Math.max(1.2, Math.round(100 / over15 * 100) / 100);
-    candidatePicks.push({
-      id: "goals_over15",
-      category: "SAFE_GOALS",
-      categoryLabel: "\u26BD Goles Seguros",
-      label: `M\xE1s de 1.5 Goles (${totalXG} xG)`,
-      plainTitle: `Habr\xE1 2 o m\xE1s goles en el partido (M\xE1s de 1.5 Goles)`,
-      probability: over15,
-      fairOdd: odd15,
-      riskLevel: over15 >= 73 ? "Riesgo Bajo" : "Riesgo Moderado",
-      whySaferThanWinner: `En vez de adivinar qui\xE9n ganar\xE1 (${maxWinnerProb}%), aqu\xED ganas con cualquier marcador que tenga al menos 2 goles: 1-1, 2-0, 0-2, 2-1 (${over15}% de probabilidad).`,
-      stepByStepGuide: {
-        step1: `Abre la secci\xF3n "Goles" o "Total de Goles (M\xE1s/Menos)".`,
-        step2: `Elige la l\xEDnea "M\xE1s de 1.5 Goles" (Over 1.5).`,
-        step3: `Ganas en cuanto se anote el segundo gol del partido, sin importar de qu\xE9 equipo sea.`
-      },
-      glossaryTerm: {
-        term: "M\xE1s de 1.5 Goles",
-        definition: "Significa que sumando los goles de ambos equipos debe haber 2 goles o m\xE1s en el partido.",
-        example: "Si el partido queda 1-1, 2-0, 0-2 o 2-1, ganas autom\xE1ticamente."
-      }
-    });
-  }
-  if (under35 >= 68 && under35 <= 86 && totalXG <= 2.65) {
-    const oddU35 = Math.max(1.2, Math.round(100 / under35 * 100) / 100);
-    candidatePicks.push({
-      id: "goals_under35",
-      category: "SAFE_GOALS",
-      categoryLabel: "\u{1F512} L\xEDmite de Goles Seguro",
-      label: `Menos de 3.5 Goles (${totalXG} xG)`,
-      plainTitle: `Habr\xE1 m\xE1ximo 3 goles en total (Menos de 3.5 Goles)`,
-      probability: under35,
-      fairOdd: oddU35,
-      riskLevel: under35 >= 73 ? "Riesgo Bajo" : "Riesgo Moderado",
-      whySaferThanWinner: `Es un partido t\xE1ctico (${totalXG} goles esperados). Cubres el 0-0, 1-0, 0-1, 1-1, 2-0, 0-2, 2-1 y 1-2 con un ${under35}% de probabilidad real.`,
-      stepByStepGuide: {
-        step1: `Busca la secci\xF3n "Total de Goles" en tu casa de apuestas.`,
-        step2: `Selecciona "Menos de 3.5 Goles" (Under 3.5).`,
-        step3: `Ganas siempre que en el partido se anoten 0, 1, 2 o hasta 3 goles como m\xE1ximo.`
-      },
-      glossaryTerm: {
-        term: "Menos de 3.5 Goles",
-        definition: "Ganas si la suma total de goles del partido es de 3 o menos.",
-        example: "Te sirven marcadores como 0-0, 1-0, 1-1, 2-1 o 2-0. Solo pierdes si hay 4 o m\xE1s goles."
-      }
-    });
-  }
-  if (secondHalfGoalProb >= 68 && secondHalfGoalProb <= 86) {
-    const odd2H = Math.max(1.22, Math.round(100 / secondHalfGoalProb * 100) / 100);
-    candidatePicks.push({
-      id: "half_2h_goal",
-      category: "HALF_GOALS",
-      categoryLabel: "\u23F1\uFE0F Goles por Mitad",
-      label: `Gol en la 2.\xAA Mitad (+0.5 Goles 2T)`,
-      plainTitle: `Habr\xE1 al menos 1 gol en el Segundo Tiempo`,
-      probability: secondHalfGoalProb,
-      fairOdd: odd2H,
-      riskLevel: secondHalfGoalProb >= 74 ? "Riesgo Bajo" : "Riesgo Moderado",
-      whySaferThanWinner: `El cansancio defensivo en el segundo tiempo eleva la expectativa a ${expected2ndHalfGoals} goles en esa mitad (${secondHalfGoalProb}% de probabilidad de que caiga al menos 1 gol).`,
-      stepByStepGuide: {
-        step1: `Entra a la pesta\xF1a "Mitades" o "2.\xAA Mitad" del partido.`,
-        step2: `Selecciona "2.\xAA Mitad - M\xE1s de 0.5 Goles".`,
-        step3: `Con que cualquiera de los dos equipos anote 1 gol despu\xE9s del descanso, ganas.`
-      },
-      glossaryTerm: {
-        term: "M\xE1s de 0.5 Goles en 2.\xAA Mitad",
-        definition: "Significa que debe anotarse m\xEDnimo 1 gol entre el minuto 46 y el final del partido.",
-        example: "Aunque el primer tiempo termine 0-0, si en el segundo tiempo alguien mete un gol, ganas."
-      }
-    });
-  }
-  const totalShotsOnTarget = Math.round((homeShotsOnTarget + awayShotsOnTarget) * 10) / 10;
-  const shotsProb = Math.min(82.5, Math.max(63, Math.round((1 - negativeBinomialCdf(7, totalShotsOnTarget, DEFAULT_DISPERSION_R.shots_on_target)) * 1e3) / 10));
-  if (totalShotsOnTarget >= 8.2) {
-    candidatePicks.push({
-      id: "shots_on_target",
-      category: "SHOTS",
-      categoryLabel: "\u{1F3AF} Remates al Arco",
-      label: `${homeShort} +3.5 Remates a Puerta (${homeShotsOnTarget} proy.)`,
-      plainTitle: `${homeShort} realizar\xE1 4 o m\xE1s tiros directos al arco`,
-      probability: shotsProb,
-      fairOdd: Math.max(1.25, Math.round(100 / shotsProb * 100) / 100),
-      riskLevel: shotsProb >= 70 ? "Riesgo Bajo" : "Riesgo Moderado",
-      whySaferThanWinner: `Aunque el portero rival ataje los disparos y el partido quede empatado, cada atajada cuenta como remate al arco (${homeShotsOnTarget} proyectados para ${homeShort}).`,
-      stepByStepGuide: {
-        step1: `Busca la secci\xF3n "Estad\xEDsticas" o "Remates a Puerta".`,
-        step2: `Elige "${homeShort} M\xE1s de 3.5 Remates a Puerta".`,
-        step3: `Cuentan todos los tiros que vayan a gol o que ataje el arquero rival.`
-      },
-      glossaryTerm: {
-        term: "Remates a Puerta (Al Arco)",
-        definition: "Cualquier disparo que termina en gol o que habr\xEDa entrado si el portero no lo atajaba.",
-        example: "Los tiros que van a las manos del arquero cuentan a tu favor aunque no sean gol."
-      }
-    });
-  }
-  if (bttsYes >= 62 || bttsNo >= 64) {
-    const isYes = bttsYes >= bttsNo;
-    const bttsProb = isYes ? bttsYes : bttsNo;
-    const bttsOdd = Math.max(1.25, Math.round(100 / bttsProb * 100) / 100);
-    candidatePicks.push({
-      id: "btts_pick",
-      category: "BTTS",
-      categoryLabel: "\u{1F945} Ambos Marcan",
-      label: isYes ? "Ambos Equipos Anotan: S\xED" : "Ambos Equipos Anotan: No",
-      plainTitle: isYes ? "Los dos equipos anotar\xE1n al menos 1 gol cada uno" : "Al menos un equipo se quedar\xE1 con 0 goles",
-      probability: bttsProb,
-      fairOdd: bttsOdd,
-      riskLevel: bttsProb >= 68 ? "Riesgo Bajo" : "Riesgo Moderado",
-      whySaferThanWinner: isYes ? `Ambos ataques superan a las defensas rivales (${lambdaHome} y ${lambdaAway} xG), d\xE1ndote ${bttsProb}% de acierto sin importar qui\xE9n gane.` : `La solidez defensiva proyecta que al menos un arco quedar\xE1 en cero (${bttsProb}% de probabilidad).`,
-      stepByStepGuide: {
-        step1: `En la pantalla principal del partido, ubica "Ambos Equipos Anotar\xE1n".`,
-        step2: `Marca la opci\xF3n "${isYes ? "S\xED" : "No"}".`,
-        step3: isYes ? `Ganas apenas ${homeShort} y ${awayShort} hayan anotado m\xEDnimo un gol cada uno.` : `Ganas si cualquiera de los dos equipos termina el partido con 0 goles.`
-      },
-      glossaryTerm: {
-        term: `Ambos Marcan (${isYes ? "S\xED" : "No"})`,
-        definition: isYes ? "Requiere que tanto el equipo local como el visitante anoten m\xEDnimo 1 gol." : "Significa que uno de los dos equipos (o ambos) no anotar\xE1 ning\xFAn gol.",
-        example: isYes ? "1-1, 2-1 o 1-2 son ganadores." : "0-0, 1-0, 2-0 o 0-1 son ganadores."
-      }
-    });
-  }
-  if (maxWinnerProb >= 55) {
-    const isHomeFav = pHomeWin >= pAwayWin;
-    const favName = isHomeFav ? homeShort : awayShort;
-    const favProb = isHomeFav ? pHomeWin : pAwayWin;
-    const favOdd = isHomeFav ? fairOddsHome : fairOddsAway;
-    candidatePicks.push({
-      id: "winner_1x2",
-      category: "1X2",
-      categoryLabel: "\u{1F3C6} Ganador Directo",
-      label: `Victoria de ${favName}`,
-      plainTitle: `${favName} gana el partido en los 90 minutos`,
-      probability: favProb,
-      fairOdd: favOdd,
-      riskLevel: favProb >= 68 ? "Riesgo Bajo" : "Riesgo Moderado",
-      whySaferThanWinner: `${favName} tiene una superioridad estad\xEDstica marcada del ${favProb}% seg\xFAn el motor G METRICS.`,
-      stepByStepGuide: {
-        step1: `En el mercado principal "Resultado del Partido (1X2)".`,
-        step2: `Selecciona como ganador a "${favName}".`,
-        step3: `Ganas si ${favName} termina con m\xE1s goles que su rival.`
-      },
-      glossaryTerm: {
-        term: "Resultado 1X2 (Ganador)",
-        definition: "Apuesta tradicional a qui\xE9n ganar\xE1 el partido: 1 (Local), X (Empate), 2 (Visitante).",
-        example: `En este caso, necesitas que ${favName} gane el encuentro.`
-      }
-    });
-  }
-  const rankedCandidatePicks = rankCandidatePicksByDecisionTree(candidatePicks, {
-    closeMatchPercent,
-    derbyOrRivalry: Boolean(derbyOrRivalry),
-    eloDiffAbs: Math.abs(eloBt.homeEloRating - eloBt.awayEloRating),
-    urgencyScore,
-    formConsistencyScore: eloBt.formConsistencyScore,
-    homeFatiguePenalty: homeRestPenalty,
-    awayFatiguePenalty: awayTotalPenalty,
-    refereeRigor: referee.rigor
-  });
-  const topSafePick = rankedCandidatePicks[0] || candidatePicks[0];
-  const allRankedPicks = rankedCandidatePicks.slice(0, 6);
-  const recommendedPicks = allRankedPicks.map(
-    (p) => ({
-      label: p.label,
-      market: p.categoryLabel,
-      probability: p.probability,
-      odd: p.fairOdd
-    })
-  );
-  if (valueBetDetected && valueSide && valueEdgePercent) {
-    const vLabel = valueSide === "1" ? `Valor +EV: ${homeShort} (@${bookmakerHomeOdds})` : valueSide === "2" ? `Valor +EV: ${awayShort} (@${bookmakerAwayOdds})` : `Valor +EV: Empate (@${bookmakerDrawOdds})`;
-    const vOdd = valueSide === "1" ? bookmakerHomeOdds : valueSide === "2" ? bookmakerAwayOdds : bookmakerDrawOdds;
-    const vProb = valueSide === "1" ? pHomeWin : valueSide === "2" ? pAwayWin : pDraw;
-    recommendedPicks.push({ label: vLabel, market: "Apuesta de Valor (+EV)", probability: vProb, odd: vOdd });
-  }
-  let confidenceTier = "Valor Estad\xEDstico";
-  if (topSafePick.probability >= 72) {
-    confidenceTier = "Alta Convicci\xF3n";
-  } else if (topSafePick.probability < 62 && closeMatchPercent >= 72) {
-    confidenceTier = "Precauci\xF3n T\xE1ctica";
-  }
-  const goalTendency = over25 >= 52 ? `tendencia ofensiva con ${totalXG} xG combinados` : `corte t\xE1ctico (${totalXG} xG)`;
-  const technicalVerdict = `La jugada matem\xE1tica m\xE1s factible del partido es "${topSafePick.label}" con ${topSafePick.probability}% de probabilidad real (${topSafePick.categoryLabel}, cuota justa @${topSafePick.fairOdd.toFixed(2)}), superando el ${maxWinnerProb}% de elegir un ganador directo. Se proyectan ${expectedTotalCorners} tiros de esquina (${lambdaHomeCorners} ${homeShort} vs ${lambdaAwayCorners} ${awayShort}), ${expectedYellowCards} tarjetas amarillas con el \xE1rbitro ${referee.name} y un ${goalTendency}.`;
-  const keyTacticalFactor = derbyOrRivalry ? `Factor Derbi: Alta fricci\xF3n (${expectedYellowCards} amarillas esp.) y presi\xF3n en bandas (${expectedTotalCorners} c\xF3rners).` : awayTotalPenalty > 0.06 ? `Desgaste de viaje en ${awayShort} (-${(awayTotalPenalty * 100).toFixed(1)}% xG por traslado de ${travel.awayDistanceKm} km).` : `Proyecci\xF3n multi-mercado: ${expectedTotalCorners} c\xF3rners esperados y ${totalShotsOnTarget} remates al arco combinados.`;
-  const verdict = {
-    closeMatchPercent,
-    wideWinPercent,
-    recommendedPicks,
-    topSafePick,
-    allRankedPicks,
-    confidenceTier,
-    technicalVerdict,
-    keyTacticalFactor
-  };
-  const analysisResult = {
-    matchId: fixture.id,
-    dixonColes,
-    goalsMarket,
-    cornersMarket,
-    refereeCards,
-    shotsAndPlayers,
-    urgency,
-    halfGoals,
-    lateGoals,
-    fatigue,
-    cleanSheet,
-    verdict,
-    marketOdds
-  };
-  if (liveScoreKey) {
-    analysisCache.set(liveScoreKey, analysisResult);
-  }
-  recordModelPredictionFromAnalysis(fixture, analysisResult);
-  return analysisResult;
-}
-function extractMatchBettingMarketSuggestions(fixture, analysis) {
-  const matchAnalysis = analysis || calculateMatchAnalysis(fixture);
-  const { dixonColes, goalsMarket, refereeCards, shotsAndPlayers, halfGoals } = matchAnalysis;
-  const homeName = fixture.homeTeam?.name || "Local";
-  const awayName = fixture.awayTeam?.name || "Visitante";
-  const INVALID_STANDALONE = /* @__PURE__ */ new Set([
-    "san",
-    "st",
-    "st.",
-    "sta",
-    "sta.",
-    "santa",
-    "santo",
-    "real",
-    "club",
-    "cd",
-    "cf",
-    "ca",
-    "cs",
-    "deportivo",
-    "atletico",
-    "atl\xE9tico",
-    "sporting",
-    "inter",
-    "racing",
-    "boca",
-    "river",
-    "union",
-    "uni\xF3n",
-    "independiente",
-    "estudiantes",
-    "leones",
-    "la",
-    "los",
-    "el",
-    "las",
-    "al"
-  ]);
-  const resolveTeamLabel = (fullName, shortName) => {
-    if (!fullName) return shortName || "Equipo";
-    const cleanFull = fullName.trim();
-    if (shortName && shortName.trim().length >= 4 && !INVALID_STANDALONE.has(shortName.trim().toLowerCase())) {
-      return shortName.trim();
-    }
-    return cleanFull;
-  };
-  const homeShort = resolveTeamLabel(homeName, fixture.homeTeam?.shortName);
-  const awayShort = resolveTeamLabel(awayName, fixture.awayTeam?.shortName);
-  const matchName = `${homeName} vs ${awayName}`;
-  const leagueName = fixture.league?.name || "Liga Oficial";
-  const candidates = [];
-  const addCandidate = (category, label, probRaw, realOdd) => {
-    if (probRaw <= 0.55 || probRaw > 0.95) return;
-    const impliedProb = Number(probRaw.toFixed(3));
-    const fairOdd = 1 / impliedProb;
-    const hasRealOdd = typeof realOdd === "number" && Number.isFinite(realOdd) && realOdd >= 1.22 && realOdd <= 10;
-    const odds = hasRealOdd ? Number(realOdd.toFixed(2)) : Number(fairOdd.toFixed(2));
-    const expectedValue = Number((impliedProb * odds - 1).toFixed(3));
-    if (odds >= 1.24 && (!hasRealOdd || expectedValue >= -0.02)) {
-      candidates.push({
-        fixtureId: fixture.id,
-        matchName,
-        leagueName,
-        category,
-        label,
-        odds,
-        impliedProb,
-        expectedValue,
-        availableInColombianBooks: true,
-        espnEventId: fixture.espnEventId || String(fixture.id)
-      });
-    }
-  };
-  const realHomeOdd = fixture.externalOdds?.homeOdds;
-  if (typeof realHomeOdd === "number" && Number.isFinite(realHomeOdd) && realHomeOdd >= 1.28 && dixonColes.pHomeWin >= 68 && dixonColes.lambdaHome - dixonColes.lambdaAway >= 0.65) {
-    addCandidate("1X2" /* ONE_X_TWO */, `Gana ${homeShort} (1)`, dixonColes.pHomeWin / 100, realHomeOdd);
-  }
-  if (goalsMarket.doubleChance1X >= 74) {
-    addCandidate("DOUBLE_CHANCE" /* DOUBLE_CHANCE */, `${homeShort} o Empate (1X)`, goalsMarket.doubleChance1X / 100);
-  }
-  if (goalsMarket.doubleChanceX2 >= 74) {
-    addCandidate("DOUBLE_CHANCE" /* DOUBLE_CHANCE */, `Empate o ${awayShort} (X2)`, goalsMarket.doubleChanceX2 / 100);
-  }
-  if (goalsMarket.over15 >= 74 && dixonColes.totalXG >= 2.5) {
-    addCandidate("TOTAL_GOALS" /* TOTAL_GOALS */, `M\xE1s de 1.5 Goles`, goalsMarket.over15 / 100);
-  }
-  const probUnder35 = goalsMarket.under35 || 100 - (goalsMarket.over35 || 25);
-  if (probUnder35 >= 79 && dixonColes.totalXG <= 2.5) {
-    addCandidate("TOTAL_GOALS" /* TOTAL_GOALS */, `Menos de 3.5 Goles`, probUnder35 / 100);
-  }
-  if (goalsMarket.over25 >= 68 && dixonColes.totalXG >= 3.1) {
-    addCandidate("TOTAL_GOALS" /* TOTAL_GOALS */, `M\xE1s de 2.5 Goles`, goalsMarket.over25 / 100);
-  }
-  if (goalsMarket.under25 >= 68 && dixonColes.totalXG <= 1.95) {
-    addCandidate("TOTAL_GOALS" /* TOTAL_GOALS */, `Menos de 2.5 Goles`, goalsMarket.under25 / 100);
-  }
-  return candidates;
-}
-var SPORT_NOISE_TOKENS = /* @__PURE__ */ new Set([
-  "fc",
-  "fk",
-  "sk",
-  "sc",
-  "cf",
-  "cd",
-  "ca",
-  "cs",
-  "cp",
-  "bk",
-  "if",
-  "ik",
-  "ff",
-  "afc",
-  "bsc",
-  "ksc",
-  "tsv",
-  "vfb",
-  "vfl",
-  "sv",
-  "rb",
-  "ac",
-  "as",
-  "ss",
-  "us",
-  "club",
-  "deportivo",
-  "atletico",
-  "atl\xE9tico",
-  "sporting",
-  "real",
-  "de",
-  "del",
-  "la",
-  "las",
-  "los",
-  "el",
-  "the",
-  "al",
-  "and",
-  "y",
-  "women",
-  "femenil",
-  "fem",
-  "w",
-  "lady",
-  "ladies",
-  "men",
-  "masculino",
-  "m",
-  "bear",
-  "bears",
-  "sooner",
-  "sooners",
-  "team"
-]);
-function normalizeSportTeamName(name) {
-  return String(name || "").toLowerCase().replace(/[\u00f8\u00d8]/g, "o").replace(/[\u00e6\u00c6]/g, "ae").replace(/[\u00df]/g, "ss").replace(/[\u00f0\u00d0]/g, "d").replace(/[\u00fe\u00de]/g, "th").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s]/g, " ").split(/\s+/).map((t) => t.endsWith("s") && t.length > 4 ? t.slice(0, -1) : t).filter((t) => t && !SPORT_NOISE_TOKENS.has(t)).join(" ").trim();
-}
-function getCanonicalMatchKey(home, away) {
-  const h = normalizeSportTeamName(home);
-  const a = normalizeSportTeamName(away);
-  return `${h}|${a}`;
-}
-function normalizeBetLabel(label) {
-  return String(label || "").toLowerCase().replace(/[\u00f8\u00d8]/g, "o").replace(/[\u00e6\u00c6]/g, "ae").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, " ").split(/\s+/).join(" ").trim();
-}
-function getCanonicalPickSignature(matchName, label) {
-  const parts = matchName.split(/\s+vs\s+|\s+v\s+|\s+-\s+/i);
-  const mKey = parts.length >= 2 ? getCanonicalMatchKey(parts[0], parts[1]) : normalizeSportTeamName(matchName);
-  return `${mKey}:::${normalizeBetLabel(label)}`;
-}
-var PARLAY_ENGINE_VERSION = "v9-calibrated-pruned";
-function generateSmartParlays(availableMatches, targetDate, availableNBAMatches, variety = 0) {
-  const hasMatches = Boolean(availableMatches && availableMatches.length > 0);
-  const hasNBAMatches = Boolean(availableNBAMatches && availableNBAMatches.length > 0);
-  if (!hasMatches && !hasNBAMatches) return [];
-  const matchCandidatesMap = /* @__PURE__ */ new Map();
-  for (const match of availableMatches || []) {
-    if (!match || !match.id || !match.homeTeam?.name || !match.awayTeam?.name) continue;
-    if (match.status === "CANCELLED" || match.status === "POSTPONED") continue;
-    const cKey = getCanonicalMatchKey(match.homeTeam.name, match.awayTeam.name);
-    if (!cKey || cKey === "|") continue;
-    if (!matchCandidatesMap.has(cKey)) {
-      const suggestions = extractMatchBettingMarketSuggestions(match).filter(
-        (s) => !UNVERIFIABLE_PARLAY_CATEGORIES.has(String(s.category))
-      );
-      if (suggestions.length > 0) {
-        matchCandidatesMap.set(cKey, { fixture: match, suggestions });
-      }
-    }
-  }
-  for (const nbaMatch of availableNBAMatches || []) {
-    if (!nbaMatch || !nbaMatch.id || !nbaMatch.homeTeam?.name || !nbaMatch.awayTeam?.name) continue;
-    const cKey = getCanonicalMatchKey(nbaMatch.homeTeam.name, nbaMatch.awayTeam.name);
-    if (!cKey || cKey === "|") continue;
-    if (!matchCandidatesMap.has(cKey)) {
-      const nbaSuggestions = extractNBABettingMarketSuggestions(nbaMatch).filter(
-        (s) => !UNVERIFIABLE_PARLAY_CATEGORIES.has(String(s.category))
-      );
-      if (nbaSuggestions.length > 0) {
-        matchCandidatesMap.set(cKey, { fixture: nbaMatch, suggestions: nbaSuggestions });
-      }
-    }
-  }
-  const distinctMatchKeys = Array.from(matchCandidatesMap.keys());
-  if (distinctMatchKeys.length < 2) return [];
-  const todayStr = targetDate || (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
-  const generatedSlips = [];
-  const globalUsedPickSignatures = /* @__PURE__ */ new Set();
-  const globalUsedMatchKeys = /* @__PURE__ */ new Set();
-  const globalMatchUsedCategories = /* @__PURE__ */ new Map();
-  const findOptimalSlip = (profile, numLegs, minOdds, maxOdds, excludedSlipHashes) => {
-    if (distinctMatchKeys.length < numLegs) return null;
-    let bestCombo = null;
-    let bestScore = -Infinity;
-    let searchIterations = 0;
-    const MAX_SEARCH_ITERATIONS = 15e3;
-    const search = (matchIdx, currentLegs, catCounts, currentOdds) => {
-      if (++searchIterations > MAX_SEARCH_ITERATIONS) return;
-      if (currentOdds > maxOdds * 1.05) return;
-      if (currentLegs.length === numLegs) {
-        if (currentOdds >= minOdds && currentOdds <= maxOdds) {
-          const hash2 = currentLegs.map((l) => `${l.fixtureId}_${l.category}`).sort().join("|");
-          if (excludedSlipHashes.has(hash2)) return;
-          const cumulativeProb = currentLegs.reduce((acc, l) => acc * l.impliedProb, 1);
-          const minJointProb = profile === "CONSERVATIVE" ? 0.48 : profile === "BALANCED" ? 0.36 : 0.26;
-          if (cumulativeProb < minJointProb) return;
-          const avgEV = currentLegs.reduce((acc, l) => acc + l.expectedValue, 0) / numLegs;
-          const reusedCount = currentLegs.filter((l) => {
-            const parts = l.matchName.split(/\s+vs\s+|\s+v\s+|\s+-\s+/i);
-            const k = parts.length >= 2 ? getCanonicalMatchKey(parts[0], parts[1]) : normalizeSportTeamName(l.matchName);
-            return globalUsedMatchKeys.has(k);
-          }).length;
-          const score = cumulativeProb * 140 + avgEV * 8 - reusedCount * 35 + (variety > 0 ? Math.random() * variety * 6 : 0);
-          if (score > bestScore) {
-            bestScore = score;
-            bestCombo = [...currentLegs];
-          }
-        }
-        return;
-      }
-      if (distinctMatchKeys.length - matchIdx < numLegs - currentLegs.length) return;
-      for (let i = matchIdx; i < distinctMatchKeys.length; i++) {
-        const matchKey = distinctMatchKeys[i];
-        const matchEntry = matchCandidatesMap.get(matchKey);
-        if (!matchEntry) continue;
-        for (const pick of matchEntry.suggestions) {
-          const countInCat = catCounts.get(pick.category) || 0;
-          const maxForCat = pick.category === "TOTAL_CORNERS_MATCH" /* TOTAL_CORNERS_MATCH */ || pick.category === "BTTS" /* BTTS */ ? 1 : 2;
-          if (countInCat >= maxForCat) {
-            continue;
-          }
-          const pickSig = getCanonicalPickSignature(pick.matchName, pick.label);
-          if (globalUsedPickSignatures.has(pickSig)) {
-            continue;
-          }
-          const priorCats = globalMatchUsedCategories.get(matchKey);
-          if (priorCats && priorCats.has(pick.category)) {
-            continue;
-          }
-          const nextOdds = Number((currentOdds * pick.odds).toFixed(2));
-          catCounts.set(pick.category, countInCat + 1);
-          currentLegs.push(pick);
-          search(i + 1, currentLegs, catCounts, nextOdds);
-          currentLegs.pop();
-          if (countInCat === 0) catCounts.delete(pick.category);
-          else catCounts.set(pick.category, countInCat);
-        }
-      }
-    };
-    search(0, [], /* @__PURE__ */ new Map(), 1);
-    if (!bestCombo) {
-      let bestFallbackCombo = null;
-      let bestFallbackScore = -Infinity;
-      let fallbackIterations = 0;
-      const fallbackSearch = (matchIdx, currentLegs, catCounts, currentOdds) => {
-        if (++fallbackIterations > MAX_SEARCH_ITERATIONS) return;
-        if (currentOdds > maxOdds * 1.15) return;
-        if (currentLegs.length === numLegs) {
-          const hash2 = currentLegs.map((l) => `${l.fixtureId}_${l.category}`).sort().join("|");
-          if (excludedSlipHashes.has(hash2)) return;
-          const cumulativeProb = currentLegs.reduce((acc, l) => acc * l.impliedProb, 1);
-          const minJointProb = profile === "CONSERVATIVE" ? 0.45 : profile === "BALANCED" ? 0.34 : 0.24;
-          if (cumulativeProb < minJointProb) return;
-          const targetMid = (minOdds + maxOdds) / 2;
-          const distancePenalty = Math.abs(currentOdds - targetMid) * 8;
-          const reusedCount = currentLegs.filter((l) => {
-            const parts = l.matchName.split(/\s+vs\s+|\s+v\s+|\s+-\s+/i);
-            const k = parts.length >= 2 ? getCanonicalMatchKey(parts[0], parts[1]) : normalizeSportTeamName(l.matchName);
-            return globalUsedMatchKeys.has(k);
-          }).length;
-          const fbScore = cumulativeProb * 120 - distancePenalty - reusedCount * 30;
-          if (fbScore > bestFallbackScore) {
-            bestFallbackScore = fbScore;
-            bestFallbackCombo = [...currentLegs];
-          }
-          return;
-        }
-        if (distinctMatchKeys.length - matchIdx < numLegs - currentLegs.length) return;
-        for (let i = matchIdx; i < distinctMatchKeys.length; i++) {
-          const matchKey = distinctMatchKeys[i];
-          const matchEntry = matchCandidatesMap.get(matchKey);
-          if (!matchEntry) continue;
-          for (const pick of matchEntry.suggestions) {
-            const countInCat = catCounts.get(pick.category) || 0;
-            const maxForCat = pick.category === "TOTAL_CORNERS_MATCH" /* TOTAL_CORNERS_MATCH */ || pick.category === "BTTS" /* BTTS */ ? 1 : 2;
-            if (countInCat >= maxForCat) continue;
-            const pickSig = getCanonicalPickSignature(pick.matchName, pick.label);
-            if (globalUsedPickSignatures.has(pickSig)) continue;
-            const priorCats = globalMatchUsedCategories.get(matchKey);
-            if (priorCats && priorCats.has(pick.category)) continue;
-            catCounts.set(pick.category, countInCat + 1);
-            currentLegs.push(pick);
-            fallbackSearch(i + 1, currentLegs, catCounts, Number((currentOdds * pick.odds).toFixed(2)));
-            currentLegs.pop();
-            if (countInCat === 0) catCounts.delete(pick.category);
-            else catCounts.set(pick.category, countInCat);
-          }
-        }
-      };
-      fallbackSearch(0, [], /* @__PURE__ */ new Map(), 1);
-      bestCombo = bestFallbackCombo;
-    }
-    if (!bestCombo || bestCombo.length !== numLegs) {
-      return null;
-    }
-    const finalCombo = bestCombo;
-    const totalOdds = Number(finalCombo.reduce((acc, l) => acc * l.odds, 1).toFixed(2));
-    const hash = finalCombo.map((l) => `${l.fixtureId}_${l.category}`).sort().join("|");
-    excludedSlipHashes.add(hash);
-    for (const leg of finalCombo) {
-      const parts = leg.matchName.split(/\s+vs\s+|\s+v\s+|\s+-\s+/i);
-      const matchKey = parts.length >= 2 ? getCanonicalMatchKey(parts[0], parts[1]) : normalizeSportTeamName(leg.matchName);
-      const pickSig = getCanonicalPickSignature(leg.matchName, leg.label);
-      globalUsedPickSignatures.add(pickSig);
-      globalUsedMatchKeys.add(matchKey);
-      if (!globalMatchUsedCategories.has(matchKey)) {
-        globalMatchUsedCategories.set(matchKey, /* @__PURE__ */ new Set());
-      }
-      globalMatchUsedCategories.get(matchKey).add(leg.category);
-    }
-    return {
-      id: `smart_parlay_${profile.toLowerCase()}_${todayStr.replace(/-/g, "")}_${Math.random().toString(36).substring(2, 7)}`,
-      date: todayStr,
-      weekKey: getIsoWeekKey(todayStr),
-      profile,
-      legs: finalCombo,
-      totalOdds,
-      effectiveOdds: totalOdds,
-      status: "PENDING",
-      engineVersion: PARLAY_ENGINE_VERSION,
-      createdAt: Date.now()
-    };
-  };
-  const usedHashes = /* @__PURE__ */ new Set();
-  const conservativeSlip = findOptimalSlip("CONSERVATIVE", 2, 1.55, 2.05, usedHashes);
-  if (conservativeSlip) generatedSlips.push(conservativeSlip);
-  const balancedSlip = findOptimalSlip("BALANCED", 3, 2.05, 3.1, usedHashes) || findOptimalSlip("BALANCED", 2, 1.95, 2.85, usedHashes);
-  if (balancedSlip) generatedSlips.push(balancedSlip);
-  const highOddsSlip = findOptimalSlip("HIGH_ODDS", 3, 2.9, 4.8, usedHashes);
-  if (highOddsSlip) generatedSlips.push(highOddsSlip);
-  {
-    const seenPicks = /* @__PURE__ */ new Set();
-    for (let sIdx = 0; sIdx < generatedSlips.length; sIdx++) {
-      const slip = generatedSlips[sIdx];
-      const hasDuplicate = slip.legs.some((l) => {
-        const sig = getCanonicalPickSignature(l.matchName, l.label);
-        if (seenPicks.has(sig)) return true;
-        seenPicks.add(sig);
-        return false;
-      });
-      if (hasDuplicate) {
-        generatedSlips.splice(sIdx, 1);
-        sIdx--;
-      }
-    }
-  }
-  return generatedSlips;
-}
-
-// src/services/apiService.ts
-function matchKnownClub(name, country) {
-  const raw = (name || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-  const cNorm = (country || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-  if (!raw) return null;
-  if (raw.includes("alianza valledupar") || raw === "alianza fc" || raw.includes("alianza petrolera") || raw.includes("alianza") && cNorm.includes("colombia")) {
-    return { atk: 1.15, def: 1.04, rank: 8, star: "Andr\xE9s Renter\xEDa", starPos: "Delantero", shots: 11.6 };
-  }
-  if (raw.includes("internacional de bogota") || raw.includes("internacional bogota") || raw.includes("internacional fc") || raw.includes("inter palmira") || raw.includes("internacional de palmira")) {
-    return { atk: 1.08, def: 1.08, rank: 10, star: "Brayan Fern\xE1ndez", starPos: "Delantero", shots: 10.9 };
-  }
-  if (raw.includes("millonarios")) {
-    return { atk: 1.38, def: 0.82, rank: 3, star: "Leonardo Castro", starPos: "Delantero", shots: 14.5 };
-  }
-  if (raw.includes("atletico nacional") || raw === "nacional medellin") {
-    return { atk: 1.42, def: 0.8, rank: 2, star: "Alfredo Morelos", starPos: "Delantero", shots: 15 };
-  }
-  if (raw.includes("america de cali") || raw === "america cali") {
-    return { atk: 1.36, def: 0.84, rank: 1, star: "Duv\xE1n Vergara", starPos: "Extremo", shots: 14.2 };
-  }
-  if (raw.includes("junior barranquilla") || raw.includes("atletico junior") || raw === "junior" || raw === "junior fc") {
-    return { atk: 1.32, def: 0.88, rank: 5, star: "Carlos Bacca", starPos: "Delantero", shots: 13.6 };
-  }
-  if (raw.includes("santa fe") && !raw.includes("union")) {
-    return { atk: 1.34, def: 0.83, rank: 4, star: "Hugo Rodallega", starPos: "Delantero", shots: 13.8 };
-  }
-  if (raw.includes("independiente medellin") || raw === "medellin" || raw === "dim") {
-    return { atk: 1.26, def: 0.92, rank: 6, star: "Brayan Le\xF3n", starPos: "Delantero", shots: 13.1 };
-  }
-  if (raw.includes("deportes tolima") || raw === "tolima") {
-    return { atk: 1.33, def: 0.82, rank: 3, star: "Yeison Guzm\xE1n", starPos: "Mediapunta", shots: 13.9 };
-  }
-  if (raw.includes("once caldas")) {
-    return { atk: 1.25, def: 0.88, rank: 5, star: "Dayro Moreno", starPos: "Delantero", shots: 13.2 };
-  }
-  if (raw.includes("bucaramanga")) {
-    return { atk: 1.22, def: 0.86, rank: 7, star: "Fabi\xE1n Sambueza", starPos: "Mediapunta", shots: 12.4 };
-  }
-  if (raw.includes("deportivo cali")) {
-    return { atk: 1.12, def: 1.08, rank: 13, star: "Fredy Montero", starPos: "Delantero", shots: 11.5 };
-  }
-  if (raw.includes("deportivo pereira") || raw === "pereira") {
-    return { atk: 1.2, def: 0.94, rank: 8, star: "Carlos Darwin Quintero", starPos: "Mediapunta", shots: 12.6 };
-  }
-  if (raw.includes("deportivo pasto") || raw === "pasto") {
-    return { atk: 1.18, def: 0.96, rank: 9, star: "Daniel Moreno", starPos: "Delantero", shots: 12 };
-  }
-  if (raw.includes("fortaleza ceif") || raw.includes("fortaleza") && cNorm.includes("colombia")) {
-    return { atk: 1.16, def: 1, rank: 10, star: "Adri\xE1n Parra", starPos: "Delantero", shots: 11.4 };
-  }
-  if (raw.includes("equidad")) {
-    return { atk: 1.1, def: 0.98, rank: 11, star: "Beckham Castro", starPos: "Extremo", shots: 11 };
-  }
-  if (raw.includes("aguilas doradas") || raw.includes("rionegro aguilas")) {
-    return { atk: 1.15, def: 1.02, rank: 11, star: "Jes\xFAs Rivas", starPos: "Mediapunta", shots: 11.8 };
-  }
-  if (raw.includes("envigado")) {
-    return { atk: 0.98, def: 1.18, rank: 18, star: "Dorlan Pab\xF3n", starPos: "Delantero", shots: 10.2 };
-  }
-  if (raw.includes("boyaca chico") || raw.includes("chico fc")) {
-    return { atk: 1, def: 1.16, rank: 17, star: "Henry Plazas", starPos: "Defensa", shots: 10.4 };
-  }
-  if (raw.includes("llaneros")) {
-    return { atk: 1.08, def: 1.1, rank: 12, star: "Bryan Urue\xF1a", starPos: "Mediapunta", shots: 10.8 };
-  }
-  if (raw.includes("cucuta")) {
-    return { atk: 1.05, def: 1.12, rank: 14, star: "Jaime Peralta", starPos: "Delantero", shots: 10.6 };
-  }
-  if (raw.includes("real cartagena")) {
-    return { atk: 1.18, def: 0.98, rank: 4, star: "Te\xF3filo Guti\xE9rrez", starPos: "Delantero", shots: 12.2 };
-  }
-  if (raw.includes("inter miami")) {
-    return { atk: 1.48, def: 0.92, rank: 1, star: "Lionel Messi", starPos: "Delantero", shots: 16 };
-  }
-  if (raw === "internacional" || raw.includes("sc internacional") || raw.includes("sport club internacional") || raw.includes("internacional") && cNorm.includes("brasil")) {
-    return { atk: 1.3, def: 0.82, rank: 4, star: "Rafael Santos Borr\xE9", starPos: "Delantero", shots: 14.2 };
-  }
-  if (raw.includes("barcelona sc") || raw.includes("barcelona guayaquil") || raw.includes("barcelona") && cNorm.includes("ecuador")) {
-    return { atk: 1.26, def: 0.88, rank: 3, star: "Janner Corozo", starPos: "Extremo", shots: 13.4 };
-  }
-  if (raw.includes("liverpool montevideo") || raw.includes("liverpool") && cNorm.includes("uruguay")) {
-    return { atk: 1.14, def: 1.02, rank: 7, star: "Renzo Machado", starPos: "Delantero", shots: 11.8 };
-  }
-  if (raw.includes("arsenal de sarandi") || raw.includes("arsenal") && cNorm.includes("argentina")) {
-    return { atk: 0.96, def: 1.15, rank: 18, star: "Tom\xE1s Ortiz", starPos: "Mediapunta", shots: 10.2 };
-  }
-  if ((raw.includes("river plate") || raw === "ca river plate") && !raw.includes("boston") && !raw.includes("montevideo") && !raw.includes("asuncion") && !cNorm.includes("uruguay") && !cNorm.includes("paraguay")) {
-    return { atk: 1.35, def: 0.74, rank: 1, star: "Miguel Borja", starPos: "Delantero", shots: 15 };
-  }
-  if ((raw.includes("boca juniors") || raw === "ca boca juniors") && !raw.includes("cali") && !cNorm.includes("colombia")) {
-    return { atk: 1.2, def: 0.82, rank: 4, star: "Edinson Cavani", starPos: "Delantero", shots: 13.5 };
-  }
-  if (raw.includes("flamengo")) {
-    return { atk: 1.32, def: 0.85, rank: 2, star: "Pedro", starPos: "Delantero", shots: 14.2 };
-  }
-  if (raw.includes("palmeiras")) {
-    return { atk: 1.34, def: 0.76, rank: 2, star: "Est\xEAv\xE3o", starPos: "Extremo", shots: 14.8 };
-  }
-  const isNonEuropeanLeague = /colombia|brasil|brazil|argentina|ecuador|uruguay|paraguay|peru|chile|bolivia|venezuela|mexico|costa rica|nicaragua|honduras|guatemala|salvador|panama|estados unidos|usa/i.test(cNorm);
-  if (isNonEuropeanLeague) {
-    return null;
-  }
-  if (raw.includes("real madrid")) {
-    return { atk: 1.48, def: 0.78, rank: 1, star: "Kylian Mbapp\xE9", starPos: "Delantero", shots: 16.5 };
-  }
-  if ((raw === "barcelona" || raw === "fc barcelona" || raw.includes("fc barcelona")) && !raw.includes("sc") && !raw.includes("guayaquil")) {
-    return { atk: 1.44, def: 0.82, rank: 2, star: "Robert Lewandowski", starPos: "Delantero", shots: 15.8 };
-  }
-  if (raw.includes("manchester city") || raw === "man city") {
-    return { atk: 1.55, def: 0.8, rank: 2, star: "Erling Haaland", starPos: "Delantero", shots: 17.5 };
-  }
-  if ((raw === "arsenal" || raw === "arsenal fc") && !raw.includes("sarandi") && !raw.includes("tula")) {
-    return { atk: 1.42, def: 0.72, rank: 1, star: "Bukayo Saka", starPos: "Extremo", shots: 15.2 };
-  }
-  if ((raw === "liverpool" || raw === "liverpool fc") && !raw.includes("montevideo")) {
-    return { atk: 1.46, def: 0.82, rank: 3, star: "Mohamed Salah", starPos: "Extremo", shots: 16.8 };
-  }
-  if (raw === "chelsea" || raw === "chelsea fc") {
-    return { atk: 1.25, def: 0.98, rank: 6, star: "Cole Palmer", starPos: "Mediapunta", shots: 13.9 };
-  }
-  if (raw.includes("bayern")) {
-    return { atk: 1.58, def: 0.84, rank: 1, star: "Harry Kane", starPos: "Delantero", shots: 18.2 };
-  }
-  if (raw === "psg" || raw.includes("paris saint-germain") || raw.includes("paris sg")) {
-    return { atk: 1.45, def: 0.86, rank: 1, star: "Ousmane Demb\xE9l\xE9", starPos: "Extremo", shots: 16 };
-  }
-  if (raw === "inter" || raw === "inter milan" || raw === "inter milano" || raw.includes("internazionale")) {
-    return { atk: 1.42, def: 0.68, rank: 1, star: "Lautaro Mart\xEDnez", starPos: "Delantero", shots: 15.6 };
-  }
-  if (raw === "juventus" || raw === "juventus fc" || raw.includes("juventus turin")) {
-    return { atk: 1.18, def: 0.74, rank: 3, star: "Du\u0161an Vlahovi\u0107", starPos: "Delantero", shots: 12.8 };
-  }
-  if (raw === "milan" || raw === "ac milan") {
-    return { atk: 1.26, def: 0.88, rank: 4, star: "Rafael Le\xE3o", starPos: "Extremo", shots: 14 };
-  }
-  if (raw.includes("atletico de madrid") || raw.includes("atletico madrid") || raw === "club atletico de madrid") {
-    return { atk: 1.28, def: 0.76, rank: 3, star: "Antoine Griezmann", starPos: "Mediapunta", shots: 14.1 };
-  }
-  if (raw.includes("borussia dortmund") || raw === "dortmund") {
-    return { atk: 1.38, def: 0.94, rank: 4, star: "Serhou Guirassy", starPos: "Delantero", shots: 15.4 };
-  }
-  if (raw.includes("leverkusen")) {
-    return { atk: 1.45, def: 0.81, rank: 2, star: "Florian Wirtz", starPos: "Mediapunta", shots: 16.2 };
-  }
-  if (raw === "sevilla" || raw === "sevilla fc") {
-    return { atk: 1.05, def: 1.12, rank: 12, star: "Isaac Romero", starPos: "Delantero", shots: 11.8 };
-  }
-  if (raw === "valencia" || raw === "valencia cf") {
-    return { atk: 0.95, def: 1.15, rank: 17, star: "Hugo Duro", starPos: "Delantero", shots: 11.2 };
-  }
-  if (raw.includes("espanyol")) {
-    return { atk: 0.9, def: 1.22, rank: 18, star: "Javi Puado", starPos: "Extremo", shots: 10.4 };
-  }
-  if (raw.includes("aston villa")) {
-    return { atk: 1.3, def: 0.92, rank: 5, star: "Ollie Watkins", starPos: "Delantero", shots: 14.4 };
-  }
-  if (raw.includes("tottenham")) {
-    return { atk: 1.32, def: 1.02, rank: 7, star: "Son Heung-min", starPos: "Delantero", shots: 14.8 };
-  }
-  return null;
-}
-function parseEspnFormString(rawForm) {
-  if (!rawForm || typeof rawForm !== "string") return null;
-  const cleaned = rawForm.toUpperCase().replace(/[^WDL]/g, "").split("").slice(-5);
-  return cleaned.length >= 2 ? cleaned : null;
-}
-function parseEspnSoccerRecord(rawRecord) {
-  if (!rawRecord || typeof rawRecord !== "string") return null;
-  const parts = rawRecord.trim().split("-").map((n) => parseInt(n, 10));
-  if (parts.length < 2 || parts.some((n) => isNaN(n) || n < 0)) return null;
-  const wins = parts[0] || 0;
-  const draws = parts.length >= 3 ? parts[1] || 0 : 0;
-  const losses = parts.length >= 3 ? parts[2] || 0 : parts[1] || 0;
-  const total = wins + draws + losses;
-  if (total < 2) return null;
-  return { wins, draws, losses, total, ppg: (wins * 3 + draws) / total };
-}
-function getTeamRating(name, _id, isHome, country, espnForm, espnRecord) {
-  const matched = matchKnownClub(name, country);
-  const realForm = parseEspnFormString(espnForm);
-  const realRecord = parseEspnSoccerRecord(espnRecord);
-  const formPpg = realForm ? realForm.reduce((acc, r) => acc + (r === "W" ? 3 : r === "D" ? 1 : 0), 0) / realForm.length : null;
-  const realSignalPpg = realRecord && formPpg !== null ? realRecord.ppg * 0.65 + formPpg * 0.35 : realRecord ? realRecord.ppg : formPpg;
-  if (matched) {
-    let atk = matched.atk;
-    let def = matched.def;
-    let rank = matched.rank;
-    const points = realRecord ? realRecord.wins * 3 + realRecord.draws : Math.max(15, 75 - matched.rank * 3);
-    if (realSignalPpg !== null) {
-      const delta = (realSignalPpg - 1.5) * 0.14;
-      atk = Math.max(0.78, Math.min(1.75, Math.round((atk + delta) * 100) / 100));
-      def = Math.max(0.62, Math.min(1.42, Math.round((def - delta * 0.85) * 100) / 100));
-      if (realRecord && realRecord.total >= 6) rank = Math.max(1, Math.min(20, Math.round(20 - realRecord.ppg / 3 * 19)));
-    }
-    return {
-      rank,
-      points,
-      form: realForm || ["W", "D", "W", "D", "W"],
-      attackStrength: atk,
-      defenseStrength: def,
-      shots: matched.shots,
-      starName: matched.star,
-      starPos: matched.starPos
-    };
-  }
-  if (realSignalPpg !== null) {
-    const normalized = (realSignalPpg - 1.38) / 1.62;
-    return {
-      rank: Math.max(1, Math.min(20, Math.round(20 - realSignalPpg / 3 * 19))),
-      points: realRecord ? realRecord.wins * 3 + realRecord.draws : Math.max(12, Math.round(realSignalPpg * 16)),
-      form: realForm || ["D", "W", "D", "L", "D"],
-      attackStrength: Math.max(0.78, Math.min(1.52, Math.round((1.05 + normalized * 0.34) * 100) / 100)),
-      defenseStrength: Math.max(0.72, Math.min(1.38, Math.round((1.02 - normalized * 0.28) * 100) / 100)),
-      shots: Math.max(8.5, Math.min(16, Math.round((11.6 + normalized * 2.8) * 10) / 10)),
-      starName: resolveTeamStarPlayerName(name),
-      starPos: "Delantero"
-    };
-  }
-  return {
-    rank: 10,
-    points: 25,
-    form: isHome ? ["D", "W", "D", "L", "D"] : ["L", "D", "W", "D", "L"],
-    attackStrength: 1.02,
-    defenseStrength: 1,
-    shots: 11.4,
-    starName: resolveTeamStarPlayerName(name),
-    starPos: "Delantero"
-  };
-}
-function getUserTimeZone() {
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (tz && tz.trim().length > 0) {
-      return tz.trim();
-    }
-  } catch {
-  }
-  return "America/Bogota";
-}
-function formatToColombiaTime(isoOrTimestamp) {
-  const userTz = getUserTimeZone();
-  if (!isoOrTimestamp) {
-    return { date: getColombiaDateString(0), time: "19:00", fullLabel: "19:00" };
-  }
-  const d = typeof isoOrTimestamp === "number" ? new Date(isoOrTimestamp < 1e12 ? isoOrTimestamp * 1e3 : isoOrTimestamp) : new Date(isoOrTimestamp);
-  if (isNaN(d.getTime())) {
-    return { date: getColombiaDateString(0), time: "19:00", fullLabel: "19:00" };
-  }
-  let date = "";
-  let time = "19:00";
-  try {
-    date = new Intl.DateTimeFormat("en-CA", {
-      timeZone: userTz,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    }).format(d);
-    time = new Intl.DateTimeFormat("es-CO", {
-      timeZone: userTz,
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false
-    }).format(d);
-  } catch {
-    date = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Bogota",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    }).format(d);
-    time = new Intl.DateTimeFormat("es-CO", {
-      timeZone: "America/Bogota",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false
-    }).format(d);
-  }
-  return { date, time, fullLabel: time };
-}
-function getColombiaDateString(offsetDays = 0) {
-  const userTz = getUserTimeZone();
-  const d = /* @__PURE__ */ new Date();
-  if (offsetDays !== 0) {
-    d.setDate(d.getDate() + offsetDays);
-  }
-  try {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: userTz,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    }).format(d);
-  } catch {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Bogota",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    }).format(d);
-  }
-}
-function resolveRecognizableTeamShortName(fullName, rawShort) {
-  if (!fullName) return rawShort || "Equipo";
-  const cleanFull = fullName.trim();
-  const INVALID_STANDALONE = /* @__PURE__ */ new Set([
-    "san",
-    "st",
-    "st.",
-    "sta",
-    "sta.",
-    "santa",
-    "santo",
-    "real",
-    "club",
-    "cd",
-    "cf",
-    "ca",
-    "cs",
-    "deportivo",
-    "atletico",
-    "atl\xE9tico",
-    "sporting",
-    "inter",
-    "racing",
-    "boca",
-    "river",
-    "union",
-    "uni\xF3n",
-    "independiente",
-    "estudiantes",
-    "leones",
-    "la",
-    "los",
-    "el",
-    "las",
-    "al"
-  ]);
-  if (rawShort && typeof rawShort === "string") {
-    const sTrim = rawShort.trim();
-    if (sTrim.length >= 4 && !INVALID_STANDALONE.has(sTrim.toLowerCase())) {
-      return sTrim;
-    }
-  }
-  if (cleanFull.length <= 24) {
-    return cleanFull;
-  }
-  const words = cleanFull.split(/\s+/);
-  if (words.length <= 2) {
-    return cleanFull;
-  }
-  const firstWordLower = words[0].toLowerCase().replace(/[.,]/g, "");
-  if (INVALID_STANDALONE.has(firstWordLower)) {
-    return `${words[0]} ${words[1]}`;
-  }
-  const lastWordLower = words[words.length - 1].toLowerCase().replace(/[.,]/g, "");
-  if (["fc", "cf", "sc", "sad", "cd", "ca"].includes(lastWordLower)) {
-    return words.slice(0, -1).join(" ");
-  }
-  return cleanFull;
-}
-var REPORTED_LIVE = /* @__PURE__ */ new Set(["1H", "2H", "HT", "BT", "LIVE", "INT", "ET", "1ET", "2ET", "P", "PEN"]);
-function mapApiSportsFixture(raw, fallbackTargetDate) {
-  const fixtureId = String(raw.fixture?.id || Math.random());
-  const rawDateOrTimestamp = raw.fixture?.timestamp ? raw.fixture.timestamp * 1e3 : raw.fixture?.date;
-  const localTimeInfo = formatToColombiaTime(rawDateOrTimestamp);
-  const kickoff = localTimeInfo.time;
-  const matchDate = localTimeInfo.date || fallbackTargetDate;
-  const statusShort = String(raw.fixture?.status?.short || "").toUpperCase();
-  const elapsed = raw.fixture?.status?.elapsed;
-  const hasGoalsReported = raw.goals?.home !== null && raw.goals?.home !== void 0 || raw.score?.fulltime?.home !== null && raw.score?.fulltime?.home !== void 0;
-  const homeGoals = raw.goals?.home ?? raw.score?.fulltime?.home ?? 0;
-  const awayGoals = raw.goals?.away ?? raw.score?.fulltime?.away ?? 0;
-  const matchTimestampMs = raw.fixture?.timestamp ? raw.fixture.timestamp * 1e3 : raw.fixture?.date ? new Date(raw.fixture.date).getTime() : 0;
-  const nowMs = Date.now();
-  const minutesSinceKickoff = matchTimestampMs > 0 ? (nowMs - matchTimestampMs) / 6e4 : -1;
-  let status = "SCHEDULED";
-  if (["FT", "AET", "AWD", "WO"].includes(statusShort)) {
-    status = "FINISHED";
-  } else if (statusShort === "PST") {
-    status = "POSTPONED";
-  } else if (statusShort === "CANC") {
-    status = "CANCELLED";
-  } else if (statusShort === "SUSP" || statusShort === "ABD") {
-    status = "SUSPENDED";
-  } else if (matchTimestampMs > 0 && minutesSinceKickoff >= (REPORTED_LIVE.has(statusShort) ? 240 : 130)) {
-    status = "FINISHED";
-  } else if (statusShort === "PEN" || statusShort === "P") {
-    status = "PENALTY_SHOOTOUT";
-  } else if (["ET", "1ET", "2ET"].includes(statusShort)) {
-    status = "EXTRA_TIME";
-  } else if (["1H", "2H", "HT", "BT", "LIVE", "INT"].includes(statusShort)) {
-    status = "IN_PLAY";
-  } else if (hasGoalsReported && (elapsed >= 90 || minutesSinceKickoff >= 110)) {
-    status = "FINISHED";
-  } else if (hasGoalsReported && minutesSinceKickoff > 0 && minutesSinceKickoff < 115) {
-    status = "IN_PLAY";
-  } else {
-    status = "SCHEDULED";
-  }
-  const isExplicitHT = statusShort === "HT" || statusShort === "BT" || statusShort === "INT";
-  const isSimulatedHT = status === "IN_PLAY" && !isExplicitHT && (statusShort === "NS" || !elapsed) && minutesSinceKickoff >= 48 && minutesSinceKickoff <= 64;
-  const isHalfTime = isExplicitHT || isSimulatedHT;
-  let resolvedMinute = 90;
-  if (status === "IN_PLAY" || status === "EXTRA_TIME" || status === "PENALTY_SHOOTOUT") {
-    if (isHalfTime) {
-      resolvedMinute = 45;
-    } else if (status === "PENALTY_SHOOTOUT") {
-      resolvedMinute = 120;
-    } else if (typeof elapsed === "number" && elapsed > 0 && statusShort !== "NS") {
-      resolvedMinute = Math.min(125, Math.max(1, elapsed));
-    } else if (minutesSinceKickoff > 0) {
-      resolvedMinute = minutesSinceKickoff <= 48 ? Math.min(45, Math.max(1, Math.floor(minutesSinceKickoff - 1))) : Math.min(90, Math.max(46, 45 + Math.floor(minutesSinceKickoff - 66)));
-    } else {
-      resolvedMinute = 45;
-    }
-    if (!isHalfTime && Array.isArray(raw.liveEvents)) {
-      const maxEventMin = raw.liveEvents.reduce((acc, ev) => {
-        if (ev.type === "PERIOD_HALF" || ev.type === "PERIOD_END" || ev.type === "PERIOD_START") {
-          return acc;
-        }
-        return Math.max(acc, Number(ev.minute || 0));
-      }, 0);
-      if (maxEventMin > resolvedMinute) {
-        resolvedMinute = maxEventMin;
-      }
-    }
-  }
-  const currentScore = status !== "SCHEDULED" || hasGoalsReported ? {
-    home: Number(homeGoals),
-    away: Number(awayGoals),
-    minute: resolvedMinute,
-    isHalfTime,
-    statusShort: isHalfTime ? "HT" : statusShort || (status === "IN_PLAY" ? "2H" : "FT")
-  } : void 0;
-  const refName = raw.fixture?.referee || "Por confirmar";
-  const rigor = "Moderado";
-  const homeTeamName = raw.teams?.home?.name || "Equipo Local";
-  const homeTeamId = raw.teams?.home?.id || 1;
-  const awayTeamName = raw.teams?.away?.name || "Equipo Visitante";
-  const awayTeamId = raw.teams?.away?.id || 2;
-  const leagueCountry = raw.league?.country || "Internacional";
-  const homeRating = getTeamRating(homeTeamName, homeTeamId, true, leagueCountry, raw.espnForm?.home, raw.espnRecords?.home);
-  const awayRating = getTeamRating(awayTeamName, awayTeamId, false, leagueCountry, raw.espnForm?.away, raw.espnRecords?.away);
-  return {
-    id: fixtureId,
-    espnEventId: raw.espnEventId ? String(raw.espnEventId) : void 0,
-    sourceProviders: Array.isArray(raw.sourceProviders) ? raw.sourceProviders.map(String) : void 0,
-    footballDataCrossCheck: raw.footballDataCrossCheck || void 0,
-    externalOdds: raw.externalOdds || void 0,
-    date: matchDate,
-    time: kickoff,
-    startTimestamp: matchTimestampMs > 0 ? matchTimestampMs : void 0,
-    status,
-    currentScore,
-    liveStats: raw.liveStats,
-    liveEvents: Array.isArray(raw.liveEvents) ? raw.liveEvents : void 0,
-    liveRosters: raw.liveRosters,
-    league: {
-      id: raw.league?.id || 1,
-      name: raw.league?.name || "Liga de Primera Divisi\xF3n",
-      country: raw.league?.country || "Internacional",
-      flag: raw.league?.flag || "\u26BD",
-      logo: raw.league?.logo || void 0,
-      round: raw.league?.round || "Jornada Regular",
-      avgGoalsPerMatch: 2.75,
-      avgCardsPerMatch: 4.5
-    },
-    homeTeam: {
-      id: homeTeamId,
-      name: homeTeamName,
-      shortName: resolveRecognizableTeamShortName(homeTeamName, raw.teams?.home?.shortName),
-      logo: raw.teams?.home?.logo || "",
-      color: raw.teams?.home?.color || void 0,
-      alternateColor: raw.teams?.home?.alternateColor || void 0,
-      rank: homeRating.rank,
-      points: homeRating.points,
-      form: homeRating.form,
-      attackStrength: homeRating.attackStrength,
-      defenseStrength: homeRating.defenseStrength,
-      avgShotsPerMatch: homeRating.shots,
-      avgShotsOnTarget: Math.round(homeRating.shots * 0.42 * 10) / 10,
-      restHours: 96,
-      starPlayer: {
-        name: resolveTeamStarPlayerName(
-          homeTeamName,
-          homeRating.starName,
-          raw.liveRosters?.homeStarters
-        ),
-        position: homeRating.starPos,
-        goalsSeason: Math.max(6, Math.floor(homeRating.attackStrength * 12)),
-        expectedShots: Math.round(homeRating.shots * 0.26 * 10) / 10,
-        expectedShotsOnTarget: Math.round(homeRating.shots * 0.12 * 10) / 10,
-        goalConversionRate: 0.28
-      }
-    },
-    awayTeam: {
-      id: awayTeamId,
-      name: awayTeamName,
-      shortName: resolveRecognizableTeamShortName(awayTeamName, raw.teams?.away?.shortName),
-      logo: raw.teams?.away?.logo || "",
-      color: raw.teams?.away?.color || void 0,
-      alternateColor: raw.teams?.away?.alternateColor || void 0,
-      rank: awayRating.rank,
-      points: awayRating.points,
-      form: awayRating.form,
-      attackStrength: awayRating.attackStrength,
-      defenseStrength: awayRating.defenseStrength,
-      avgShotsPerMatch: awayRating.shots,
-      avgShotsOnTarget: Math.round(awayRating.shots * 0.39 * 10) / 10,
-      restHours: 72,
-      starPlayer: {
-        name: resolveTeamStarPlayerName(
-          awayTeamName,
-          awayRating.starName,
-          raw.liveRosters?.awayStarters
-        ),
-        position: awayRating.starPos,
-        goalsSeason: Math.max(5, Math.floor(awayRating.attackStrength * 10)),
-        expectedShots: Math.round(awayRating.shots * 0.24 * 10) / 10,
-        expectedShotsOnTarget: Math.round(awayRating.shots * 0.11 * 10) / 10,
-        goalConversionRate: 0.25
-      }
-    },
-    referee: {
-      name: refName,
-      nationality: raw.league?.country || "Internacional",
-      rigor,
-      avgYellowCards: 4,
-      avgRedCards: 0.12,
-      foulsPerCard: 5.2
-    },
-    venue: {
-      name: raw.fixture?.venue?.name || "Estadio Principal",
-      city: raw.fixture?.venue?.city || "Sede",
-      capacity: 5e4
-    },
-    travel: {
-      awayDistanceKm: 420,
-      awayFlightHours: 1.2
-    },
-    derbyOrRivalry: Boolean(homeRating.rank <= 4 && awayRating.rank <= 4)
-  };
-}
-var UPCOMING_CACHE_TTL_MS = 5 * 60 * 1e3;
-var UPCOMING_LIVE_CACHE_TTL_MS = 20 * 1e3;
-var SESSION_CACHE_TTL_MS = 20 * 1e3;
 
 // src/services/resilientFetch.ts
 async function fetchWithStrictTimeout(url, options = {}) {
@@ -9488,8 +3935,8 @@ var VAPID_SUBJECT = process.env.VAPID_SUBJECT?.trim() || "mailto:soporte@g-metri
 if (!vapidPublicKey || !vapidPrivateKey) {
   try {
     const vapidSeedMaterial = process.env.VAPID_SECRET_SEED || process.env.VITE_SUPABASE_URL || "gmetrics-deterministic-vapid-p256-v2";
-    const ecdh = crypto3.createECDH("prime256v1");
-    const seedHash = crypto3.createHash("sha256").update(vapidSeedMaterial).digest();
+    const ecdh = crypto2.createECDH("prime256v1");
+    const seedHash = crypto2.createHash("sha256").update(vapidSeedMaterial).digest();
     ecdh.setPrivateKey(seedHash);
     vapidPublicKey = vapidPublicKey || ecdh.getPublicKey().toString("base64url");
     vapidPrivateKey = vapidPrivateKey || ecdh.getPrivateKey().toString("base64url");
@@ -10514,7 +4961,7 @@ async function fetchEspnMatchSummaryTelemetry(espnEventId, homeName, awayName, e
     if (rawRosters.length >= 2) {
       const homeRosterObj = rawRosters.find((r) => r.homeAway === "home") || rawRosters[0];
       const awayRosterObj = rawRosters.find((r) => r.homeAway === "away") || rawRosters[1];
-      const mapRosterList = (list2, isStarter, teamName) => (Array.isArray(list2) ? list2 : []).filter((item) => Boolean(item?.starter) === isStarter).map((item, idx) => {
+      const mapRosterList = (list3, isStarter, teamName) => (Array.isArray(list3) ? list3 : []).filter((item) => Boolean(item?.starter) === isStarter).map((item, idx) => {
         const pStats = Array.isArray(item?.stats) ? item.stats : [];
         const yc = getStatNumber(pStats, "yellowCards", 0);
         const rc = getStatNumber(pStats, "redCards", 0);
@@ -11315,12 +5762,12 @@ function isServerYouthOrLowTierMatch(leagueName, countryName, homeName, awayName
   }
   return true;
 }
-function filterActiveUpcomingFixtures(list2, targetDate, clientTz) {
+function filterActiveUpcomingFixtures(list3, targetDate, clientTz) {
   const now = Date.now();
   const todayLocal = getColombiaDateStr(0, clientTz);
   const isPastDate = targetDate < todayLocal;
   const activeFinishedShorts = isPastDate ? ["AWD", "WO"] : ["FT", "AET", "PEN", "AWD", "WO"];
-  return list2.filter((f) => {
+  return list3.filter((f) => {
     const id = f?.fixture?.id;
     if (id === 991001 || id === 991002 || id === 991003) return false;
     const lName = String(f?.league?.name || "");
@@ -11502,7 +5949,7 @@ app.get("/api/finished-today", dataRateLimitMiddleware, async (req, res) => {
         fetchEspnSoccerFixtures(targetDate, clientTz, true),
         fetchFootballDataFixtures(targetDate)
       ]);
-      const list2 = mergeProviderFixtures([...finished, ...footballData]).filter(
+      const list3 = mergeProviderFixtures([...finished, ...footballData]).filter(
         (f) => f.espnEventId && ["FT", "AET", "PEN"].includes(String(f.fixture?.status?.short || "").toUpperCase()) && !isServerYouthOrLowTierMatch(
           String(f?.league?.name || ""),
           String(f?.league?.country || ""),
@@ -11510,9 +5957,9 @@ app.get("/api/finished-today", dataRateLimitMiddleware, async (req, res) => {
           String(f?.teams?.away?.name || "")
         )
       );
-      await restorePrematchOdds(targetDate, list2);
-      setCacheItem(cacheKey, list2);
-      return list2;
+      await restorePrematchOdds(targetDate, list3);
+      setCacheItem(cacheKey, list3);
+      return list3;
     });
     return res.json({ success: true, date: targetDate, fixtures });
   } catch (err) {
@@ -11527,8 +5974,8 @@ app.get("/api/match-center", dataRateLimitMiddleware, async (req, res) => {
   const cacheKey = `match_detail_v1_${espnId}`;
   const freshFor = { in: 15, pre: 120, post: 600 };
   const reply = (detail) => {
-    const seconds = freshFor[detail.center.state];
-    res.setHeader("Cache-Control", `public, s-maxage=${seconds}, stale-while-revalidate=${seconds}`);
+    const seconds2 = freshFor[detail.center.state];
+    res.setHeader("Cache-Control", `public, s-maxage=${seconds2}, stale-while-revalidate=${seconds2}`);
     return res.json({ success: true, ...detail });
   };
   const cached = getCacheItem(cacheKey);
@@ -12395,14 +6842,10 @@ app.get("/api/audit-finished", dataRateLimitMiddleware, async (_req, res) => {
       const payload = { fixtures: results, nbaEvents: nbaFinishedEvents };
       if (results.length > 0 || nbaFinishedEvents.length > 0) {
         setCacheItem(auditCacheKey, payload);
-        auditPendingParlaysAndSingles(results, nbaFinishedEvents, false).catch(() => {
-        });
       }
       return payload;
     });
     if (auditPayload) {
-      auditPendingParlaysAndSingles(auditPayload.fixtures || [], auditPayload.nbaEvents || [], false).catch(() => {
-      });
       settlePickLedgerWithFinished(auditPayload.fixtures || [], auditPayload.nbaEvents || []).catch(() => {
       });
     }
@@ -12851,6 +7294,25 @@ async function mergeAndPersistNBAPreMatchSnapshots(espnDateStr, events) {
     }
   }
 }
+var ESPN_BASKETBALL_HOSTS = [
+  { host: "site.api.espn.com", timeoutMs: 4e3 },
+  { host: "site.web.api.espn.com", timeoutMs: 3500 }
+];
+async function fetchEspnBasketballEvents(league, query) {
+  for (const { host, timeoutMs } of ESPN_BASKETBALL_HOSTS) {
+    try {
+      const apiRes = await fetchWithStrictTimeout(
+        `https://${host}/apis/site/v2/sports/basketball/${league}/scoreboard?${query}`,
+        { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0" }, timeoutMs }
+      );
+      if (!apiRes.ok) continue;
+      const data = await apiRes.json();
+      if (Array.isArray(data?.events)) return data.events;
+    } catch {
+    }
+  }
+  return null;
+}
 app.get("/api/nba/scoreboard", dataRateLimitMiddleware, async (req, res) => {
   res.setHeader("Cache-Control", "public, s-maxage=60, stale-while-revalidate=120");
   const dateQuery = req.query.date || "";
@@ -12872,91 +7334,56 @@ app.get("/api/nba/scoreboard", dataRateLimitMiddleware, async (req, res) => {
     });
   }
   try {
-    const rawEvents = await runSingleFlight(cacheKey, async () => {
+    const scoreboard = await runSingleFlight(cacheKey, async () => {
       const endpoints = [
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${espnDateStr}`,
-          league: "NBA",
-          country: "Estados Unidos"
-        },
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard?dates=${espnDateStr}&limit=50`,
-          league: "NCAA Baloncesto",
-          country: "Estados Unidos"
-        },
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/wnba/scoreboard?dates=${espnDateStr}`,
-          league: "WNBA",
-          country: "Estados Unidos"
-        },
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/fiba/scoreboard?dates=${espnDateStr}`,
-          league: "FIBA Internacional",
-          country: "Mundial"
-        },
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/womens-college-basketball/scoreboard?dates=${espnDateStr}&limit=50`,
-          league: "NCAA Femenil",
-          country: "Estados Unidos"
-        }
+        { path: "nba", extra: "", league: "NBA", country: "Estados Unidos" },
+        { path: "mens-college-basketball", extra: "&limit=50", league: "NCAA Baloncesto", country: "Estados Unidos" },
+        { path: "wnba", extra: "", league: "WNBA", country: "Estados Unidos" },
+        { path: "fiba", extra: "", league: "FIBA Internacional", country: "Mundial" },
+        { path: "womens-college-basketball", extra: "&limit=50", league: "NCAA Femenil", country: "Estados Unidos" }
       ];
       const targetRefMs = (/* @__PURE__ */ new Date(`${targetDate}T12:00:00-05:00`)).getTime();
-      const responses = await Promise.allSettled(
+      const responses = await Promise.all(
         endpoints.map(async (ep) => {
-          let evs = [];
-          try {
-            const apiRes = await fetchWithStrictTimeout(ep.url, {
-              headers: {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0"
-              },
-              timeoutMs: 4500
-            });
-            if (apiRes.ok) {
-              const data = await apiRes.json();
-              const rawList = Array.isArray(data.events) ? data.events : [];
-              evs = rawList.filter((ev) => {
-                if (!ev?.date) return false;
-                const evMs = new Date(ev.date).getTime();
-                if (isNaN(evMs)) return false;
-                return Math.abs(evMs - targetRefMs) <= 36 * 60 * 60 * 1e3;
-              });
-            }
-          } catch {
-          }
+          const rawList = await fetchEspnBasketballEvents(ep.path, `dates=${espnDateStr}${ep.extra}`);
+          if (!rawList) return null;
+          const evs = rawList.filter((ev) => {
+            const evMs = ev?.date ? new Date(ev.date).getTime() : NaN;
+            return Math.abs(evMs - targetRefMs) <= 36 * 60 * 60 * 1e3;
+          });
           evs.forEach((ev) => {
-            ev._sportstatsLeague = {
-              name: ep.league,
-              country: ep.country
-            };
+            ev._sportstatsLeague = { name: ep.league, country: ep.country };
           });
           return evs;
         })
       );
-      const allEvents = [];
-      responses.forEach((r) => {
-        if (r.status === "fulfilled" && Array.isArray(r.value)) {
-          allEvents.push(...r.value);
-        }
-      });
-      if (allEvents.length === 0 && cached) {
-        await mergeAndPersistNBAPreMatchSnapshots(espnDateStr, cached.data);
-        return cached.data;
-      }
+      const allEvents = responses.flatMap((evs) => evs || []);
+      const anyFailed = responses.includes(null);
+      if (anyFailed && cached) throw new Error("ESPN_INCOMPLETO");
+      if (responses[0] === null && allEvents.length === 0) throw new Error("ESPN_NO_DISPONIBLE");
       await mergeAndPersistNBAPreMatchSnapshots(espnDateStr, allEvents);
-      setCacheItem(cacheKey, allEvents);
-      return allEvents;
+      if (!anyFailed) setCacheItem(cacheKey, allEvents);
+      return { events: allEvents, partial: anyFailed };
     });
+    if (scoreboard.partial) res.setHeader("Cache-Control", "no-store");
     return res.json({
       success: true,
       source: "espn_official_coalesced",
       date: targetDate,
-      events: rawEvents
+      events: scoreboard.events
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    res.setHeader("Cache-Control", "no-store");
     if (cached) {
       await mergeAndPersistNBAPreMatchSnapshots(espnDateStr, cached.data);
-      return res.json({ success: true, source: "fallback_disk_cache", date: targetDate, events: cached.data });
+      return res.json({
+        success: true,
+        source: "fallback_disk_cache",
+        date: targetDate,
+        savedAt: cached.timestamp,
+        events: cached.data
+      });
     }
     return res.json({ success: false, error: msg, events: [] });
   }
@@ -13044,94 +7471,36 @@ app.get("/api/admin/telemetry", dataRateLimitMiddleware, async (req, res) => {
     serverReady: true
   });
 });
-app.get("/api/nba/summary", dataRateLimitMiddleware, async (req, res) => {
-  res.setHeader("Cache-Control", "public, s-maxage=60, stale-while-revalidate=180");
-  const eventId = sanitizeText(req.query.eventId || req.query.id || "", 32);
-  if (!eventId) {
-    return res.status(400).json({ success: false, error: "Se requiere eventId de ESPN" });
-  }
-  const cacheKey = `nba_summary_${eventId}`;
+app.get("/api/nba/center", dataRateLimitMiddleware, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const espnId = String(req.query.espnId || "").trim();
+  if (!/^\d{5,12}$/.test(espnId)) return res.status(400).json({ success: false, error: "Partido no v\xE1lido" });
+  const cacheKey = `nba_center_v1_${espnId}`;
+  const freshFor = { in: 15, pre: 120, post: 600 };
+  const reply = (center) => {
+    const seconds2 = freshFor[center.state];
+    res.setHeader("Cache-Control", `public, s-maxage=${seconds2}, stale-while-revalidate=${seconds2}`);
+    return res.json({ success: true, center });
+  };
   const cached = getCacheItem(cacheKey);
-  const isFinished = cached?.data?.header?.competitions?.[0]?.status?.type?.completed;
-  const isLive = cached?.data?.header?.competitions?.[0]?.status?.type?.state === "in";
-  const ttl = isFinished ? 24 * 60 * 60 * 1e3 : isLive ? 25 * 1e3 : 5 * 60 * 1e3;
-  if (cached && Date.now() - cached.timestamp < ttl) {
-    return res.json({ success: true, source: "persistent_disk_cache", data: cached.data });
+  if (cached && Date.now() - cached.timestamp < freshFor[cached.data.state] * 1e3) {
+    serverCacheHits++;
+    return reply(cached.data);
   }
   try {
-    const summary = await runSingleFlight(cacheKey, async () => {
-      const url = `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${eventId}`;
-      const apiRes = await fetchWithStrictTimeout(url, {
-        headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0"
-        },
-        timeoutMs: 4500
-      });
-      if (!apiRes.ok) {
-        if (cached) return cached.data;
-        return null;
-      }
-      const data = await apiRes.json();
-      setCacheItem(cacheKey, data);
-      return data;
-    });
-    if (!summary && cached) {
-      return res.json({ success: true, source: "fallback_disk_cache", data: cached.data });
-    }
-    return res.json({
-      success: true,
-      source: "espn_official_summary",
-      data: summary
-    });
+    return reply(await runSingleFlight(cacheKey, async () => {
+      const response = await fetchWithStrictTimeout(
+        `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${espnId}`,
+        { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0" }, timeoutMs: 6e3 }
+      );
+      if (!response.ok) throw new Error(`ESPN respondi\xF3 ${response.status}`);
+      const center = parseBasketballCenter(await response.json());
+      setCacheItem(cacheKey, center);
+      return center;
+    }));
   } catch (err) {
-    if (cached) return res.json({ success: true, source: "fallback_disk_cache", data: cached.data });
-    return res.json({ success: false, error: err instanceof Error ? err.message : String(err) });
-  }
-});
-app.get("/api/nba/rosters", dataRateLimitMiddleware, async (req, res) => {
-  res.setHeader("Cache-Control", "public, s-maxage=86400, stale-while-revalidate=86400");
-  const teamIdParam = sanitizeText(req.query.teamId || req.query.teamIds || "", 64);
-  if (!teamIdParam) {
-    return res.status(400).json({ success: false, error: "Se requiere teamId o teamIds" });
-  }
-  const teamIds = teamIdParam.split(",").map((id) => id.trim()).filter(Boolean);
-  const results = {};
-  try {
-    await Promise.all(
-      teamIds.map(async (tId) => {
-        const cacheKey = `nba_roster_${tId}`;
-        const cached = getCacheItem(cacheKey);
-        if (cached && Date.now() - cached.timestamp < 2 * 60 * 60 * 1e3) {
-          results[tId] = cached.data;
-          return;
-        }
-        try {
-          const url = `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/${tId}/roster`;
-          const apiRes = await fetchWithStrictTimeout(url, {
-            headers: {
-              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0"
-            },
-            timeoutMs: 4500
-          });
-          if (apiRes.ok) {
-            const data = await apiRes.json();
-            setCacheItem(cacheKey, data);
-            results[tId] = data;
-          } else if (cached) {
-            results[tId] = cached.data;
-          }
-        } catch {
-          if (cached) results[tId] = cached.data;
-        }
-      })
-    );
-    return res.json({
-      success: true,
-      source: "espn_official_rosters",
-      rosters: results
-    });
-  } catch (err) {
-    return res.json({ success: false, error: err instanceof Error ? err.message : String(err), rosters: {} });
+    if (cached) return reply(cached.data);
+    return res.status(502).json({ success: false, error: err instanceof Error ? err.message : String(err) });
   }
 });
 app.get("/api/nba/bdl/*", dataRateLimitMiddleware, async (req, res) => {
@@ -13211,7 +7580,7 @@ app.get("/api/standings", dataRateLimitMiddleware, async (req, res) => {
 var LICENSES_FILE = IS_VERCEL2 ? path2.resolve("/tmp", "licenses_db.json") : path2.resolve(__dirname, "licenses_db.json");
 var ADMIN_CONFIG_FILE = IS_VERCEL2 ? path2.resolve("/tmp", "admin_config.json") : path2.resolve(__dirname, "admin_config.json");
 var BUNDLED_ADMIN_CONFIG_FILE = path2.resolve(__dirname, "admin_config.json");
-var LICENSE_MASTER_SECRET = process.env.LICENSE_MASTER_SECRET || (process.env.SUPABASE_SERVICE_ROLE_KEY ? crypto3.createHash("sha256").update(`${process.env.SUPABASE_SERVICE_ROLE_KEY}::GMETRICS_LICENSE_V5`).digest("hex") : IS_VERCEL2 || process.env.NODE_ENV === "production" ? crypto3.randomBytes(32).toString("hex") : "DEV_ONLY_LOCAL_LICENSE_HMAC_SALT");
+var LICENSE_MASTER_SECRET = process.env.LICENSE_MASTER_SECRET || (process.env.SUPABASE_SERVICE_ROLE_KEY ? crypto2.createHash("sha256").update(`${process.env.SUPABASE_SERVICE_ROLE_KEY}::GMETRICS_LICENSE_V5`).digest("hex") : IS_VERCEL2 || process.env.NODE_ENV === "production" ? crypto2.randomBytes(32).toString("hex") : "DEV_ONLY_LOCAL_LICENSE_HMAC_SALT");
 var MASTER_RECOVERY_CODE = process.env.ADMIN_MASTER_KEY || (!IS_VERCEL2 && process.env.NODE_ENV !== "production" ? "MASTER-2708" : "");
 var memoryAdminConfig = null;
 function getAdminConfig() {
@@ -13338,9 +7707,9 @@ function getLicensesDb() {
   }
   return [];
 }
-function saveLicensesDb(list2) {
+function saveLicensesDb(list3) {
   try {
-    fs2.writeFileSync(LICENSES_FILE, JSON.stringify(list2, null, 2), "utf8");
+    fs2.writeFileSync(LICENSES_FILE, JSON.stringify(list3, null, 2), "utf8");
   } catch (e) {
     console.error("Error saving licenses db:", e);
   }
@@ -13392,7 +7761,7 @@ function serverGenerateToken(deviceId, planType, customExpiryMs) {
   const expSeconds = expiresAt === null ? 0 : Math.floor(expiresAt / 1e3);
   const expHex = expSeconds.toString(16).toUpperCase().padStart(8, "0");
   const message = `${cleanDev}:${planTag}:${expHex}`;
-  const fullHmac = crypto3.createHmac("sha256", LICENSE_MASTER_SECRET).update(message).digest("hex");
+  const fullHmac = crypto2.createHmac("sha256", LICENSE_MASTER_SECRET).update(message).digest("hex");
   const sig8 = fullHmac.substring(0, 8).toUpperCase();
   const key = `FS-${planTag}-${cleanDev}-${expHex}-${sig8}`;
   return { key, expiresAt, planLabel };
@@ -13633,7 +8002,7 @@ app.post("/api/license/validate", async (req, res) => {
   }
   const [, planTag, devClean, expHex, givenSig] = parts;
   const message = `${devClean}:${planTag}:${expHex}`;
-  const expectedHmac = crypto3.createHmac("sha256", LICENSE_MASTER_SECRET).update(message).digest("hex").substring(0, 8).toUpperCase();
+  const expectedHmac = crypto2.createHmac("sha256", LICENSE_MASTER_SECRET).update(message).digest("hex").substring(0, 8).toUpperCase();
   if (!timingSafeCompare(givenSig, expectedHmac)) {
     await recordAuthFailure(req);
     return res.json({
@@ -13699,9 +8068,9 @@ app.get("/api/license/list", async (req, res) => {
     return res.status(403).json({ success: false, error: "No autorizado" });
   }
   clearAuthFailures(req);
-  const list2 = getLicensesDb();
+  const list3 = getLicensesDb();
   const nowMs = Date.now();
-  const enriched = list2.map((item) => {
+  const enriched = list3.map((item) => {
     const isOnline = item.lastActiveTimestamp ? nowMs - item.lastActiveTimestamp < 3 * 60 * 1e3 : false;
     const daysRemaining = item.expiresAt ? Math.max(0, Math.ceil((item.expiresAt - nowMs) / (24 * 60 * 60 * 1e3))) : null;
     const isExpired = item.expiresAt ? item.expiresAt < nowMs : false;
@@ -13870,41 +8239,6 @@ app.delete("/api/admin/logo", async (req, res) => {
     return res.status(500).json({ success: false, error: "Error al restaurar logo" });
   }
 });
-app.post("/api/auth/login", async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  try {
-    const { username, pin, deviceId, deviceName } = req.body || {};
-    const cfg = getAdminConfig();
-    const isFreeMode = cfg.freeAccessMode !== void 0 ? Boolean(cfg.freeAccessMode) : true;
-    const result = await loginAppUser(username, pin, deviceId, deviceName, isFreeMode);
-    if (!result.success && (result.code === "INVALID_PIN" || result.code === "USER_NOT_FOUND")) {
-      await recordAuthFailure(req);
-    } else if (result.success) {
-      clearAuthFailures(req);
-      if (result.sessionToken) {
-        setSecureSessionCookie(res, result.sessionToken, req);
-      }
-      recordOnlinePresence({
-        username: String(username || "").toLowerCase(),
-        displayName: result.user?.displayName || String(username || ""),
-        deviceId: String(deviceId || ""),
-        deviceInfo: String(deviceName || "")
-      });
-    }
-    return res.json(result);
-  } catch {
-    return res.status(500).json({ success: false, message: "Error interno en inicio de sesi\xF3n" });
-  }
-});
-app.post("/api/auth/register-request", dataRateLimitMiddleware, async (req, res) => {
-  try {
-    const { username, pin, displayName, whatsapp, deviceId, deviceName } = req.body || {};
-    const result = await registerAppUserRequest(username, pin, displayName, whatsapp, deviceId, deviceName);
-    return res.json(result);
-  } catch {
-    return res.status(500).json({ success: false, message: "Error al procesar solicitud" });
-  }
-});
 app.get("/api/auth/session", async (req, res) => {
   const session = extractSessionFromRequest(req);
   if (!session) {
@@ -13945,7 +8279,7 @@ app.get("/api/auth/session", async (req, res) => {
             inactivePurged = true;
           } else {
             latestExpiresAt = dbUser.expires_at ? Number(dbUser.expires_at) : null;
-            latestRole = dbUser.role || session.role;
+            latestRole = "client";
             if (dbUser.username) latestUsername = dbUser.username;
             if (dbUser.display_name) latestDisplayName = dbUser.display_name;
             touchUserLastActiveIfStale(session.sub, dbUser.last_active_at, nowMs);
@@ -14011,7 +8345,7 @@ app.get("/api/auth/config", (req, res) => {
 });
 app.post("/api/auth/google", async (req, res) => {
   try {
-    const { email, displayName, deviceId, deviceName, fingerprint, accessToken, providerToken, customUsername, customPin } = req.body || {};
+    const { email, displayName, deviceId, deviceName, fingerprint, accessToken, providerToken } = req.body || {};
     const clientIp = getClientIp(req);
     const subnetHash = calculateSubnetHash(clientIp);
     const cfg = getAdminConfig();
@@ -14025,9 +8359,7 @@ app.post("/api/auth/google", async (req, res) => {
       accessToken,
       providerToken,
       subnetHash,
-      isFreeMode,
-      customUsername,
-      customPin
+      isFreeMode
     );
     if (result.success && result.user) {
       if (result.sessionToken) {
@@ -14059,7 +8391,7 @@ app.post("/api/user/redeem-code", async (req, res) => {
       const updatedJwt = createSessionJwt({
         userId: result.user.id || "client",
         username: result.user.username || "user",
-        role: result.user.role === "admin" ? "admin" : "client",
+        role: "client",
         deviceId: cleanDev,
         isVip: true,
         expiresAt: result.user.expiresAt,
@@ -14222,19 +8554,6 @@ app.post("/api/admin/users/toggle-status", async (req, res) => {
   );
   return res.json({ success: ok, message: ok ? "Estado actualizado" : "Error al cambiar estado" });
 });
-app.post("/api/admin/users/upsert", async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const { pin, user } = req.body || {};
-  const cfg = getAdminConfig();
-  const cred = extractAdminCredential(req, pin);
-  if (!isValidAdminPin(cred, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: "No autorizado" });
-  }
-  clearAuthFailures(req);
-  const ok = await adminUpsertAppUser(user);
-  return res.json({ success: ok, message: ok ? "Usuario guardado" : "Error al guardar usuario" });
-});
 app.post("/api/admin/users/delete", async (req, res) => {
   if (checkAuthLockout(req, res)) return;
   const { pin, userId, username } = req.body || {};
@@ -14291,762 +8610,6 @@ app.get("/api/cron/cleanup-inactive-users", async (req, res) => {
     });
   } catch {
     return res.status(500).json({ success: false, error: "Error al ejecutar limpieza de inactivos" });
-  }
-});
-var ADMIN_MONTHLY_PARLAYS_CACHE_KEY = "__admin_monthly_parlays_v2__";
-function getColombiaCurrentMonthKey() {
-  try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Bogota",
-      year: "numeric",
-      month: "2-digit"
-    }).formatToParts(/* @__PURE__ */ new Date());
-    const y = parts.find((p) => p.type === "year")?.value || "2026";
-    const m = parts.find((p) => p.type === "month")?.value || "01";
-    return `${y}-${m}`;
-  } catch {
-    return (/* @__PURE__ */ new Date()).toISOString().slice(0, 7);
-  }
-}
-async function loadAndPruneMonthlyParlayLedger() {
-  const currentMonth = getColombiaCurrentMonthKey();
-  const now = Date.now();
-  let ledger = {
-    monthKey: currentMonth,
-    updatedAt: now,
-    records: []
-  };
-  const cached = getCacheItem(ADMIN_MONTHLY_PARLAYS_CACHE_KEY);
-  if (cached && cached.data && typeof cached.data === "object") {
-    ledger = cached.data;
-  } else if (isSupabaseConfigured()) {
-    const remote = await getSupabaseKvCache(ADMIN_MONTHLY_PARLAYS_CACHE_KEY);
-    if (remote && remote.data && typeof remote.data === "object") {
-      ledger = remote.data;
-    }
-  }
-  if (ledger.monthKey !== currentMonth || !Array.isArray(ledger.records)) {
-    ledger = {
-      monthKey: currentMonth,
-      updatedAt: now,
-      records: []
-    };
-    setCacheItem(ADMIN_MONTHLY_PARLAYS_CACHE_KEY, ledger);
-    if (isSupabaseConfigured()) {
-      setSupabaseKvCache(ADMIN_MONTHLY_PARLAYS_CACHE_KEY, ledger).catch(() => {
-      });
-    }
-  } else {
-    const cleanRecords = ledger.records.filter((r) => r && typeof r === "object" && r.id && String(r.d || "").startsWith(currentMonth)).slice(0, 120);
-    if (cleanRecords.length !== ledger.records.length) {
-      ledger.records = cleanRecords;
-      ledger.updatedAt = now;
-      setCacheItem(ADMIN_MONTHLY_PARLAYS_CACHE_KEY, ledger);
-    } else if (!cached) {
-      setCacheItem(ADMIN_MONTHLY_PARLAYS_CACHE_KEY, ledger);
-    }
-  }
-  return ledger;
-}
-app.get("/api/admin/parlays-beta", async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const pin = extractAdminCredential(req);
-  const cfg = getAdminConfig();
-  if (!isValidAdminPin(pin, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: "No autorizado" });
-  }
-  clearAuthFailures(req);
-  try {
-    const ledger = await loadAndPruneMonthlyParlayLedger();
-    return res.json({ success: true, ledger });
-  } catch {
-    return res.status(500).json({ success: false, error: "Error al consultar efectividad mensual de parlays" });
-  }
-});
-app.post("/api/admin/parlays-beta", async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const { pin, records, resetMonth } = req.body || {};
-  const cfg = getAdminConfig();
-  const cred = extractAdminCredential(req, pin);
-  if (!isValidAdminPin(cred, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: "No autorizado" });
-  }
-  clearAuthFailures(req);
-  try {
-    const currentMonth = getColombiaCurrentMonthKey();
-    const now = Date.now();
-    let ledger = await loadAndPruneMonthlyParlayLedger();
-    if (resetMonth === true) {
-      ledger = {
-        monthKey: currentMonth,
-        updatedAt: now,
-        records: []
-      };
-    } else if (Array.isArray(records) && records.length > 0) {
-      const map = /* @__PURE__ */ new Map();
-      for (const existing of ledger.records) {
-        if (existing && existing.id) map.set(existing.id, existing);
-      }
-      for (const incoming of records) {
-        if (!incoming || typeof incoming !== "object" || !incoming.id) continue;
-        const cleanDate = sanitizeText(String(incoming.d || ""), 10);
-        if (!cleanDate.startsWith(currentMonth)) continue;
-        const compactRec = {
-          id: sanitizeText(String(incoming.id), 90),
-          d: cleanDate,
-          t: sanitizeText(String(incoming.t || "Parlay G METRICS"), 55),
-          l: Number(incoming.l) === 3 ? 3 : 2,
-          o: Number(Number(incoming.o || 1.6).toFixed(2)),
-          f: Number(Number(incoming.f || 1.5).toFixed(2)),
-          s: incoming.s === "HIT" ? "HIT" : "MISS",
-          legs: Array.isArray(incoming.legs) ? incoming.legs.slice(0, 3).map((leg) => ({
-            m: sanitizeText(String(leg?.m || ""), 45),
-            p: sanitizeText(String(leg?.p || ""), 45),
-            h: Boolean(leg?.h)
-          })) : []
-        };
-        map.set(compactRec.id, compactRec);
-      }
-      ledger = {
-        monthKey: currentMonth,
-        updatedAt: now,
-        records: Array.from(map.values()).sort((a, b) => b.d.localeCompare(a.d)).slice(0, 120)
-      };
-    }
-    setCacheItem(ADMIN_MONTHLY_PARLAYS_CACHE_KEY, ledger);
-    if (isSupabaseConfigured()) {
-      await setSupabaseKvCache(ADMIN_MONTHLY_PARLAYS_CACHE_KEY, ledger);
-    }
-    return res.json({ success: true, ledger });
-  } catch {
-    return res.status(500).json({ success: false, error: "Error al actualizar efectividad mensual de parlays" });
-  }
-});
-var SMART_PARLAYS_STORAGE_KEY = "__gmetrics_smart_parlays_v3__";
-var smartParlaysLastRemoteSync = 0;
-async function loadSmartParlaysStore(forceRemote = false) {
-  let loadedStore = null;
-  const cached = getCacheItem(SMART_PARLAYS_STORAGE_KEY);
-  if (cached && cached.data && Array.isArray(cached.data.slips)) {
-    loadedStore = cached.data;
-  }
-  const needsRemote = isSupabaseConfigured() && (!loadedStore || forceRemote || Date.now() - smartParlaysLastRemoteSync > 3e4);
-  if (needsRemote) {
-    try {
-      const remote = await getSupabaseKvCache(SMART_PARLAYS_STORAGE_KEY);
-      smartParlaysLastRemoteSync = Date.now();
-      if (remote && remote.data && Array.isArray(remote.data.slips)) {
-        if (!loadedStore || Number(remote.data.updatedAt || 0) >= Number(loadedStore.updatedAt || 0)) {
-          loadedStore = remote.data;
-        }
-      }
-    } catch {
-    }
-  }
-  if (loadedStore) {
-    const cleanSlips = loadedStore.slips.filter(
-      (s) => s && s.id && !s.id.includes("seed") && !s.id.includes("_seed_") && !s.legs?.some((l) => String(l.fixtureId || "").startsWith("seed_"))
-    );
-    if (cleanSlips.length !== loadedStore.slips.length) {
-      loadedStore.slips = cleanSlips;
-      loadedStore.updatedAt = Date.now();
-      setCacheItem(SMART_PARLAYS_STORAGE_KEY, loadedStore);
-      if (isSupabaseConfigured()) {
-        setSupabaseKvCache(SMART_PARLAYS_STORAGE_KEY, loadedStore).catch(() => {
-        });
-      }
-    } else {
-      setCacheItem(SMART_PARLAYS_STORAGE_KEY, loadedStore);
-    }
-    return loadedStore;
-  }
-  const initialStore = {
-    updatedAt: Date.now(),
-    slips: []
-  };
-  setCacheItem(SMART_PARLAYS_STORAGE_KEY, initialStore);
-  if (isSupabaseConfigured()) {
-    setSupabaseKvCache(SMART_PARLAYS_STORAGE_KEY, initialStore).catch(() => {
-    });
-  }
-  return initialStore;
-}
-async function saveSmartParlaysStore(store) {
-  store.updatedAt = Date.now();
-  setCacheItem(SMART_PARLAYS_STORAGE_KEY, store);
-  if (isSupabaseConfigured()) {
-    try {
-      await setSupabaseKvCache(SMART_PARLAYS_STORAGE_KEY, store);
-    } catch {
-    }
-  }
-}
-function normalizeSoccerItemToFinished(f) {
-  if (!f) return null;
-  const id = String(f?.espnEventId || f?.fixture?.id || "");
-  if (!id) return null;
-  const hName = String(f?.teams?.home?.name || "");
-  const aName = String(f?.teams?.away?.name || "");
-  if (!hName || !aName) return null;
-  const hGoals = Number(f?.goals?.home ?? f?.currentScore?.home ?? 0);
-  const aGoals = Number(f?.goals?.away ?? f?.currentScore?.away ?? 0);
-  const hs = f?.liveStats?.home;
-  const as = f?.liveStats?.away;
-  const totalCorners = hs && as ? Number(hs.corners || 0) + Number(as.corners || 0) : null;
-  const totalYellows = hs && as ? Number(hs.yellowCards || 0) + Number(as.yellowCards || 0) : null;
-  const totalReds = hs && as ? Number(hs.redCards || 0) + Number(as.redCards || 0) : null;
-  const totalShots = hs && as ? Number(hs.shots || 0) + Number(as.shots || 0) : 0;
-  const hasStatsTelemetry = Boolean(
-    hs && as && (totalCorners > 0 || (totalYellows || 0) + (totalReds || 0) > 0 || totalShots > 0)
-  );
-  const events = Array.isArray(f?.liveEvents) ? f.liveEvents : Array.isArray(f?.events) ? f.events : [];
-  const goalEvents = events.filter((e) => e?.type === "GOAL");
-  const totGoals = hGoals + aGoals;
-  let firstHalfGoals = null;
-  let secondHalfGoals = null;
-  let hasEventsTelemetry = false;
-  if (totGoals === 0) {
-    firstHalfGoals = 0;
-    secondHalfGoals = 0;
-    hasEventsTelemetry = true;
-  } else if (goalEvents.length > 0) {
-    firstHalfGoals = goalEvents.filter((e) => Number(e.minute || 0) <= 45).length;
-    secondHalfGoals = goalEvents.filter((e) => Number(e.minute || 0) > 45).length;
-    hasEventsTelemetry = true;
-  }
-  const rawTs = f?.fixture?.timestamp ? Number(f.fixture.timestamp) * 1e3 : Date.parse(String(f?.fixture?.date || ""));
-  const finishedAtMs = isFinite(rawTs) && rawTs > 0 ? rawTs + 115 * 6e4 : void 0;
-  const dateStr = f?.fixture?.date ? String(f.fixture.date).slice(0, 10) : void 0;
-  return {
-    id,
-    espnEventId: String(f?.espnEventId || id),
-    sport: "SOCCER",
-    homeName: hName,
-    awayName: aName,
-    homeScore: hGoals,
-    awayScore: aGoals,
-    corners: totalCorners,
-    yellowCards: totalYellows,
-    redCards: totalReds,
-    hasStatsTelemetry,
-    firstHalfGoals,
-    secondHalfGoals,
-    hasEventsTelemetry,
-    finishedAtMs,
-    dateStr
-  };
-}
-function normalizeBasketballEventToFinished(bev) {
-  if (!bev) return null;
-  const state = String(bev?.status?.type?.state || "").toLowerCase();
-  const desc = String(bev?.status?.type?.description || "").toLowerCase();
-  if (state !== "post" && bev?.status?.type?.completed !== true && !desc.includes("final")) {
-    return null;
-  }
-  const comp = bev?.competitions?.[0];
-  const competitors = Array.isArray(comp?.competitors) ? comp.competitors : [];
-  const homeComp = competitors.find((c) => c.homeAway === "home") || competitors[0];
-  const awayComp = competitors.find((c) => c.homeAway === "away") || competitors[1];
-  const homeName = String(homeComp?.team?.displayName || homeComp?.team?.name || "");
-  const awayName = String(awayComp?.team?.displayName || awayComp?.team?.name || "");
-  if (!homeName || !awayName) return null;
-  const hp = parseInt(String(homeComp?.score ?? ""), 10);
-  const ap = parseInt(String(awayComp?.score ?? ""), 10);
-  if (isNaN(hp) || isNaN(ap) || hp + ap < 70) return null;
-  const rawTs = Date.parse(String(bev?.date || ""));
-  const finishedAtMs = isFinite(rawTs) && rawTs > 0 ? rawTs + 135 * 6e4 : void 0;
-  return {
-    id: String(bev.id || ""),
-    espnEventId: String(bev.id || ""),
-    sport: "NBA",
-    homeName,
-    awayName,
-    homeScore: hp,
-    awayScore: ap,
-    corners: null,
-    yellowCards: null,
-    redCards: null,
-    hasStatsTelemetry: false,
-    firstHalfGoals: null,
-    secondHalfGoals: null,
-    hasEventsTelemetry: false,
-    finishedAtMs,
-    dateStr: bev?._auditDateStr || (bev?.date ? String(bev.date).slice(0, 10) : void 0)
-  };
-}
-async function fetchFinishedMatchesForDates(dates, includeExtraBasketball, pendingTelemetryTargets) {
-  const uniqueDates = Array.from(new Set(dates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))).slice(0, 6);
-  if (uniqueDates.length === 0) return [];
-  const pool = [];
-  const soccerNeedEnrich = [];
-  const SETTLE_TTL = 10 * 60 * 1e3;
-  for (const dStr of uniqueDates) {
-    const espnDate = dStr.replace(/-/g, "");
-    const sCacheKey = `settlement_soccer_v1_${espnDate}`;
-    let sEventsRaw = getCacheItem(sCacheKey);
-    if (!sEventsRaw || Date.now() - sEventsRaw.timestamp > SETTLE_TTL) {
-      try {
-        const fetched = await runSingleFlight(sCacheKey, async () => {
-          const sbRes = await fetchWithStrictTimeout(
-            `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${espnDate}&limit=300`,
-            { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0" }, timeoutMs: 5e3 }
-          );
-          if (!sbRes.ok) return [];
-          const sbData = await sbRes.json();
-          const evs = Array.isArray(sbData?.events) ? sbData.events : [];
-          const out = [];
-          for (const ev of evs) {
-            const st = String(ev?.status?.type?.state || "").toLowerCase();
-            if (wasNotPlayed(ev) || st !== "post" && ev?.status?.type?.completed !== true) continue;
-            const comp = ev?.competitions?.[0];
-            if (!comp) continue;
-            const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
-            const homeComp = competitors.find((c) => c.homeAway === "home") || competitors[0];
-            const awayComp = competitors.find((c) => c.homeAway === "away") || competitors[1];
-            if (!homeComp || !awayComp) continue;
-            const hName = String(homeComp?.team?.displayName || homeComp?.team?.name || "Local");
-            const aName = String(awayComp?.team?.displayName || awayComp?.team?.name || "Visitante");
-            const tel = extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, hName, aName, 90, true);
-            out.push({
-              espnEventId: String(ev.id || ""),
-              liveStats: tel.liveStats,
-              liveEvents: tel.liveEvents,
-              fixture: { id: parseInt(String(ev.id || "0"), 10) || 0, date: ev.date, timestamp: Math.floor(new Date(ev.date).getTime() / 1e3) },
-              teams: { home: { name: hName }, away: { name: aName } },
-              goals: { home: parseInt(String(homeComp?.score || "0"), 10) || 0, away: parseInt(String(awayComp?.score || "0"), 10) || 0 }
-            });
-          }
-          return out;
-        });
-        if (fetched.length > 0) setCacheItem(sCacheKey, fetched);
-        sEventsRaw = { timestamp: Date.now(), data: fetched };
-      } catch {
-        sEventsRaw = { timestamp: Date.now(), data: [] };
-      }
-    }
-    for (const rawItem of sEventsRaw.data || []) {
-      const norm = normalizeSoccerItemToFinished(rawItem);
-      if (norm) {
-        pool.push(norm);
-        if ((!norm.hasStatsTelemetry || !norm.hasEventsTelemetry) && pendingTelemetryTargets.length > 0) {
-          const hitTarget = findMatchingFinishedMatch(
-            { fixtureId: norm.id, espnEventId: norm.espnEventId, matchName: `${norm.homeName} vs ${norm.awayName}`, sport: "SOCCER" },
-            [norm]
-          );
-          if (hitTarget && pendingTelemetryTargets.some((t) => findMatchingFinishedMatch({ ...t, sport: "SOCCER" }, [norm]))) {
-            soccerNeedEnrich.push({ item: rawItem, norm });
-          }
-        }
-      }
-    }
-    const bCacheKey = `settlement_bball_v1_${espnDate}_${includeExtraBasketball ? "all" : "nba"}`;
-    let bEventsRaw = getCacheItem(bCacheKey);
-    if (!bEventsRaw || Date.now() - bEventsRaw.timestamp > SETTLE_TTL) {
-      const urls = [
-        `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${espnDate}`,
-        ...includeExtraBasketball ? [
-          `https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard?dates=${espnDate}&limit=60`,
-          `https://site.api.espn.com/apis/site/v2/sports/basketball/womens-college-basketball/scoreboard?dates=${espnDate}&limit=60`,
-          `https://site.api.espn.com/apis/site/v2/sports/basketball/wnba/scoreboard?dates=${espnDate}`,
-          `https://site.api.espn.com/apis/site/v2/sports/basketball/fiba/scoreboard?dates=${espnDate}`
-        ] : []
-      ];
-      try {
-        const fetchedB = await runSingleFlight(bCacheKey, async () => {
-          const collected = [];
-          const resps = await Promise.allSettled(
-            urls.map(
-              (u) => fetchWithStrictTimeout(u, {
-                headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) BasketStats/2.0" },
-                timeoutMs: 4500
-              }).then((r) => r.ok ? r.json() : null)
-            )
-          );
-          for (const r of resps) {
-            if (r.status === "fulfilled" && Array.isArray(r.value?.events)) {
-              for (const ev of r.value.events) {
-                ev._auditDateStr = dStr;
-                collected.push(ev);
-              }
-            }
-          }
-          return collected;
-        });
-        if (fetchedB.length > 0) setCacheItem(bCacheKey, fetchedB);
-        bEventsRaw = { timestamp: Date.now(), data: fetchedB };
-      } catch {
-        bEventsRaw = { timestamp: Date.now(), data: [] };
-      }
-    }
-    for (const bev of bEventsRaw.data || []) {
-      const norm = normalizeBasketballEventToFinished(bev);
-      if (norm) pool.push(norm);
-    }
-  }
-  if (soccerNeedEnrich.length > 0) {
-    await Promise.allSettled(
-      soccerNeedEnrich.slice(0, 15).map(async ({ item }) => {
-        try {
-          const enriched = await fetchEspnMatchSummaryTelemetry(
-            item.espnEventId,
-            item.teams.home.name,
-            item.teams.away.name,
-            90,
-            true,
-            { liveStats: item.liveStats, liveEvents: item.liveEvents || [] }
-          );
-          if (enriched?.liveStats) {
-            item.liveStats = enriched.liveStats;
-            item.liveEvents = enriched.liveEvents;
-            const refreshed = normalizeSoccerItemToFinished(item);
-            if (refreshed) {
-              const idx = pool.findIndex((p) => p.sport === "SOCCER" && p.espnEventId === refreshed.espnEventId);
-              if (idx >= 0) pool[idx] = refreshed;
-            }
-          }
-        } catch {
-        }
-      })
-    );
-  }
-  return pool;
-}
-var lastParlaySinglesSettleAt = 0;
-var lastParlaySinglesPurgeAt = 0;
-async function auditPendingParlaysAndSingles(extraFixtures = [], extraNBAEvents = [], forceCheck = false) {
-  if (!isSupabaseConfigured()) return;
-  const now = Date.now();
-  const isFullScan = extraFixtures.length === 0 && extraNBAEvents.length === 0;
-  const cooldown = forceCheck ? 45e3 : 3 * 6e4;
-  if (isFullScan && now - lastParlaySinglesSettleAt < cooldown) {
-    return;
-  }
-  if (isFullScan) {
-    lastParlaySinglesSettleAt = now;
-  }
-  try {
-    const [{ slips }, { singles }] = await Promise.all([loadParlayHistory(35), loadSinglesHistory(35)]);
-    const recentLegCutoff = getColombiaDateStr(-7);
-    const pendingSlips = slips.filter(
-      (s) => s.status === "PENDING" || s.date >= recentLegCutoff && (s.legs || []).some((l) => !l.legStatus || l.legStatus === "PENDING")
-    );
-    const pendingSingles = singles.filter((s) => !s.status || s.status === "PENDING");
-    if (pendingSlips.length === 0 && pendingSingles.length === 0) {
-      if (now - lastParlaySinglesPurgeAt > 36e5) {
-        lastParlaySinglesPurgeAt = now;
-        purgeOldParlaysAndSingles(35).catch(() => {
-        });
-      }
-      return;
-    }
-    const pool = [];
-    for (const f of extraFixtures || []) {
-      const n = normalizeSoccerItemToFinished(f);
-      if (n) pool.push(n);
-    }
-    for (const bev of extraNBAEvents || []) {
-      const n = normalizeBasketballEventToFinished(bev);
-      if (n) pool.push(n);
-    }
-    const neededDates = /* @__PURE__ */ new Set();
-    const pendingTelemetryTargets = [];
-    let includeExtraBasketball = false;
-    const addDateWithNextDay = (dStr) => {
-      if (!dStr) return;
-      neededDates.add(dStr);
-      const ms = Date.parse(`${dStr}T12:00:00Z`);
-      if (Number.isFinite(ms)) {
-        neededDates.add(new Date(ms + 864e5).toISOString().slice(0, 10));
-      }
-    };
-    for (const s of pendingSlips) {
-      if (s.date) neededDates.add(s.date);
-      for (const l of s.legs || []) {
-        const cat = String(l.category || "");
-        if (cat === "TOTAL_CORNERS_MATCH" || cat === "TOTAL_CARDS" || cat === "HALF_WITH_MOST_GOALS") {
-          pendingTelemetryTargets.push({ fixtureId: l.fixtureId, espnEventId: l.espnEventId, matchName: l.matchName });
-        }
-        const isBball = l.sport === "NBA" || String(l.fixtureId || "").startsWith("nba-espn-") || cat.startsWith("NBA_");
-        if (isBball) {
-          addDateWithNextDay(s.date);
-          if ((l.leagueName || "").trim().toLowerCase() !== "nba") {
-            includeExtraBasketball = true;
-          }
-        }
-      }
-    }
-    for (const sg of pendingSingles) {
-      if (sg.matchDate) neededDates.add(sg.matchDate);
-      if (sg.marketKey?.startsWith("CORNERS_")) {
-        pendingTelemetryTargets.push({ fixtureId: sg.fixtureId, espnEventId: sg.espnEventId, matchName: sg.matchTitle });
-      }
-      if (sg.sport === "NBA") {
-        addDateWithNextDay(sg.matchDate);
-        if ((sg.leagueName || "").trim().toLowerCase() !== "nba") {
-          includeExtraBasketball = true;
-        }
-      }
-    }
-    if (extraFixtures.length === 0 && extraNBAEvents.length === 0) {
-      const fetchedPool = await fetchFinishedMatchesForDates(
-        Array.from(neededDates).sort((a, b) => b.localeCompare(a)),
-        includeExtraBasketball,
-        pendingTelemetryTargets
-      );
-      pool.push(...fetchedPool);
-    }
-    if (pool.length > 0) {
-      const modifiedSlips = [];
-      for (const slip of pendingSlips) {
-        const { slip: updated, changed } = recomputeParlaySlipSettlement(slip, pool, now);
-        if (changed) modifiedSlips.push(updated);
-      }
-      if (modifiedSlips.length > 0) {
-        await upsertParlayHistory(modifiedSlips);
-      }
-      const singleUpdates = [];
-      for (const sg of pendingSingles) {
-        const matched = findMatchingFinishedMatch(
-          {
-            fixtureId: sg.fixtureId,
-            espnEventId: sg.espnEventId,
-            matchName: sg.matchTitle,
-            homeTeamName: sg.homeTeamName,
-            awayTeamName: sg.awayTeamName,
-            sport: sg.sport
-          },
-          pool
-        );
-        if (!matched) continue;
-        const res = evaluatePickAgainstFinishedMatch(
-          {
-            marketKey: sg.marketKey,
-            label: sg.selectionLabel,
-            sport: sg.sport,
-            matchDate: sg.matchDate,
-            homeTeamName: sg.homeTeamName,
-            awayTeamName: sg.awayTeamName
-          },
-          matched,
-          now
-        );
-        if (res.status !== "PENDING") {
-          singleUpdates.push({ id: sg.id, status: res.status, actualResult: res.actualResult, settledAt: now });
-        }
-      }
-      if (singleUpdates.length > 0) {
-        await updateSinglesSettlement(singleUpdates);
-      }
-    }
-    if (now - lastParlaySinglesPurgeAt > 36e5) {
-      lastParlaySinglesPurgeAt = now;
-      purgeOldParlaysAndSingles(35).catch(() => {
-      });
-    }
-  } catch (err) {
-    console.warn("[Settlement] Error auditando parlays/sencillas:", err);
-  }
-}
-app.get("/api/parlays/metrics", dataRateLimitMiddleware, async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const pin = extractAdminCredential(req);
-  const cfg = getAdminConfig();
-  if (!isValidAdminPin(pin, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: "No autorizado. M\xF3dulo Beta exclusivo para Administrador." });
-  }
-  clearAuthFailures(req);
-  try {
-    const forceRefresh = req.query.refresh === "true";
-    await auditPendingParlaysAndSingles([], [], forceRefresh);
-    const { slips, storageMode } = await loadParlayHistory(35);
-    const stats = computeParlayEfficiencyStats(slips);
-    return res.json({
-      success: true,
-      storageMode,
-      metrics: {
-        totalGenerated: stats.overall.total,
-        totalWon: stats.overall.won,
-        totalLost: stats.overall.lost,
-        totalPending: stats.overall.pending,
-        totalVoid: stats.overall.voidCount,
-        winRate: stats.overall.winRate,
-        avgOdds: stats.overall.avgOdds,
-        netYieldUnits: stats.overall.netYieldUnits,
-        yieldPercent: stats.overall.yieldPercent,
-        legWinRate: stats.overall.legWinRate,
-        legTotal: stats.overall.legTotal,
-        legWon: stats.overall.legWon,
-        legLost: stats.overall.legLost,
-        legVoid: stats.overall.legVoid
-      },
-      weeklyStats: stats.byWeek,
-      monthlyStats: stats.byMonth,
-      profileStats: stats.byProfile,
-      legMarketStats: stats.byLegMarket,
-      slips
-    });
-  } catch (err) {
-    return res.status(500).json({
-      success: false,
-      error: "Error al consultar m\xE9tricas de parlays inteligentes",
-      details: err instanceof Error ? err.message : String(err)
-    });
-  }
-});
-app.post("/api/parlays/generate-day", async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const pin = extractAdminCredential(req);
-  const cfg = getAdminConfig();
-  if (!isValidAdminPin(pin, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: "No autorizado. M\xF3dulo Beta exclusivo para Administrador." });
-  }
-  clearAuthFailures(req);
-  try {
-    const todayStr = getColombiaDateStr(0);
-    const { fixtures: incomingFixtures, nbaFixtures: incomingNBAFixtures, force = true } = req.body || {};
-    let candidateFixtures = [];
-    if (Array.isArray(incomingFixtures) && incomingFixtures.length > 0) {
-      candidateFixtures = incomingFixtures;
-    } else {
-      const sharedUpcoming = getCacheItem(`upcoming_v13_${todayStr}`) || getCacheItem(`upcoming_v10_${todayStr}`) || getCacheItem(`upcoming_v9_${todayStr}`);
-      candidateFixtures = (sharedUpcoming?.data || []).map(
-        (r) => r && r.homeTeam ? r : mapApiSportsFixture(r, todayStr)
-      );
-    }
-    let candidateNBAFixtures = [];
-    if (Array.isArray(incomingNBAFixtures) && incomingNBAFixtures.length > 0) {
-      candidateNBAFixtures = incomingNBAFixtures;
-    }
-    if (candidateFixtures.length + candidateNBAFixtures.length < 2) {
-      return res.status(400).json({
-        success: false,
-        error: "Se requieren al menos 2 partidos activos con datos anal\xEDticos para generar parlays reales."
-      });
-    }
-    let generated = generateSmartParlays(candidateFixtures, todayStr, candidateNBAFixtures, force ? 1 : 0);
-    {
-      const seenPicks = /* @__PURE__ */ new Set();
-      generated = generated.filter((slip) => {
-        const hasDup = slip.legs.some((l) => {
-          const sig = getCanonicalPickSignature(l.matchName, l.label);
-          if (seenPicks.has(sig)) return true;
-          seenPicks.add(sig);
-          return false;
-        });
-        return !hasDup;
-      });
-    }
-    if (generated.length === 0) {
-      return res.status(422).json({
-        success: false,
-        error: "No se encontraron combinaciones que cumplan los filtros cuantitativos de cuota y +EV para los partidos de hoy."
-      });
-    }
-    const now = Date.now();
-    const weekKey = getIsoWeekKey(todayStr);
-    generated = generated.map((s) => ({
-      ...s,
-      weekKey: s.weekKey || weekKey,
-      effectiveOdds: s.effectiveOdds ?? s.totalOdds,
-      createdAt: s.createdAt || now
-    }));
-    const stats = computeParlayEfficiencyStats(generated);
-    return res.json({
-      success: true,
-      message: `Se generaron exitosamente ${generated.length} parlays para la jornada de hoy (${todayStr}) \xB7 motor ${PARLAY_ENGINE_VERSION}.`,
-      generatedCount: generated.length,
-      slips: generated,
-      weeklyStats: stats.byWeek,
-      monthlyStats: stats.byMonth,
-      profileStats: stats.byProfile,
-      legMarketStats: stats.byLegMarket
-    });
-  } catch {
-    return res.status(500).json({
-      success: false,
-      error: "Error al generar parlays del d\xEDa"
-    });
-  }
-});
-app.post("/api/parlays/purge-seeds", async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const pin = extractAdminCredential(req);
-  const cfg = getAdminConfig();
-  if (!isValidAdminPin(pin, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: "No autorizado." });
-  }
-  clearAuthFailures(req);
-  try {
-    const store = await loadSmartParlaysStore();
-    const beforeCount = store.slips.length;
-    store.slips = store.slips.filter(
-      (s) => s && s.id && !s.id.includes("seed") && !s.id.includes("_seed_") && !s.legs?.some((l) => String(l.fixtureId || "").startsWith("seed_"))
-    );
-    const purgedCount = beforeCount - store.slips.length;
-    await saveSmartParlaysStore(store);
-    return res.json({
-      success: true,
-      purgedCount,
-      remainingCount: store.slips.length,
-      message: `Se purgaron ${purgedCount} boletos semilla residuales exitosamente.`
-    });
-  } catch {
-    return res.status(500).json({
-      success: false,
-      error: "Error al purgar boletos semilla"
-    });
-  }
-});
-app.get("/api/admin/singles/metrics", dataRateLimitMiddleware, async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const pin = extractAdminCredential(req);
-  const cfg = getAdminConfig();
-  if (!isValidAdminPin(pin, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: "No autorizado." });
-  }
-  clearAuthFailures(req);
-  try {
-    const forceRefresh = req.query.refresh === "true";
-    await auditPendingParlaysAndSingles([], [], forceRefresh);
-    const { singles, storageMode } = await loadSinglesHistory(35);
-    const stats = computeSinglesEfficiencyStats(singles);
-    return res.json({
-      success: true,
-      storageMode,
-      singles,
-      metrics: stats.overall,
-      weeklyStats: stats.byWeek,
-      monthlyStats: stats.byMonth,
-      byType: stats.byType,
-      bySport: stats.bySport,
-      byMarket: stats.byMarket
-    });
-  } catch {
-    return res.status(500).json({ success: false, error: "Error al consultar m\xE9tricas de apuestas sencillas" });
-  }
-});
-app.post("/api/admin/parlays-singles/purge", async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const pin = extractAdminCredential(req);
-  const cfg = getAdminConfig();
-  if (!isValidAdminPin(pin, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: "No autorizado." });
-  }
-  clearAuthFailures(req);
-  try {
-    const rawDays = req.body?.maxDays;
-    const maxDays = rawDays === 0 ? 0 : Math.max(0, parseInt(String(rawDays ?? "30"), 10) || 30);
-    const result = await purgeOldParlaysAndSingles(maxDays);
-    return res.json({ success: true, ...result });
-  } catch {
-    return res.status(500).json({ success: false, error: "Error al purgar historial de parlays y sencillas" });
   }
 });
 var ADMIN_USER_FEEDBACK_CACHE_KEY = "__admin_user_feedback_v1__";
@@ -15267,8 +8830,8 @@ app.get("/api/admin/feedback", async (req, res) => {
   }
   clearAuthFailures(req);
   try {
-    const list2 = await loadUserFeedbackList(true);
-    return res.json({ success: true, items: list2 });
+    const list3 = await loadUserFeedbackList(true);
+    return res.json({ success: true, items: list3 });
   } catch {
     return res.status(500).json({ success: false, error: "Error al consultar calificaciones" });
   }
