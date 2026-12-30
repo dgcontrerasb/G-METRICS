@@ -4,6 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'node:crypto';
 import { extractFootballDataReferee, parseEspnMatchHistory, rewindTeamContext, type MatchHistory } from './src/services/matchHistory';
+import { parseBasketballActions, parseSoccerActions, type CourtFeed } from './src/services/liveCourt';
 import { parseBasketballCenter, type BasketballCenter } from './src/services/basketballCenter';
 import { parseMatchCenter, parsePlayerSeason, type MatchCenter, type SeasonRow } from './src/services/matchCenter';
 import { espnLeagueLogo } from './src/services/leagueLogos';
@@ -4296,6 +4297,77 @@ app.get('/api/nba/center', dataRateLimitMiddleware, async (req, res) => {
     }));
   } catch (err: unknown) {
     if (cached) return reply(cached.data);
+    return res.status(502).json({ success: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// 2b-2b. Jugadas para la cancha en vivo. `desde` pide solo lo nuevo; ESPN corrige a veces lo último, por eso se repite un tramo.
+const LIVE_COURT_PAGE = 200;
+const liveCourtPages = new Map<string, { teams: [string, string]; pages: unknown[][] }>();
+
+async function fetchEspnJson(url: string): Promise<any> {
+  const response = await fetchWithStrictTimeout(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' }, timeoutMs: 6000 });
+  if (!response.ok) throw new Error(`ESPN respondió ${response.status}`);
+  return response.json();
+}
+
+async function loadSoccerCourt(espnId: string): Promise<Omit<CourtFeed, 'from' | 'total' | 'now'>> {
+  const base = `https://sports.core.api.espn.com/v2/sports/soccer/leagues/all/events/${espnId}/competitions/${espnId}`;
+  let known = liveCourtPages.get(espnId);
+  const [status, competition] = await Promise.all([fetchEspnJson(`${base}/status`), known ? null : fetchEspnJson(base)]);
+  if (!known) {
+    const id = (side: string) => String(competition?.competitors?.find((c: any) => c?.homeAway === side)?.id || '');
+    known = { teams: [id('home'), id('away')], pages: [] };
+    liveCourtPages.set(espnId, known);
+    if (liveCourtPages.size > 40) liveCourtPages.delete(liveCourtPages.keys().next().value!);
+  }
+  const pages = known.pages;
+  const page = (n: number) => fetchEspnJson(`${base}/plays?limit=${LIVE_COURT_PAGE}&page=${n}`);
+  // Las páginas completas no cambian: se vuelven a pedir solo las dos últimas.
+  const first = Math.max(1, pages.length - 1);
+  const head = await page(first);
+  const count = Number(head?.pageCount) || 1;
+  const rest = await Promise.all(Array.from({ length: Math.max(0, count - first) }, (_, i) => page(first + 1 + i)));
+  [head, ...rest].forEach((body, i) => { pages[first - 1 + i] = Array.isArray(body?.items) ? body.items : []; });
+  const state = status?.type?.state;
+  const events = parseSoccerActions(pages.flat(), known.teams);
+  if (state === 'post' && events.length && events.at(-1)!.kind !== 'final') {
+    const last = events.at(-1)!;
+    events.push({ id: 'final', t: last.t + 5, period: last.period, clock: last.clock, side: null, kind: 'final', title: 'Partido terminado' });
+  }
+  return { state: state === 'in' || state === 'post' ? state : 'pre', status: String(status?.type?.name || ''), events: events.some((e) => e.at && e.side !== null) ? events : [] };
+}
+
+async function loadBasketballCourt(espnId: string): Promise<Omit<CourtFeed, 'from' | 'total' | 'now'>> {
+  const summary = await fetchEspnJson(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${espnId}`);
+  const type = summary?.header?.competitions?.[0]?.status?.type;
+  return { state: type?.state === 'in' || type?.state === 'post' ? type.state : 'pre', status: String(type?.name || ''), events: parseBasketballActions(summary) };
+}
+
+app.get('/api/live-court', dataRateLimitMiddleware, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const espnId = String(req.query.espnId || '').trim();
+  const sport = req.query.sport === 'b' ? 'b' : 'f';
+  const since = Math.max(0, Math.floor(Number(req.query.desde) || 0));
+  if (!/^\d{5,12}$/.test(espnId)) return res.status(400).json({ success: false, error: 'Partido no válido' });
+  const cacheKey = `live_court_v1_${sport}_${espnId}`;
+  type Loaded = Awaited<ReturnType<typeof loadSoccerCourt>>;
+  const freshFor = { in: 6, pre: 60, post: 600 };
+  const cached = getCacheItem<Loaded>(cacheKey);
+  try {
+    const fresh = cached && Date.now() - cached.timestamp < freshFor[cached.data.state] * 1000;
+    const data = fresh ? cached.data : await runSingleFlight(cacheKey, async () => {
+      const loaded = await (sport === 'b' ? loadBasketballCourt(espnId) : loadSoccerCourt(espnId));
+      setCacheItem(cacheKey, loaded);
+      return loaded;
+    });
+    const wait = freshFor[data.state];
+    res.setHeader('Cache-Control', `public, s-maxage=${wait}`);
+    const from = Math.min(since, data.events.length);
+    const feed: CourtFeed = { ...data, from, total: data.events.length, events: data.events.slice(from), now: Date.now() / 1000 };
+    return res.json({ success: true, ...feed });
+  } catch (err: unknown) {
+    res.setHeader('Cache-Control', 'no-store');
     return res.status(502).json({ success: false, error: err instanceof Error ? err.message : String(err) });
   }
 });

@@ -28,8 +28,8 @@ export default defineConfig(() => {
           importScripts: ['/push-worker.js'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,woff,woff2}', 'marca.webp', 'logo-360.webp'],
-          // La escena de la entrada pesa y solo la usa quien no ha iniciado sesión.
-          globIgnores: ['**/scene-*.js'],
+          // Las escenas en 3D pesan y se descargan solo al abrirlas.
+          globIgnores: ['**/scene-*.js', '**/court3d-*.js', '**/three*.js'],
           runtimeCaching: [
             {
               urlPattern: ({ url, sameOrigin }) =>

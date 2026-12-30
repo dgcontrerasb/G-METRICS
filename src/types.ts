@@ -445,6 +445,8 @@ export interface NBAMatchFixture {
   time: string; // HH:mm COT (Hora Colombia)
   startTimestamp?: number;
   status: 'SCHEDULED' | 'IN_PLAY' | 'FINISHED';
+  /** Aplazado, cancelado o suspendido: no se juega ni cuenta como terminado. */
+  offLabel?: string;
   league?: {
     id?: string;
     name: string;

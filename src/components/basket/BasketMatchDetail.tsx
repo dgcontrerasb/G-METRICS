@@ -8,6 +8,7 @@ import { basketballReasons, seasonRecord } from '../../services/matchReasons';
 import { fetchBasketballCenter, knownBasketballCenter } from '../../services/nbaApiService';
 import type { NBAAnalysis, NBAMatchFixture } from '../../types';
 import { ProGate } from '../ProGate';
+import { LiveCourt } from '../court/LiveCourt';
 import { Crest, DetailHero, Mark, NoForecast, pct, RetryBox, SavedNote, useMatchFeed } from '../soccer/shared';
 import { project, type Point } from '../soccer/Turf';
 import { BasketPlayers } from './BasketPlayers';
@@ -279,7 +280,7 @@ export const BasketMatchDetail: React.FC<{
         home={{ ...f.homeTeam, name: gameTeamName(f, 'home') }}
         away={{ ...f.awayTeam, name: gameTeamName(f, 'away') }}
         middle={score ? `${score.home} - ${score.away}` : f.time}
-        status={score ? gameClock(f).label : day(f.startTimestamp ?? `${f.date}T12:00:00-05:00`)}
+        status={score || f.offLabel ? gameClock(f).label : day(f.startTimestamp ?? `${f.date}T12:00:00-05:00`)}
         isFavorite={isFavorite}
         onToggleFavorite={() => onToggleFavorite(f.id)}
         onClose={onClose}
@@ -294,7 +295,14 @@ export const BasketMatchDetail: React.FC<{
       ) : !detailed ? <Note title={ONLY_SCORE[tab][0]}>{ONLY_SCORE[tab][1]}</Note>
         : center === null ? <RetryBox onRetry={retry} />
         : center === undefined ? <Note>Buscando los datos del partido…</Note>
-        : tab === 'court' ? <ShotCourt f={f} center={center} />
+        : tab === 'court' ? (center.state === 'pre' ? <ShotCourt f={f} center={center} /> : (
+          <LiveCourt
+            key={f.id} sport="b" espnId={f.espnEventId} fallback={<ShotCourt f={f} center={center} />}
+            teams={[{ name: gameTeamName(f, 'home'), logo: f.homeTeam.logo }, { name: gameTeamName(f, 'away'), logo: f.awayTeam.logo }]}
+          >
+            <ShotCourt f={f} center={center} numbersOnly />
+          </LiveCourt>
+        ))
         : tab === 'data' ? <DataTab f={f} center={center} />
         : tab === 'history' ? <HistoryTab f={f} center={center} />
         : <BasketPlayers f={f} center={center} />}

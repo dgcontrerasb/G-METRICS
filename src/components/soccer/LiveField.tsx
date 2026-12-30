@@ -70,9 +70,11 @@ export const LiveField: React.FC<{
   f: MatchFixture; center: MatchCenter | null | undefined; onPlayer: (p: PlayerRef) => void;
   /** Cancelado o aplazado: la cancha queda vacía y el aviso va aparte. */
   idle: boolean;
-}> = ({ f, center, onPlayer, idle }) => {
+  /** Solo los equipos parados en la cancha: las jugadas van en la cancha en vivo. */
+  lineupsOnly?: boolean;
+}> = ({ f, center, onPlayer, idle, lineupsOnly }) => {
   const live = center?.state === 'in';
-  const located = (center?.plays || []).filter((p) => p.at);
+  const located = lineupsOnly ? [] : (center?.plays || []).filter((p) => p.at);
   const [chosenFilter, setFilter] = useState<Filter | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const filter: Filter = located.length ? chosenFilter || (live ? 'all' : 'shots') : 'teams';
@@ -92,13 +94,13 @@ export const LiveField: React.FC<{
     : filter !== 'teams' ? (live
         ? 'Se actualiza sola con cada jugada que registra ESPN. No es la posición del balón segundo a segundo.'
         : 'Toca un punto o usa las flechas para recorrer las jugadas.')
-    : center?.teams ? `Toca un jugador para ver sus números.${center.state !== 'pre' && !located.length ? ' En este torneo no se publica en qué parte de la cancha fue cada jugada.' : ''}`
+    : center?.teams ? `Toca un jugador para ver sus números.${!lineupsOnly && center.state !== 'pre' && !located.length ? ' En este torneo no se publica en qué parte de la cancha fue cada jugada.' : ''}`
     : center?.state === 'pre' ? 'Los equipos aparecerán en la cancha cuando salgan las alineaciones, cerca de una hora antes. Luego verás aquí las jugadas.'
     : 'No se publicaron las alineaciones ni las jugadas de este partido.';
 
   return (
     <div className="gx-box gx-live">
-      <h3>{live ? 'La cancha en vivo' : 'La cancha'}</h3>
+      <h3>{lineupsOnly ? 'Los equipos' : live ? 'La cancha en vivo' : 'La cancha'}</h3>
       {located.length > 0 && (
         <div className="gx-chips" role="group" aria-label="Qué ver en la cancha">
           {center?.teams && <button type="button" aria-pressed={filter === 'teams'} onClick={() => choose('teams')}>Equipos<b>11 - 11</b></button>}

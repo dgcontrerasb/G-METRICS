@@ -12,6 +12,7 @@ import { ProGate } from '../ProGate';
 import { LiveField } from './LiveField';
 import { PlayerSheet } from './PlayerSheet';
 import { PlayersTab, type PlayerRef } from './PlayersTab';
+import { LiveCourt } from '../court/LiveCourt';
 import { Crest, DetailHero, Mark, NoForecast, pct, RetryBox, SavedNote, useMatchFeed } from './shared';
 import { project, Turf, type Point } from './Turf';
 
@@ -336,7 +337,17 @@ export const SoccerMatchDetail: React.FC<{
         </ProGate>
       )}
       {tab !== 'picks' && detail === null && <RetryBox onRetry={retry} />}
-      {tab === 'field' && <LiveField key={f.id} f={f} center={center} idle={idle} onPlayer={setPlayer} />}
+      {tab === 'field' && (idle || !center || center.state === 'pre'
+        ? <LiveField key={f.id} f={f} center={center} idle={idle} onPlayer={setPlayer} />
+        : (
+          <LiveCourt
+            key={f.id} sport="f" espnId={f.espnEventId} plays={center.plays}
+            teams={[{ name: teamName(f, 'home'), logo: f.homeTeam.logo }, { name: teamName(f, 'away'), logo: f.awayTeam.logo }]}
+            fallback={<LiveField f={f} center={center} idle={idle} onPlayer={setPlayer} />}
+          >
+            {center.teams && <LiveField f={f} center={center} idle={idle} onPlayer={setPlayer} lineupsOnly />}
+          </LiveCourt>
+        ))}
       {tab === 'data' && !idle && <DataTab f={f} center={center} />}
       {tab === 'history' && detail !== null && <HistoryTab f={f} history={history} />}
       {tab === 'players' && !idle && detail !== null && <PlayersTab key={f.id} f={f} center={center} onPlayer={setPlayer} />}

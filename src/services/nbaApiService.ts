@@ -806,8 +806,14 @@ export function convertESPNEventToNBAMatch(ev: any, dateStr: string): NBAMatchFi
     const state = ev.status?.type?.state; // 'pre', 'in', 'post'
     const statusDesc = (ev.status?.type?.description || '').toLowerCase();
 
+    // ESPN pone los aplazados y cancelados junto a los terminados.
+    const statusName = String(ev.status?.type?.name || '');
+    const offLabel = /POSTPONED/.test(statusName) ? 'Aplazado' : /CANCEL/.test(statusName) ? 'Cancelado' : /SUSPENDED|ABANDONED/.test(statusName) ? 'Suspendido' : undefined;
+
     let status: 'SCHEDULED' | 'IN_PLAY' | 'FINISHED' = 'SCHEDULED';
-    if (state === 'in') {
+    if (offLabel) {
+      status = 'SCHEDULED';
+    } else if (state === 'in') {
       status = 'IN_PLAY';
     } else if (state === 'post' || statusDesc.includes('final')) {
       status = 'FINISHED';
@@ -940,6 +946,7 @@ export function convertESPNEventToNBAMatch(ev: any, dateStr: string): NBAMatchFi
       time: timeStr,
       startTimestamp: Number.isFinite(matchDate.getTime()) ? matchDate.getTime() : undefined,
       status,
+      offLabel,
       league: {
         id: leagueMeta.name.toLowerCase().replace(/[^a-z0-9]/g, ''),
         name: leagueMeta.name,

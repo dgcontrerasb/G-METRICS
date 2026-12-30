@@ -48,6 +48,7 @@ export const gameTeamName = (f: NBAMatchFixture, side: 'home' | 'away'): string 
 };
 
 export function gameClock(f: NBAMatchFixture): { label: string; period?: string; time?: string } {
+  if (f.offLabel) return { label: f.offLabel };
   if (f.status === 'FINISHED') return { label: 'Final' };
   if (!isLiveGame(f)) return { label: f.time };
   if (f.livePeriod === 'HT') return { label: 'Descanso' };

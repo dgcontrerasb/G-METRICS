@@ -29,7 +29,7 @@ const Dot: React.FC<{ shot: CourtShot; active?: boolean; onPick?: () => void }> 
 };
 
 /** Cada tiro del partido sobre la cancha, por cuartos. En vivo sigue el más reciente. */
-export const ShotCourt: React.FC<{ f: NBAMatchFixture; center: BasketballCenter }> = ({ f, center }) => {
+export const ShotCourt: React.FC<{ f: NBAMatchFixture; center: BasketballCenter; /** Solo el conteo: los tiros van en la cancha en vivo. */ numbersOnly?: boolean }> = ({ f, center, numbersOnly }) => {
   const [chosenPeriod, setPeriod] = useState<number | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
 
@@ -58,7 +58,7 @@ export const ShotCourt: React.FC<{ f: NBAMatchFixture; center: BasketballCenter 
   return (
     <>
       <div className="gx-box gx-live">
-        <h3>{center.state === 'in' ? 'Los tiros en vivo' : 'Todos los tiros'}</h3>
+        <h3>{numbersOnly ? 'Tiros por cuarto' : center.state === 'in' ? 'Los tiros en vivo' : 'Todos los tiros'}</h3>
         <div className="gx-chips" role="group" aria-label="Qué parte del partido ver">
           {periods.map((n) => (
             <button type="button" key={n} aria-pressed={n === period} onClick={() => { setPeriod(n === periods.at(-1) ? null : n); setPicked(null); }}>
@@ -66,6 +66,7 @@ export const ShotCourt: React.FC<{ f: NBAMatchFixture; center: BasketballCenter 
             </button>
           ))}
         </div>
+        {!numbersOnly && <>
         <div className="gx-ends">
           <span><i className="b" /><Crest src={f.awayTeam.logo} />{away} ataca aquí</span>
           <span>{home} ataca aquí<Crest src={f.homeTeam.logo} /><i /></span>
@@ -92,6 +93,7 @@ export const ShotCourt: React.FC<{ f: NBAMatchFixture; center: BasketballCenter 
           </div>
           <button type="button" aria-label="Tiro siguiente" disabled={index === shots.length - 1} onClick={() => go(index + 1)}>›</button>
         </div>
+        </>}
       </div>
       <div className="gx-box">
         <h3>Tiros del {periodName(period)}</h3>
