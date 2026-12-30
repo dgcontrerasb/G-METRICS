@@ -12,7 +12,7 @@ import { AdminTodayTab } from './admin/AdminTodayTab';
 type AdminTab = 'TODAY' | 'USERS' | 'AUDIT' | 'BACKTESTING' | 'FEEDBACK' | 'MONITOR' | 'CONFIG';
 
 const TABS: { id: AdminTab; label: string }[] = [
-  { id: 'TODAY', label: '¿Qué hago hoy?' },
+  { id: 'TODAY', label: 'Recomendadas' },
   { id: 'USERS', label: 'Usuarios' },
   { id: 'AUDIT', label: 'Aciertos' },
   { id: 'BACKTESTING', label: '¿Funciona?' },

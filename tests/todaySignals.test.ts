@@ -1,59 +1,78 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PriceComparison, ValueMatch } from '../src/services/oddsValue';
+import type { SoccerForecast } from '../src/services/soccerTopics';
 import {
-  buildTodayReport,
-  canRemovePick,
+  chooseRecommended,
   eventsToSettle,
+  followBase,
+  forecastChance,
   parseFinalScore,
   settlePick,
-  summarizePractice,
-  toPracticePick
+  type PracticePick
 } from '../src/services/todaySignals';
 
 const NOW = Date.parse('2026-12-29T12:00:00Z');
-const price = (extra: Partial<PriceComparison>): PriceComparison => ({
+const TODAY = '2026-12-29T19:45:00Z';
+const price = (extra: Partial<PriceComparison> = {}): PriceComparison => ({
   selection: 'away', line: null, book: 'Betplay', odd: 1.67, referenceBook: 'Pinnacle',
   fairOdd: 1.63, fairProbPct: 61.3, edgePct: 2.4, takenAt: '2026-12-29T11:00:00.000Z', ...extra
 });
-const match = (eventId: string, comparisons: PriceComparison[], kickoffAt = '2026-12-30T19:45:00Z'): ValueMatch => ({
+const match = (eventId: string, comparisons: PriceComparison[], kickoffAt = TODAY): ValueMatch => ({
   eventId, kickoffAt, league: 'Liga', home: `Local ${eventId}`, away: `Visita ${eventId}`,
   homeLogo: '', awayLogo: '', comparisons, betplayUrl: null
 });
-const hearts = match('1', [price({})]);
-const falkirk = match('2', [price({ odd: 3.6, fairProbPct: 29.4, edgePct: 5.9 })]);
+const forecast = (home: number, draw: number, away: number): SoccerForecast => ({
+  rec: ['win_away', null, away],
+  win: { options: [['win_home', null, home], ['draw', null, draw], ['win_away', null, away]], best: 2 },
+  goals: { options: [], best: 0, bars: [10, 20, 25, 20, 15, 6, 4] },
+  corners: { options: [], best: 0 },
+  cards: { options: [], best: 0 },
+  btts: ['btts_no', null, 55]
+});
+const choose = (matches: ValueMatch[], saved: PracticePick[] = [], ours = forecast(18, 24, 58), now = NOW) =>
+  chooseRecommended({ matches, forecasts: new Map(matches.map((m) => [m.eventId, ours])), saved, now });
 const score = (home: number, away: number) => ({ home, away });
 
-describe('señales de hoy', () => {
-  it('solo acepta Betplay con valor creíble y una apuesta por partido', () => {
-    const report = buildTodayReport([
-      hearts,
-      match('3', [price({ book: 'Bet365', edgePct: 5 })]),
-      match('4', [price({ edgePct: 1.9 })]),
-      match('5', [price({ edgePct: 15 })]),
-      match('6', [price({ edgePct: 3 }), price({ selection: 'draw_or_away', edgePct: 4, odd: 1.3 })]),
-      match('7', [price({})], '2026-12-29T11:00:00Z')
-    ], NOW);
-    assert.deepEqual(report.signals.map((s) => s.id), ['6:draw_or_away:', '1:away:']);
-    assert.equal(report.matchesCompared, 4);
+describe('elegir las recomendadas', () => {
+  it('descarta otras casas, ventajas increíbles, cuotas altas o viejas y partidos de otro día', () => {
+    const picks = choose([
+      match('1', [price()]),
+      match('2', [price({ book: 'Bet365' })]),
+      match('3', [price({ edgePct: 1.9 })]),
+      match('4', [price({ edgePct: 15 })]),
+      match('5', [price({ odd: 3.6, edgePct: 5 })]),
+      match('6', [price({ takenAt: '2026-12-29T09:00:00.000Z' })]),
+      match('7', [price()], '2026-12-29T11:00:00Z'),
+      match('8', [price()], '2026-12-30T19:45:00Z')
+    ]);
+    assert.deepEqual(picks.map((p) => p.legs[0].eventId), ['1']);
+    assert.deepEqual([picks[0].id, picks[0].day, picks[0].stake, picks[0].minOdd], ['rec:S:2026-12-29:1', '2026-12-29', 1000, 1.67]);
   });
 
-  it('pone menos dinero cuanto más alta la cuota y calcula la cuota mínima', () => {
-    const { signals } = buildTodayReport([
-      hearts, falkirk, match('8', [price({ odd: 8, fairProbPct: 12.8, edgePct: 2.7 })])
-    ], NOW);
-    assert.deepEqual(signals.map((s) => [s.stake, s.risk]), [[10000, 'normal'], [5000, 'high'], [2500, 'very_high']]);
-    assert.deepEqual(signals.map((s) => s.minOdd), [1.67, 3.47, 7.97]);
+  it('no recomienda si nuestro pronóstico la contradice o no existe', () => {
+    assert.equal(choose([match('1', [price()])], [], forecast(30, 25, 45)).length, 0);
+    assert.equal(chooseRecommended({ matches: [match('1', [price()])], forecasts: new Map(), saved: [], now: NOW }).length, 0);
   });
 
-  it('arma el parlay solo con dos señales del mismo día en Colombia', () => {
-    const parlay = buildTodayReport([hearts, falkirk], NOW).parlay!;
-    assert.equal(parlay.odd, 6.01);
-    assert.equal(parlay.fairProbPct, 18);
-    assert.equal(parlay.stake, 2500);
-    // 03:00 UTC del 30 todavía es 29 en Colombia
-    assert.equal(buildTodayReport([hearts, { ...falkirk, kickoffAt: '2026-12-30T03:00:00Z' }], NOW).parlay, null);
-    assert.equal(buildTodayReport([hearts], NOW).parlay, null);
+  it('guarda como mucho 3 al día, una por partido, y no repite', () => {
+    const matches = ['1', '2', '3', '4', '5'].map((id, i) =>
+      match(id, [price({ edgePct: 3 + i }), price({ selection: 'draw_or_away', odd: 1.9, edgePct: 2.1 })]));
+    const first = choose(matches);
+    assert.deepEqual(first.map((p) => p.legs[0].eventId), ['5', '4', '3']);
+    assert.equal(choose(matches, first).length, 0);
+    const more = choose(matches, first.slice(0, 2));
+    assert.deepEqual(more.map((p) => [p.id, p.legs[0].eventId]), [['rec:S:2026-12-29:3', '3']]);
+  });
+
+  it('lee nuestra probabilidad para cada tipo de apuesta', () => {
+    const f = forecast(50, 30, 20);
+    const chance = (selection: PriceComparison['selection'], line: number | null = null) => forecastChance(f, { selection, line });
+    assert.deepEqual(
+      [chance('home'), chance('home_or_draw'), chance('under', 2.5), chance('over', 2.5), chance('btts_yes')],
+      [50, 80, 55, 45, 45]
+    );
+    assert.equal(forecastChance({ ...f, goals: { options: [], best: 0 } }, { selection: 'over', line: 2.5 }), null);
   });
 });
 
@@ -79,24 +98,32 @@ describe('resultado final', () => {
   });
 });
 
-describe('apuestas de práctica', () => {
-  const report = buildTodayReport([hearts, falkirk], NOW);
-  const single = toPracticePick(report.signals[0], NOW);
-  const parlay = toPracticePick(report.parlay!, NOW);
+describe('resultados y cuenta', () => {
+  const single = choose([match('1', [price()])])[0];
+  const other = { ...single, legs: [{ ...single.legs[0], eventId: '2' }] };
+  // Así quedaron guardadas algunas anotadas a mano antes
+  const double: PracticePick = { ...single, id: '1+2', odd: 6.01, stake: 2500, legs: [single.legs[0], { ...other.legs[0], odd: 3.6 }] };
 
   it('gana y pierde lo que corresponde', () => {
     const won = settlePick(single, new Map([['1', score(0, 1)]]));
     const lost = settlePick(single, new Map([['1', score(1, 1)]]));
-    assert.deepEqual([won.status, won.profit, lost.status, lost.profit], ['won', 6700, 'lost', -10000]);
-    assert.deepEqual(summarizePractice([won, lost, single]), { settled: 2, won: 1, staked: 20000, profit: -3300 });
+    assert.deepEqual([won.status, won.profit, lost.status, lost.profit], ['won', 670, 'lost', -1000]);
+    const account = followBase([won, lost, single], 20_000);
+    assert.deepEqual(account, { settled: 2, won: 1, stake: 1000, balance: 19_670, ranOut: false });
+    assert.equal(followBase([won, lost], 100_000).balance, 98_350);
+  });
+
+  it('deja de apostar cuando la base se acaba', () => {
+    const at = (day: number) => `2027-01-${String(day).padStart(2, '0')}T20:00:00Z`;
+    const finished = (status: 'won' | 'lost', day: number): PracticePick =>
+      ({ ...single, status, legs: [{ ...single.legs[0], kickoffAt: at(day) }] });
+    const picks = [finished('won', 25), ...Array.from({ length: 20 }, (_, i) => finished('lost', i + 1))];
+    assert.deepEqual(followBase(picks, 20_000), { settled: 21, won: 1, stake: 1000, balance: 0, ranOut: true });
   });
 
   it('liquida todos los tipos de apuesta', () => {
     const result = (selection: PriceComparison['selection'], line: number | null, h: number, a: number) =>
-      settlePick(
-        toPracticePick(buildTodayReport([match('9', [price({ selection, line })])], NOW).signals[0], NOW),
-        new Map([['9', score(h, a)]])
-      ).status;
+      settlePick({ ...single, legs: [{ ...single.legs[0], selection, line }] }, new Map([['1', score(h, a)]])).status;
     assert.equal(result('home', null, 1, 0), 'won');
     assert.equal(result('draw', null, 1, 1), 'won');
     assert.equal(result('home_or_draw', null, 1, 1), 'won');
@@ -108,20 +135,18 @@ describe('apuestas de práctica', () => {
     assert.equal(result('btts_no', null, 2, 0), 'won');
   });
 
-  it('el parlay espera a las dos, pierde con una y descuenta los anulados', () => {
-    const half = settlePick(parlay, new Map([['1', score(0, 1)]]));
+  it('las dobles anotadas antes esperan a las dos, pierden con una y descuentan los anulados', () => {
+    const half = settlePick(double, new Map([['1', score(0, 1)]]));
     assert.equal(half.status, 'pending');
     assert.equal(settlePick(half, new Map([['2', score(0, 1)]])).profit, 12525);
-    assert.equal(settlePick(parlay, new Map([['2', score(2, 0)]])).status, 'lost');
+    assert.equal(settlePick(double, new Map([['2', score(2, 0)]])).status, 'lost');
     assert.equal(settlePick(half, new Map([['2', 'void' as const]])).profit, 1675);
-    assert.equal(settlePick(parlay, new Map([['1', 'void' as const], ['2', 'void' as const]])).status, 'void');
+    assert.equal(settlePick(double, new Map([['1', 'void' as const], ['2', 'void' as const]])).status, 'void');
   });
 
-  it('busca el resultado dos horas después y no deja borrar lo ya empezado', () => {
-    const kickoff = Date.parse('2026-12-30T19:45:00Z');
-    assert.deepEqual(eventsToSettle([single, parlay], kickoff + 3600_000), []);
-    assert.deepEqual(eventsToSettle([single, parlay], kickoff + 2 * 3600_000), ['1', '2']);
-    assert.equal(canRemovePick(single, NOW), true);
-    assert.equal(canRemovePick(single, kickoff + 1), false);
+  it('busca el resultado dos horas después', () => {
+    const kickoff = Date.parse(TODAY);
+    assert.deepEqual(eventsToSettle([single, other], kickoff + 3600_000), []);
+    assert.deepEqual(eventsToSettle([single, other], kickoff + 2 * 3600_000), ['1', '2']);
   });
 });

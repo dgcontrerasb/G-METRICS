@@ -2071,7 +2071,7 @@ export async function loadPermanentFeedbackList(): Promise<any[] | null> {
 
 
 // =========================================================================
-// APUESTAS DE PRÁCTICA ("¿Qué hago hoy?"): una fila por apuesta
+// APUESTAS RECOMENDADAS (y las anotadas a mano antes): una fila por apuesta
 // Los limpiadores solo borran 'kv-cache', así que estas filas no caducan.
 // =========================================================================
 const PRACTICE_THEME = 'practice-pick';
@@ -2089,7 +2089,7 @@ export async function listPracticeRows<T>(): Promise<T[]> {
   return (data ?? []).map((row: any) => JSON.parse(row.custom_logo_url) as T);
 }
 
-/** Si ya estaba anotada, conserva la cuota de la primera vez. */
+/** Si ya estaba guardada, conserva la cuota de la primera vez. */
 export async function insertPracticeRow(id: string, pick: unknown): Promise<void> {
   const { error } = await getSupabaseClient()!.from('sportstats_config').upsert(
     {
@@ -2109,15 +2109,6 @@ export async function updatePracticeRow(id: string, pick: unknown): Promise<void
   const { error } = await getSupabaseClient()!
     .from('sportstats_config')
     .update({ custom_logo_url: JSON.stringify(pick) })
-    .eq('id', practiceRowId(id))
-    .eq('color_theme', PRACTICE_THEME);
-  if (error) throw new Error(error.message);
-}
-
-export async function deletePracticeRow(id: string): Promise<void> {
-  const { error } = await getSupabaseClient()!
-    .from('sportstats_config')
-    .delete()
     .eq('id', practiceRowId(id))
     .eq('color_theme', PRACTICE_THEME);
   if (error) throw new Error(error.message);

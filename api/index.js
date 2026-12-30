@@ -2408,10 +2408,6 @@ async function updatePracticeRow(id, pick) {
   const { error } = await getSupabaseClient().from("sportstats_config").update({ custom_logo_url: JSON.stringify(pick) }).eq("id", practiceRowId(id)).eq("color_theme", PRACTICE_THEME);
   if (error) throw new Error(error.message);
 }
-async function deletePracticeRow(id) {
-  const { error } = await getSupabaseClient().from("sportstats_config").delete().eq("id", practiceRowId(id)).eq("color_theme", PRACTICE_THEME);
-  if (error) throw new Error(error.message);
-}
 async function sealPickLedgerRows(rows) {
   const client = getSupabaseClient();
   if (!client || rows.length === 0) return 0;
@@ -3545,84 +3541,90 @@ async function buildValueOddsReport(options) {
 }
 
 // src/services/todaySignals.ts
-var PRACTICE_STAKE = 1e4;
+var isRecommended = (pick) => "day" in pick;
+var MAX_PER_DAY = 3;
+var BASE_PARTS = 20;
+var DEFAULT_BASE = 2e4;
+var MAX_ODD = 3.5;
+var MAX_DISAGREEMENT = 10;
+var MAX_PRICE_AGE_MS = 2 * 60 * 60 * 1e3;
 var RESULT_WAIT_MS = 2 * 60 * 60 * 1e3;
-function riskOf(odd) {
-  if (odd <= 2.5) return { risk: "normal", stake: PRACTICE_STAKE };
-  if (odd <= 5) return { risk: "high", stake: PRACTICE_STAKE / 2 };
-  return { risk: "very_high", stake: PRACTICE_STAKE / 4 };
-}
-var colombiaDay = (iso) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Bogota" });
-function matchSignal(match) {
-  const pick = match.comparisons.filter((c) => c.book === "Betplay" && c.edgePct >= MIN_VALUE_PCT && c.edgePct < SUSPICIOUS_VALUE_PCT).sort((a, b) => b.edgePct - a.edgePct)[0];
-  if (!pick) return null;
-  const { eventId, kickoffAt, league, home, away, homeLogo, awayLogo } = match;
-  const needed = Math.ceil((1 + MIN_VALUE_PCT / 100) / (pick.fairProbPct / 100) * 100) / 100;
-  return {
-    id: [eventId, pick.selection, pick.line ?? ""].join(":"),
-    legs: [{
-      eventId,
-      kickoffAt,
-      league,
-      home,
-      away,
-      homeLogo,
-      awayLogo,
-      selection: pick.selection,
-      line: pick.line,
-      label: selectionLabel(pick, match),
-      odd: pick.odd,
-      fairProbPct: pick.fairProbPct
-    }],
-    odd: pick.odd,
-    fairProbPct: pick.fairProbPct,
-    minOdd: Math.min(pick.odd, needed),
-    ...riskOf(pick.odd),
-    takenAt: pick.takenAt ?? null,
-    betplayUrl: match.betplayUrl ?? null
-  };
-}
-function buildParlay(signals) {
-  const usable = signals.filter((s) => s.risk !== "very_high");
-  const days = Array.from(new Set(usable.map((s) => colombiaDay(s.legs[0].kickoffAt)))).sort();
-  for (const day of days) {
-    const pair = usable.filter((s) => colombiaDay(s.legs[0].kickoffAt) === day).slice(0, 2);
-    if (pair.length < 2) continue;
-    return {
-      id: pair.map((s) => s.id).join("+"),
-      legs: pair.flatMap((s) => s.legs),
-      odd: Number((pair[0].odd * pair[1].odd).toFixed(2)),
-      fairProbPct: Number((pair[0].fairProbPct * pair[1].fairProbPct / 100).toFixed(1)),
-      minOdd: null,
-      stake: PRACTICE_STAKE / 4,
-      risk: "very_high",
-      takenAt: pair.map((s) => s.takenAt).sort()[0],
-      betplayUrl: null
-    };
-  }
-  return null;
-}
-function buildTodayReport(matches, now) {
-  const compared = matches.filter(
-    (m) => Date.parse(m.kickoffAt) > now && m.comparisons.some((c) => c.book === "Betplay")
+var colombiaDay = (at) => new Date(at).toLocaleDateString("en-CA", { timeZone: "America/Bogota" });
+function forecastChance(forecast, { selection, line }) {
+  const [home, draw, away] = ["win_home", "draw", "win_away"].map(
+    (key) => forecast.win.options.find(([k]) => k === key)?.[2] ?? NaN
   );
-  const signals = compared.map(matchSignal).filter((s) => s !== null).sort((a, b) => a.odd - b.odd);
-  return { matchesCompared: compared.length, signals, parlay: buildParlay(signals) };
-}
-function toPracticePick(signal, now) {
-  return {
-    id: signal.id,
-    legs: signal.legs.map((leg) => ({ ...leg, result: "pending" })),
-    odd: signal.odd,
-    fairProbPct: signal.fairProbPct,
-    stake: signal.stake,
-    createdAt: new Date(now).toISOString(),
-    status: "pending",
-    profit: 0
+  const under = forecast.goals.bars?.reduce((acc, p, goals2) => goals2 < (line ?? NaN) ? acc + p : acc, 0) ?? NaN;
+  const [bttsKey, , bttsProb] = forecast.btts;
+  const bttsYes = bttsKey === "btts_yes" ? bttsProb : 100 - bttsProb;
+  const chance = {
+    home,
+    draw,
+    away,
+    home_or_draw: home + draw,
+    home_or_away: home + away,
+    draw_or_away: draw + away,
+    over: 100 - under,
+    under,
+    btts_yes: bttsYes,
+    btts_no: 100 - bttsYes
   };
+  const result = chance[selection];
+  return Number.isFinite(result) ? result : null;
 }
-function canRemovePick(pick, now) {
-  return pick.legs.every((leg) => Date.parse(leg.kickoffAt) > now);
+var strength = (c) => c.edgePct / (c.odd - 1);
+function comparedToday(matches, now) {
+  return matches.filter(
+    (m) => Date.parse(m.kickoffAt) > now && colombiaDay(m.kickoffAt) === colombiaDay(now) && m.comparisons.some((c) => c.book === "Betplay")
+  );
+}
+function chooseRecommended(options) {
+  const { matches, forecasts, now } = options;
+  const day = colombiaDay(now);
+  const savedToday = options.saved.filter(isRecommended).filter((p) => p.day === day);
+  const usedIds = new Set(savedToday.map((p) => p.id));
+  const usedEvents = new Set(savedToday.map((p) => p.legs[0].eventId));
+  const freeIds = Array.from({ length: MAX_PER_DAY }, (_, i) => `rec:S:${day}:${i + 1}`).filter((id) => !usedIds.has(id));
+  const isGood = (match, c) => {
+    const forecast = forecasts.get(match.eventId);
+    const ours = forecast ? forecastChance(forecast, c) : null;
+    return c.book === "Betplay" && c.edgePct >= MIN_VALUE_PCT && c.edgePct < SUSPICIOUS_VALUE_PCT && c.odd <= MAX_ODD && now - Date.parse(c.takenAt ?? "") <= MAX_PRICE_AGE_MS && ours !== null && ours >= c.fairProbPct - MAX_DISAGREEMENT;
+  };
+  return comparedToday(matches, now).filter((m) => !usedEvents.has(m.eventId)).flatMap((match) => {
+    const price = match.comparisons.filter((c) => isGood(match, c)).sort((a, b) => strength(b) - strength(a))[0];
+    return price ? [{ match, price }] : [];
+  }).sort((a, b) => strength(b.price) - strength(a.price)).slice(0, freeIds.length).map(({ match, price }, i) => {
+    const { eventId, kickoffAt, league, home, away, homeLogo, awayLogo } = match;
+    const needed = Math.ceil((1 + MIN_VALUE_PCT / 100) / (price.fairProbPct / 100) * 100) / 100;
+    return {
+      id: freeIds[i],
+      day,
+      legs: [{
+        eventId,
+        kickoffAt,
+        league,
+        home,
+        away,
+        homeLogo,
+        awayLogo,
+        selection: price.selection,
+        line: price.line,
+        label: selectionLabel(price, match),
+        odd: price.odd,
+        fairProbPct: price.fairProbPct,
+        result: "pending"
+      }],
+      odd: price.odd,
+      fairProbPct: price.fairProbPct,
+      minOdd: Math.min(price.odd, needed),
+      stake: DEFAULT_BASE / BASE_PARTS,
+      takenAt: price.takenAt,
+      betplayUrl: match.betplayUrl ?? null,
+      createdAt: new Date(now).toISOString(),
+      status: "pending",
+      profit: 0
+    };
+  });
 }
 function parseFinalScore(payload) {
   const competition = payload?.header?.competitions?.[0];
@@ -3679,15 +3681,6 @@ function settlePick(pick, scores) {
   if (played.length === 0) return { ...pick, legs, status: "void", profit: 0 };
   const odd = played.length === legs.length ? pick.odd : played.reduce((acc, leg) => acc * leg.odd, 1);
   return { ...pick, legs, status: "won", profit: Math.round(pick.stake * (odd - 1)) };
-}
-function summarizePractice(picks) {
-  const settled = picks.filter((p) => p.status === "won" || p.status === "lost");
-  return {
-    settled: settled.length,
-    won: settled.filter((p) => p.status === "won").length,
-    staked: settled.reduce((acc, p) => acc + p.stake, 0),
-    profit: settled.reduce((acc, p) => acc + p.profit, 0)
-  };
 }
 
 // src/services/marketOdds.ts
@@ -10569,6 +10562,13 @@ async function getAdminValueOdds() {
   });
   return { ...report, matches: report.matches.filter((m) => Date.parse(m.kickoffAt) > Date.now()) };
 }
+function isCronOrAdmin(req) {
+  const cronSecret = (process.env.CRON_SECRET || "").trim();
+  if (cronSecret && String(req.headers.authorization || "").trim() === `Bearer ${cronSecret}`) return true;
+  if (isValidAdminPin(extractAdminCredential(req), getAdminConfig())) return true;
+  const isVercelCron = req.headers["x-vercel-cron"] === "1" || String(req.headers["user-agent"] || "").toLowerCase().startsWith("vercel-cron/");
+  return Boolean(process.env.VERCEL && !cronSecret && isVercelCron);
+}
 async function requireAdmin(req, res) {
   if (checkAuthLockout(req, res)) return false;
   if (!isValidAdminPin(extractAdminCredential(req), getAdminConfig())) {
@@ -10588,15 +10588,23 @@ app.get("/api/admin/value-odds", async (req, res) => {
   }
 });
 var PRACTICE_LOCAL_KEY = "__gmetrics_practice_v1__";
-var TODAY_SHOWN_KEY = "__gmetrics_today_shown_v1__";
 var localPractice = () => getCacheItem(PRACTICE_LOCAL_KEY)?.data ?? {};
 async function loadPractice() {
-  const picks = isSupabaseConfigured() ? await listPracticeRows() : Object.values(localPractice());
-  return picks.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const remote = isSupabaseConfigured() ? await listPracticeRows() : [];
+  const local = IS_VERCEL2 ? {} : localPractice();
+  const all = { ...local, ...Object.fromEntries(remote.map((p) => [p.id, p])) };
+  return Object.values(all).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 async function savePracticeUpdate(pick) {
-  if (isSupabaseConfigured()) await updatePracticeRow(pick.id, pick);
-  else setCacheItem(PRACTICE_LOCAL_KEY, { ...localPractice(), [pick.id]: pick });
+  if (!IS_VERCEL2 && localPractice()[pick.id]) setCacheItem(PRACTICE_LOCAL_KEY, { ...localPractice(), [pick.id]: pick });
+  else if (isSupabaseConfigured()) await updatePracticeRow(pick.id, pick);
+}
+async function insertPractice(picks) {
+  if (!IS_VERCEL2) {
+    setCacheItem(PRACTICE_LOCAL_KEY, { ...Object.fromEntries(picks.map((p) => [p.id, p])), ...localPractice() });
+  } else if (isSupabaseConfigured()) {
+    await Promise.all(picks.map((p) => insertPracticeRow(p.id, p)));
+  }
 }
 async function settlePractice(picks) {
   const scores = /* @__PURE__ */ new Map();
@@ -10619,55 +10627,46 @@ async function settlePractice(picks) {
   }
   return settled;
 }
-async function practiceResponse() {
-  const picks = await settlePractice(await loadPractice());
-  return { picks, summary: summarizePractice(picks) };
+async function checkAllBetplayLeagues() {
+  let odds = await getAdminValueOdds();
+  for (let round = 1; round < 3; round++) {
+    const before = odds.betplay;
+    if (!before || before.pendingLeagues === 0 || before.spendableToday < 2) break;
+    odds = await getAdminValueOdds();
+    if (!odds.betplay || odds.betplay.pendingLeagues >= before.pendingLeagues) break;
+  }
+  return odds;
+}
+async function recommendToday() {
+  return runSingleFlight("recommend_today", async () => {
+    const odds = await checkAllBetplayLeagues();
+    const matches = comparedToday(odds.matches, Date.now());
+    if (matches.length > 0) {
+      const fixtures = await fetchHybridSoccerFixtures(getColombiaDateStr(0), "America/Bogota");
+      await attachForecasts(fixtures, soccerEntry);
+      const forecasts = new Map(
+        fixtures.filter((f) => f.espnEventId && f.forecast).map((f) => [String(f.espnEventId), f.forecast])
+      );
+      const chosen = chooseRecommended({ matches, forecasts, saved: await loadPractice(), now: Date.now() });
+      if (chosen.length > 0) await insertPractice(chosen);
+    }
+    return { matchesCompared: matches.length, betplay: odds.betplay };
+  });
 }
 app.get("/api/admin/today", async (req, res) => {
   if (!await requireAdmin(req, res)) return;
-  const [today, practice] = await Promise.all([
-    getAdminValueOdds().then((odds) => {
-      const report = buildTodayReport(odds.matches, Date.now());
-      setCacheItem(TODAY_SHOWN_KEY, report);
-      return { ...report, betplay: odds.betplay };
-    }).catch(() => null),
-    practiceResponse().catch(() => null)
-  ]);
-  return res.json({ success: true, today, practice });
+  const today = await recommendToday().catch(() => null);
+  const picks = await loadPractice().then(settlePractice).catch(() => null);
+  return res.json({ success: true, today, picks });
 });
-app.post("/api/admin/practice", async (req, res) => {
-  if (!await requireAdmin(req, res)) return;
+app.get("/api/cron/recommend-bets", async (req, res) => {
+  if (!isCronOrAdmin(req)) return res.status(403).json({ success: false, error: "No autorizado" });
   try {
-    const id = String(req.body?.id || "");
-    const report = getCacheItem(TODAY_SHOWN_KEY)?.data ?? buildTodayReport((await getAdminValueOdds()).matches, Date.now());
-    const signal = [...report.signals, report.parlay].find((s) => s?.id === id);
-    if (!signal || signal.legs.some((leg) => Date.parse(leg.kickoffAt) <= Date.now())) {
-      return res.status(409).json({ success: false, error: "Esa se\xF1al ya no est\xE1 disponible. Actualiza la pantalla." });
-    }
-    const pick = toPracticePick(signal, Date.now());
-    if (isSupabaseConfigured()) await insertPracticeRow(id, pick);
-    else if (!localPractice()[id]) await savePracticeUpdate(pick);
-    return res.json({ success: true, practice: await practiceResponse() });
+    const { matchesCompared } = await recommendToday();
+    await settlePractice(await loadPractice());
+    return res.json({ success: true, matchesCompared });
   } catch {
-    return res.status(500).json({ success: false, error: "No se pudo anotar. Int\xE9ntalo de nuevo." });
-  }
-});
-app.delete("/api/admin/practice/:id", async (req, res) => {
-  if (!await requireAdmin(req, res)) return;
-  try {
-    const id = String(req.params.id);
-    const pick = (await loadPractice()).find((p) => p.id === id);
-    if (pick && !canRemovePick(pick, Date.now())) {
-      return res.status(409).json({ success: false, error: "El partido ya empez\xF3: no se puede quitar." });
-    }
-    if (pick && isSupabaseConfigured()) await deletePracticeRow(id);
-    else if (pick) {
-      const { [id]: _removed, ...rest } = localPractice();
-      setCacheItem(PRACTICE_LOCAL_KEY, rest);
-    }
-    return res.json({ success: true, practice: await practiceResponse() });
-  } catch {
-    return res.status(500).json({ success: false, error: "No se pudo quitar. Int\xE9ntalo de nuevo." });
+    return res.status(500).json({ success: false, error: "No se pudieron elegir las recomendadas" });
   }
 });
 app.get("/api/admin/backtesting/summary", async (req, res) => {
@@ -10721,19 +10720,7 @@ async function saveComingForecasts() {
   ]));
 }
 app.get("/api/cron/settle-model-predictions", async (req, res) => {
-  const cronSecret = (process.env.CRON_SECRET || "").trim();
-  const authHeader = String(req.headers.authorization || "").trim();
-  const isVercelCron = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
-  const cfg = getAdminConfig();
-  const adminCred = extractAdminCredential(req);
-  const isAdminAuth = isValidAdminPin(adminCred, cfg);
-  const userAgent = String(req.headers["user-agent"] || "").toLowerCase();
-  const isVercelHeader = Boolean(
-    process.env.VERCEL && !cronSecret && (req.headers["x-vercel-cron"] === "1" || userAgent.startsWith("vercel-cron/"))
-  );
-  if (!isVercelCron && !isAdminAuth && !isVercelHeader) {
-    return res.status(403).json({ success: false, error: "No autorizado" });
-  }
+  if (!isCronOrAdmin(req)) return res.status(403).json({ success: false, error: "No autorizado" });
   await saveComingForecasts();
   if (!isSupabaseConfigured()) {
     return res.json({ success: true, pendingChecked: 0, matchedFinished: 0, settled: 0, skipped: 0 });

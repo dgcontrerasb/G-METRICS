@@ -58,7 +58,6 @@ import {
   listPracticeRows,
   insertPracticeRow,
   updatePracticeRow,
-  deletePracticeRow,
   readForecastRows,
   insertForecastRows
 } from './src/services/supabaseServer';
@@ -69,16 +68,13 @@ import {
 import { captureClosingOdds } from './src/services/closingOdds';
 import { buildValueOddsReport, type ValueOddsReport } from './src/services/oddsValue';
 import {
-  buildTodayReport,
-  canRemovePick,
+  chooseRecommended,
+  comparedToday,
   eventsToSettle,
   parseFinalScore,
   settlePick,
-  summarizePractice,
-  toPracticePick,
   type MatchScore,
-  type PracticePick,
-  type TodayReport
+  type PracticePick
 } from './src/services/todaySignals';
 import { addBetplayComparisons, refreshBetplay, type BetplaySnapshots } from './src/services/betplayOdds';
 import { addMarketComparisons, creditsAvailableToday, refreshSnapshots, type MarketFixture, type MarketSnapshots } from './src/services/marketOdds';
@@ -2829,6 +2825,17 @@ async function getAdminValueOdds(): Promise<AdminValueOdds> {
   return { ...report, matches: report.matches.filter((m) => Date.parse(m.kickoffAt) > Date.now()) };
 }
 
+/** Tareas programadas de Vercel, o el administrador que las lanza a mano. */
+function isCronOrAdmin(req: express.Request): boolean {
+  const cronSecret = (process.env.CRON_SECRET || '').trim();
+  if (cronSecret && String(req.headers.authorization || '').trim() === `Bearer ${cronSecret}`) return true;
+  if (isValidAdminPin(extractAdminCredential(req), getAdminConfig())) return true;
+  const isVercelCron =
+    req.headers['x-vercel-cron'] === '1' ||
+    String(req.headers['user-agent'] || '').toLowerCase().startsWith('vercel-cron/');
+  return Boolean(process.env.VERCEL && !cronSecret && isVercelCron);
+}
+
 async function requireAdmin(req: express.Request, res: express.Response): Promise<boolean> {
   if (checkAuthLockout(req, res)) return false;
   if (!isValidAdminPin(extractAdminCredential(req), getAdminConfig())) {
@@ -2850,23 +2857,30 @@ app.get('/api/admin/value-odds', async (req, res) => {
   }
 });
 
-// "¿Qué hago hoy?": señales de Betplay y apuestas de práctica (sin dinero)
+// Apuestas recomendadas: se eligen y se guardan solas, y se cuentan con dinero de práctica.
+// Solo la app publicada las guarda en la base de datos; en desarrollo quedan en el disco.
 const PRACTICE_LOCAL_KEY = '__gmetrics_practice_v1__';
-/** Lo último que se mostró: al anotar se guarda esa misma cuota y no se gasta cupo. */
-const TODAY_SHOWN_KEY = '__gmetrics_today_shown_v1__';
-
 const localPractice = () => getCacheItem<Record<string, PracticePick>>(PRACTICE_LOCAL_KEY)?.data ?? {};
 
 async function loadPractice(): Promise<PracticePick[]> {
-  const picks = isSupabaseConfigured()
-    ? await listPracticeRows<PracticePick>()
-    : Object.values(localPractice());
-  return picks.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const remote = isSupabaseConfigured() ? await listPracticeRows<PracticePick>() : [];
+  const local = IS_VERCEL ? {} : localPractice();
+  // Si la app publicada ya eligió las de hoy, valen esas
+  const all = { ...local, ...Object.fromEntries(remote.map((p) => [p.id, p])) };
+  return Object.values(all).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 async function savePracticeUpdate(pick: PracticePick): Promise<void> {
-  if (isSupabaseConfigured()) await updatePracticeRow(pick.id, pick);
-  else setCacheItem(PRACTICE_LOCAL_KEY, { ...localPractice(), [pick.id]: pick });
+  if (!IS_VERCEL && localPractice()[pick.id]) setCacheItem(PRACTICE_LOCAL_KEY, { ...localPractice(), [pick.id]: pick });
+  else if (isSupabaseConfigured()) await updatePracticeRow(pick.id, pick);
+}
+
+async function insertPractice(picks: PracticePick[]): Promise<void> {
+  if (!IS_VERCEL) {
+    setCacheItem(PRACTICE_LOCAL_KEY, { ...Object.fromEntries(picks.map((p) => [p.id, p])), ...localPractice() });
+  } else if (isSupabaseConfigured()) {
+    await Promise.all(picks.map((p) => insertPracticeRow(p.id, p)));
+  }
 }
 
 /** Pone el resultado a las apuestas de práctica cuyos partidos ya terminaron. */
@@ -2893,62 +2907,52 @@ async function settlePractice(picks: PracticePick[]): Promise<PracticePick[]> {
   return settled;
 }
 
-async function practiceResponse() {
-  const picks = await settlePractice(await loadPractice());
-  return { picks, summary: summarizePractice(picks) };
+/** Betplay se consulta por grupos de ligas: sigue hasta revisarlas todas o gastar lo de hoy. */
+async function checkAllBetplayLeagues(): Promise<AdminValueOdds> {
+  let odds = await getAdminValueOdds();
+  for (let round = 1; round < 3; round++) {
+    const before = odds.betplay;
+    if (!before || before.pendingLeagues === 0 || before.spendableToday < 2) break;
+    odds = await getAdminValueOdds();
+    if (!odds.betplay || odds.betplay.pendingLeagues >= before.pendingLeagues) break;
+  }
+  return odds;
+}
+
+/** Revisa las cuotas y guarda las recomendadas de hoy que falten. */
+async function recommendToday() {
+  return runSingleFlight('recommend_today', async () => {
+    const odds = await checkAllBetplayLeagues();
+    const matches = comparedToday(odds.matches, Date.now());
+    if (matches.length > 0) {
+      const fixtures = await fetchHybridSoccerFixtures(getColombiaDateStr(0), 'America/Bogota');
+      await attachForecasts(fixtures, soccerEntry);
+      const forecasts = new Map(
+        fixtures.filter((f) => f.espnEventId && f.forecast).map((f) => [String(f.espnEventId), f.forecast])
+      );
+      const chosen = chooseRecommended({ matches, forecasts, saved: await loadPractice(), now: Date.now() });
+      if (chosen.length > 0) await insertPractice(chosen);
+    }
+    return { matchesCompared: matches.length, betplay: odds.betplay };
+  });
 }
 
 app.get('/api/admin/today', async (req, res) => {
   if (!(await requireAdmin(req, res))) return;
-  const [today, practice] = await Promise.all([
-    getAdminValueOdds()
-      .then((odds) => {
-        const report = buildTodayReport(odds.matches, Date.now());
-        setCacheItem(TODAY_SHOWN_KEY, report);
-        return { ...report, betplay: odds.betplay };
-      })
-      .catch(() => null),
-    practiceResponse().catch(() => null)
-  ]);
-  return res.json({ success: true, today, practice });
+  const today = await recommendToday().catch(() => null);
+  const picks = await loadPractice().then(settlePractice).catch(() => null);
+  return res.json({ success: true, today, picks });
 });
 
-app.post('/api/admin/practice', async (req, res) => {
-  if (!(await requireAdmin(req, res))) return;
+// Cada mañana elige las recomendadas y pone los resultados, aunque nadie abra el panel
+app.get('/api/cron/recommend-bets', async (req, res) => {
+  if (!isCronOrAdmin(req)) return res.status(403).json({ success: false, error: 'No autorizado' });
   try {
-    const id = String(req.body?.id || '');
-    const report =
-      getCacheItem<TodayReport>(TODAY_SHOWN_KEY)?.data ??
-      buildTodayReport((await getAdminValueOdds()).matches, Date.now());
-    const signal = [...report.signals, report.parlay].find((s) => s?.id === id);
-    if (!signal || signal.legs.some((leg) => Date.parse(leg.kickoffAt) <= Date.now())) {
-      return res.status(409).json({ success: false, error: 'Esa señal ya no está disponible. Actualiza la pantalla.' });
-    }
-    const pick = toPracticePick(signal, Date.now());
-    if (isSupabaseConfigured()) await insertPracticeRow(id, pick);
-    else if (!localPractice()[id]) await savePracticeUpdate(pick);
-    return res.json({ success: true, practice: await practiceResponse() });
+    const { matchesCompared } = await recommendToday();
+    await settlePractice(await loadPractice());
+    return res.json({ success: true, matchesCompared });
   } catch {
-    return res.status(500).json({ success: false, error: 'No se pudo anotar. Inténtalo de nuevo.' });
-  }
-});
-
-app.delete('/api/admin/practice/:id', async (req, res) => {
-  if (!(await requireAdmin(req, res))) return;
-  try {
-    const id = String(req.params.id);
-    const pick = (await loadPractice()).find((p) => p.id === id);
-    if (pick && !canRemovePick(pick, Date.now())) {
-      return res.status(409).json({ success: false, error: 'El partido ya empezó: no se puede quitar.' });
-    }
-    if (pick && isSupabaseConfigured()) await deletePracticeRow(id);
-    else if (pick) {
-      const { [id]: _removed, ...rest } = localPractice();
-      setCacheItem(PRACTICE_LOCAL_KEY, rest);
-    }
-    return res.json({ success: true, practice: await practiceResponse() });
-  } catch {
-    return res.status(500).json({ success: false, error: 'No se pudo quitar. Inténtalo de nuevo.' });
+    return res.status(500).json({ success: false, error: 'No se pudieron elegir las recomendadas' });
   }
 });
 
@@ -3008,22 +3012,7 @@ async function saveComingForecasts(): Promise<void> {
 
 // Cron diario gratuito (Vercel Hobby) o disparo manual de Admin para liquidar `actual_result` en `model_predictions`
 app.get('/api/cron/settle-model-predictions', async (req, res) => {
-  const cronSecret = (process.env.CRON_SECRET || '').trim();
-  const authHeader = String(req.headers.authorization || '').trim();
-  const isVercelCron = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
-  const cfg = getAdminConfig();
-  const adminCred = extractAdminCredential(req);
-  const isAdminAuth = isValidAdminPin(adminCred, cfg);
-  const userAgent = String(req.headers['user-agent'] || '').toLowerCase();
-  const isVercelHeader = Boolean(
-    process.env.VERCEL &&
-      !cronSecret &&
-      (req.headers['x-vercel-cron'] === '1' || userAgent.startsWith('vercel-cron/'))
-  );
-
-  if (!isVercelCron && !isAdminAuth && !isVercelHeader) {
-    return res.status(403).json({ success: false, error: 'No autorizado' });
-  }
+  if (!isCronOrAdmin(req)) return res.status(403).json({ success: false, error: 'No autorizado' });
 
   // Aunque nadie abra la app, los partidos del día quedan con su pronóstico guardado antes de empezar.
   await saveComingForecasts();
