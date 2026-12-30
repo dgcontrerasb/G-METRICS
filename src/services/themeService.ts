@@ -21,7 +21,7 @@ export function applyThemeMode(mode: ThemeMode): void {
     localStorage.setItem(THEME_STORAGE_KEY, mode);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', mode === 'light' ? '#edeae4' : '#141311');
+      metaTheme.setAttribute('content', mode === 'light' ? '#e3e2de' : '#212528');
     }
     window.dispatchEvent(new CustomEvent<ThemeMode>(THEME_EVENT, { detail: mode }));
   } catch {

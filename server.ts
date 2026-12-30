@@ -4,6 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'node:crypto';
 import { extractFootballDataReferee, parseEspnMatchHistory, rewindTeamContext, type MatchHistory } from './src/services/matchHistory';
+import { parseBasketballCenter, type BasketballCenter } from './src/services/basketballCenter';
 import { parseMatchCenter, parsePlayerSeason, type MatchCenter, type SeasonRow } from './src/services/matchCenter';
 import { espnLeagueLogo } from './src/services/leagueLogos';
 import { fileURLToPath } from 'url';
@@ -15,13 +16,10 @@ import {
   upsertSupabaseLicense,
   updateSupabaseLicenseStatus,
   verifyAndConsumeRecoveryOtp,
-  loginAppUser,
-  registerAppUserRequest,
   adminListAppUsers,
   adminResetAppUserDevice,
   adminRenewAppUser,
   adminToggleAppUserStatus,
-  adminUpsertAppUser,
   adminDeleteAppUser,
   getInactivityGraceEpochMs,
   isUserInactiveExpired,
@@ -46,11 +44,6 @@ import {
   settlePickLedgerRow,
   fetchPickLedgerForStats,
   purgeOldPickLedgerRows,
-  loadParlayHistory,
-  upsertParlayHistory,
-  loadSinglesHistory,
-  updateSinglesSettlement,
-  purgeOldParlaysAndSingles,
   upsertModelPredictions,
   fetchRecentModelPredictions,
   fetchModelPredictionCounts,
@@ -88,23 +81,7 @@ import {
 import { addBetplayComparisons, refreshBetplay, type BetplaySnapshots } from './src/services/betplayOdds';
 import { addMarketComparisons, creditsAvailableToday, refreshSnapshots, type MarketFixture, type MarketSnapshots } from './src/services/marketOdds';
 import { validateLedgerPickShape, settleLedgerPick, computeLedgerMarketStats, LEDGER_MAX_SOCCER_PICKS_PER_MATCH } from './src/services/pickLedger';
-import {
-  NormalizedFinishedMatch,
-  normalizeMatchId,
-  getIsoWeekKey,
-  findMatchingFinishedMatch,
-  evaluatePickAgainstFinishedMatch,
-  recomputeParlaySlipSettlement,
-  computeParlayEfficiencyStats,
-  computeSinglesEfficiencyStats
-} from './src/services/parlaySinglesLedger';
-import { SmartParlaySlip } from './src/types';
-import {
-  generateSmartParlays,
-  PARLAY_ENGINE_VERSION,
-  getCanonicalPickSignature
-} from './src/services/mathEngine';
-import { mapApiSportsFixture } from './src/services/apiService';
+import { normalizeMatchId } from './src/services/matchId';
 import { fetchWithStrictTimeout } from './src/services/resilientFetch';
 import {
   securityHeadersMiddleware,
@@ -3464,13 +3441,11 @@ app.get('/api/audit-finished', dataRateLimitMiddleware, async (_req, res) => {
       const payload = { fixtures: results, nbaEvents: nbaFinishedEvents };
       if (results.length > 0 || nbaFinishedEvents.length > 0) {
         setCacheItem(auditCacheKey, payload);
-        auditPendingParlaysAndSingles(results, nbaFinishedEvents, false).catch(() => {});
       }
       return payload;
     });
 
     if (auditPayload) {
-      auditPendingParlaysAndSingles(auditPayload.fixtures || [], auditPayload.nbaEvents || [], false).catch(() => {});
       settlePickLedgerWithFinished(auditPayload.fixtures || [], auditPayload.nbaEvents || []).catch(() => {});
     }
     return res.json({
@@ -4004,6 +3979,29 @@ async function mergeAndPersistNBAPreMatchSnapshots(espnDateStr: string, events: 
 }
 
 // 0.5 NBA Live & Scheduled Scoreboard endpoint (ESPN 100% gratuito)
+const ESPN_BASKETBALL_HOSTS = [
+  { host: 'site.api.espn.com', timeoutMs: 4000 },
+  { host: 'site.web.api.espn.com', timeoutMs: 3500 }
+];
+
+/** Marcadores de ESPN; si la primera dirección falla prueba la segunda. `null` si fallan las dos. */
+async function fetchEspnBasketballEvents(league: string, query: string): Promise<any[] | null> {
+  for (const { host, timeoutMs } of ESPN_BASKETBALL_HOSTS) {
+    try {
+      const apiRes = await fetchWithStrictTimeout(
+        `https://${host}/apis/site/v2/sports/basketball/${league}/scoreboard?${query}`,
+        { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' }, timeoutMs }
+      );
+      if (!apiRes.ok) continue;
+      const data = await apiRes.json();
+      if (Array.isArray(data?.events)) return data.events;
+    } catch {
+      // probar la siguiente dirección
+    }
+  }
+  return null;
+}
+
 app.get('/api/nba/scoreboard', dataRateLimitMiddleware, async (req, res) => {
   res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=120');
   const dateQuery = (req.query.date as string) || '';
@@ -4036,98 +4034,64 @@ app.get('/api/nba/scoreboard', dataRateLimitMiddleware, async (req, res) => {
   }
 
   try {
-    const rawEvents = await runSingleFlight(cacheKey, async () => {
+    const scoreboard = await runSingleFlight(cacheKey, async () => {
       const endpoints = [
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${espnDateStr}`,
-          league: 'NBA',
-          country: 'Estados Unidos'
-        },
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard?dates=${espnDateStr}&limit=50`,
-          league: 'NCAA Baloncesto',
-          country: 'Estados Unidos'
-        },
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/wnba/scoreboard?dates=${espnDateStr}`,
-          league: 'WNBA',
-          country: 'Estados Unidos'
-        },
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/fiba/scoreboard?dates=${espnDateStr}`,
-          league: 'FIBA Internacional',
-          country: 'Mundial'
-        },
-        {
-          url: `https://site.api.espn.com/apis/site/v2/sports/basketball/womens-college-basketball/scoreboard?dates=${espnDateStr}&limit=50`,
-          league: 'NCAA Femenil',
-          country: 'Estados Unidos'
-        }
+        { path: 'nba', extra: '', league: 'NBA', country: 'Estados Unidos' },
+        { path: 'mens-college-basketball', extra: '&limit=50', league: 'NCAA Baloncesto', country: 'Estados Unidos' },
+        { path: 'wnba', extra: '', league: 'WNBA', country: 'Estados Unidos' },
+        { path: 'fiba', extra: '', league: 'FIBA Internacional', country: 'Mundial' },
+        { path: 'womens-college-basketball', extra: '&limit=50', league: 'NCAA Femenil', country: 'Estados Unidos' }
       ];
 
       const targetRefMs = new Date(`${targetDate}T12:00:00-05:00`).getTime();
 
-      const responses = await Promise.allSettled(
+      const responses = await Promise.all(
         endpoints.map(async (ep) => {
-          let evs: any[] = [];
-          try {
-            const apiRes = await fetchWithStrictTimeout(ep.url, {
-              headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0'
-              },
-              timeoutMs: 4500
-            });
-            if (apiRes.ok) {
-              const data = await apiRes.json();
-              const rawList = Array.isArray(data.events) ? data.events : [];
-              evs = rawList.filter((ev: any) => {
-                if (!ev?.date) return false;
-                const evMs = new Date(ev.date).getTime();
-                if (isNaN(evMs)) return false;
-                return Math.abs(evMs - targetRefMs) <= 36 * 60 * 60 * 1000;
-              });
-            }
-          } catch {
-            // ignore network error on individual league
-          }
-
+          const rawList = await fetchEspnBasketballEvents(ep.path, `dates=${espnDateStr}${ep.extra}`);
+          if (!rawList) return null;
+          const evs = rawList.filter((ev: any) => {
+            const evMs = ev?.date ? new Date(ev.date).getTime() : NaN;
+            return Math.abs(evMs - targetRefMs) <= 36 * 60 * 60 * 1000;
+          });
           evs.forEach((ev: any) => {
-            ev._sportstatsLeague = {
-              name: ep.league,
-              country: ep.country
-            };
+            ev._sportstatsLeague = { name: ep.league, country: ep.country };
           });
           return evs;
         })
       );
 
-      const allEvents: any[] = [];
-      responses.forEach((r) => {
-        if (r.status === 'fulfilled' && Array.isArray(r.value)) {
-          allEvents.push(...r.value);
-        }
-      });
+      const allEvents: any[] = responses.flatMap((evs) => evs || []);
+      const anyFailed = responses.includes(null);
 
-      if (allEvents.length === 0 && cached) {
-        await mergeAndPersistNBAPreMatchSnapshots(espnDateStr, cached.data);
-        return cached.data;
-      }
+      // Una respuesta a medias no reemplaza la última copia buena
+      if (anyFailed && cached) throw new Error('ESPN_INCOMPLETO');
+      // Sin la NBA y sin nada más que mostrar no se puede afirmar que no haya partidos
+      if (responses[0] === null && allEvents.length === 0) throw new Error('ESPN_NO_DISPONIBLE');
+
       await mergeAndPersistNBAPreMatchSnapshots(espnDateStr, allEvents);
-      setCacheItem(cacheKey, allEvents);
-      return allEvents;
+      if (!anyFailed) setCacheItem(cacheKey, allEvents);
+      return { events: allEvents, partial: anyFailed };
     });
 
+    if (scoreboard.partial) res.setHeader('Cache-Control', 'no-store');
     return res.json({
       success: true,
       source: 'espn_official_coalesced',
       date: targetDate,
-      events: rawEvents
+      events: scoreboard.events
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
+    res.setHeader('Cache-Control', 'no-store');
     if (cached) {
       await mergeAndPersistNBAPreMatchSnapshots(espnDateStr, cached.data);
-      return res.json({ success: true, source: 'fallback_disk_cache', date: targetDate, events: cached.data });
+      return res.json({
+        success: true,
+        source: 'fallback_disk_cache',
+        date: targetDate,
+        savedAt: cached.timestamp,
+        events: cached.data
+      });
     }
     return res.json({ success: false, error: msg, events: [] });
   }
@@ -4224,113 +4188,42 @@ app.get('/api/admin/telemetry', dataRateLimitMiddleware, async (req, res) => {
   });
 });
 
-// 2b-2. ESPN NBA Match Summary (Boxscore, Lesiones oficiales y PickCenter cuotas reales)
-app.get('/api/nba/summary', dataRateLimitMiddleware, async (req, res) => {
-  res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=180');
-  const eventId = sanitizeText((req.query.eventId as string) || (req.query.id as string) || '', 32);
-  if (!eventId) {
-    return res.status(400).json({ success: false, error: 'Se requiere eventId de ESPN' });
+// 2b-2. Detalle de un partido de la NBA en ESPN: tiros, cuartos, jugadores, historial y bajas
+app.get('/api/nba/center', dataRateLimitMiddleware, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const espnId = String(req.query.espnId || '').trim();
+  if (!/^\d{5,12}$/.test(espnId)) return res.status(400).json({ success: false, error: 'Partido no válido' });
+
+  const cacheKey = `nba_center_v1_${espnId}`;
+  const freshFor = { in: 15, pre: 120, post: 600 };
+  const reply = (center: BasketballCenter) => {
+    const seconds = freshFor[center.state];
+    res.setHeader('Cache-Control', `public, s-maxage=${seconds}, stale-while-revalidate=${seconds}`);
+    return res.json({ success: true, center });
+  };
+  const cached = getCacheItem<BasketballCenter>(cacheKey);
+  if (cached && Date.now() - cached.timestamp < freshFor[cached.data.state] * 1000) {
+    serverCacheHits++;
+    return reply(cached.data);
   }
-
-  const cacheKey = `nba_summary_${eventId}`;
-  const cached = getCacheItem<any>(cacheKey);
-
-  // Si el partido está guardado y es reciente (30s si está vivo, 5m si está programado)
-  const isFinished = cached?.data?.header?.competitions?.[0]?.status?.type?.completed;
-  const isLive = cached?.data?.header?.competitions?.[0]?.status?.type?.state === 'in';
-  const ttl = isFinished ? 24 * 60 * 60 * 1000 : isLive ? 25 * 1000 : 5 * 60 * 1000;
-
-  if (cached && Date.now() - cached.timestamp < ttl) {
-    return res.json({ success: true, source: 'persistent_disk_cache', data: cached.data });
-  }
-
   try {
-    const summary = await runSingleFlight(cacheKey, async () => {
-      const url = `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${eventId}`;
-      const apiRes = await fetchWithStrictTimeout(url, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0'
-        },
-        timeoutMs: 4500
-      });
-      if (!apiRes.ok) {
-        if (cached) return cached.data;
-        return null;
-      }
-      const data = await apiRes.json();
-      setCacheItem(cacheKey, data);
-      return data;
-    });
-
-    if (!summary && cached) {
-      return res.json({ success: true, source: 'fallback_disk_cache', data: cached.data });
-    }
-
-    return res.json({
-      success: true,
-      source: 'espn_official_summary',
-      data: summary
-    });
+    return reply(await runSingleFlight(cacheKey, async () => {
+      const response = await fetchWithStrictTimeout(
+        `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${espnId}`,
+        { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' }, timeoutMs: 6000 }
+      );
+      if (!response.ok) throw new Error(`ESPN respondió ${response.status}`);
+      const center = parseBasketballCenter(await response.json());
+      setCacheItem(cacheKey, center);
+      return center;
+    }));
   } catch (err: unknown) {
-    if (cached) return res.json({ success: true, source: 'fallback_disk_cache', data: cached.data });
-    return res.json({ success: false, error: err instanceof Error ? err.message : String(err) });
+    if (cached) return reply(cached.data);
+    return res.status(502).json({ success: false, error: err instanceof Error ? err.message : String(err) });
   }
 });
 
-// 2b-3. ESPN NBA Official Team Rosters (Plantillas oficiales de los 30 equipos con dorsales y posiciones)
-app.get('/api/nba/rosters', dataRateLimitMiddleware, async (req, res) => {
-  res.setHeader('Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=86400');
-  const teamIdParam = sanitizeText((req.query.teamId as string) || (req.query.teamIds as string) || '', 64);
-  if (!teamIdParam) {
-    return res.status(400).json({ success: false, error: 'Se requiere teamId o teamIds' });
-  }
-
-  const teamIds = teamIdParam.split(',').map((id) => id.trim()).filter(Boolean);
-  const results: Record<string, any> = {};
-
-  try {
-    await Promise.all(
-      teamIds.map(async (tId) => {
-        const cacheKey = `nba_roster_${tId}`;
-        const cached = getCacheItem<any>(cacheKey);
-        // Rosters cambian poco durante el día -> TTL de 2 horas
-        if (cached && Date.now() - cached.timestamp < 2 * 60 * 60 * 1000) {
-          results[tId] = cached.data;
-          return;
-        }
-
-        try {
-          const url = `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/${tId}/roster`;
-          const apiRes = await fetchWithStrictTimeout(url, {
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0'
-          },
-          timeoutMs: 4500
-        });
-          if (apiRes.ok) {
-            const data = await apiRes.json();
-            setCacheItem(cacheKey, data);
-            results[tId] = data;
-          } else if (cached) {
-            results[tId] = cached.data;
-          }
-        } catch {
-          if (cached) results[tId] = cached.data;
-        }
-      })
-    );
-
-    return res.json({
-      success: true,
-      source: 'espn_official_rosters',
-      rosters: results
-    });
-  } catch (err: unknown) {
-    return res.json({ success: false, error: err instanceof Error ? err.message : String(err), rosters: {} });
-  }
-});
-
-// 2b-4. BallDontLie API Proxy (Refuerzo opcional de estadísticas y jugadores NBA)
+// 2b-3. BallDontLie API Proxy (Refuerzo opcional de estadísticas y jugadores NBA)
 app.get('/api/nba/bdl/*', dataRateLimitMiddleware, async (req, res) => {
   const bdlKey = getSecretKey('BALLDONTLIE_API_KEY');
   const rawSubPath = String(req.params[0] || 'teams').replace(/^\/+|\/+$/g, '');
@@ -5195,45 +5088,6 @@ app.delete('/api/admin/logo', async (req, res) => {
   }
 });
 
-app.post('/api/auth/login', async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-
-  try {
-    const { username, pin, deviceId, deviceName } = req.body || {};
-    const cfg = getAdminConfig();
-    const isFreeMode = cfg.freeAccessMode !== undefined ? Boolean(cfg.freeAccessMode) : true;
-    const result = await loginAppUser(username, pin, deviceId, deviceName, isFreeMode);
-    if (!result.success && (result.code === 'INVALID_PIN' || result.code === 'USER_NOT_FOUND')) {
-      await recordAuthFailure(req);
-    } else if (result.success) {
-      clearAuthFailures(req);
-      if (result.sessionToken) {
-        setSecureSessionCookie(res, result.sessionToken, req);
-      }
-      recordOnlinePresence({
-        username: String(username || '').toLowerCase(),
-        displayName: result.user?.displayName || String(username || ''),
-        deviceId: String(deviceId || ''),
-        deviceInfo: String(deviceName || '')
-      });
-    }
-    return res.json(result);
-  } catch {
-    return res.status(500).json({ success: false, message: 'Error interno en inicio de sesión' });
-  }
-});
-
-app.post('/api/auth/register-request', dataRateLimitMiddleware, async (req, res) => {
-  try {
-    const { username, pin, displayName, whatsapp, deviceId, deviceName } = req.body || {};
-    const result = await registerAppUserRequest(username, pin, displayName, whatsapp, deviceId, deviceName);
-    return res.json(result);
-  } catch {
-    return res.status(500).json({ success: false, message: 'Error al procesar solicitud' });
-  }
-});
-
-
 app.get('/api/auth/session', async (req, res) => {
   const session = extractSessionFromRequest(req);
   if (!session) {
@@ -5286,7 +5140,7 @@ app.get('/api/auth/session', async (req, res) => {
             inactivePurged = true;
           } else {
             latestExpiresAt = dbUser.expires_at ? Number(dbUser.expires_at) : null;
-            latestRole = dbUser.role || session.role;
+            latestRole = 'client'; // el único administrador es 'admin-owner', que no pasa por aquí
             if (dbUser.username) latestUsername = dbUser.username;
             if (dbUser.display_name) latestDisplayName = dbUser.display_name;
             // Actualizar última conexión en Supabase (máx. 1 escritura cada 6h por usuario)
@@ -5365,7 +5219,7 @@ app.get('/api/auth/config', (req, res) => {
 
 app.post('/api/auth/google', async (req, res) => {
   try {
-    const { email, displayName, deviceId, deviceName, fingerprint, accessToken, providerToken, customUsername, customPin } = req.body || {};
+    const { email, displayName, deviceId, deviceName, fingerprint, accessToken, providerToken } = req.body || {};
     const clientIp = getClientIp(req);
     const subnetHash = calculateSubnetHash(clientIp);
     const cfg = getAdminConfig();
@@ -5379,9 +5233,7 @@ app.post('/api/auth/google', async (req, res) => {
       accessToken,
       providerToken,
       subnetHash,
-      isFreeMode,
-      customUsername,
-      customPin
+      isFreeMode
     );
     if (result.success && result.user) {
       if (result.sessionToken) {
@@ -5414,7 +5266,7 @@ app.post('/api/user/redeem-code', async (req, res) => {
       const updatedJwt = createSessionJwt({
         userId: result.user.id || 'client',
         username: result.user.username || 'user',
-        role: (result.user.role === 'admin' ? 'admin' : 'client') as 'admin' | 'client',
+        role: 'client',
         deviceId: cleanDev,
         isVip: true,
         expiresAt: result.user.expiresAt,
@@ -5611,23 +5463,6 @@ app.post('/api/admin/users/toggle-status', async (req, res) => {
   return res.json({ success: ok, message: ok ? 'Estado actualizado' : 'Error al cambiar estado' });
 });
 
-app.post('/api/admin/users/upsert', async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-
-  const { pin, user } = req.body || {};
-  const cfg = getAdminConfig();
-  const cred = extractAdminCredential(req, pin);
-
-  if (!isValidAdminPin(cred, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: 'No autorizado' });
-  }
-  clearAuthFailures(req);
-
-  const ok = await adminUpsertAppUser(user);
-  return res.json({ success: ok, message: ok ? 'Usuario guardado' : 'Error al guardar usuario' });
-});
-
 app.post('/api/admin/users/delete', async (req, res) => {
   if (checkAuthLockout(req, res)) return;
 
@@ -5707,911 +5542,13 @@ app.get('/api/cron/cleanup-inactive-users', async (req, res) => {
 // ============================================================================
 // REPORTE MENSUAL ULTRA-COMPACTO DE EFECTIVIDAD DE PARLAYS (AUTO-RESET MENSUAL)
 // ============================================================================
-const ADMIN_MONTHLY_PARLAYS_CACHE_KEY = '__admin_monthly_parlays_v2__';
-
-interface CompactParlayLegAudit {
-  m: string; // matchTitle
-  p: string; // pick label
-  h: boolean; // hit
-}
-
-interface CompactParlayAuditRecord {
-  id: string;
-  d: string; // YYYY-MM-DD
-  t: string; // title
-  l: 2 | 3; // legs count (2 or 3)
-  o: number; // combinedEstimatedOdd
-  f: number; // combinedFairMinOdd
-  s: 'HIT' | 'MISS';
-  legs: CompactParlayLegAudit[];
-}
-
-interface MonthlyParlayEffectivenessLedger {
-  monthKey: string; // YYYY-MM
-  updatedAt: number;
-  records: CompactParlayAuditRecord[];
-}
-
-function getColombiaCurrentMonthKey(): string {
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Bogota',
-      year: 'numeric',
-      month: '2-digit'
-    }).formatToParts(new Date());
-    const y = parts.find((p) => p.type === 'year')?.value || '2026';
-    const m = parts.find((p) => p.type === 'month')?.value || '01';
-    return `${y}-${m}`;
-  } catch {
-    return new Date().toISOString().slice(0, 7);
-  }
-}
-
-async function loadAndPruneMonthlyParlayLedger(): Promise<MonthlyParlayEffectivenessLedger> {
-  const currentMonth = getColombiaCurrentMonthKey();
-  const now = Date.now();
-  let ledger: MonthlyParlayEffectivenessLedger = {
-    monthKey: currentMonth,
-    updatedAt: now,
-    records: []
-  };
-
-  const cached = getCacheItem<MonthlyParlayEffectivenessLedger>(ADMIN_MONTHLY_PARLAYS_CACHE_KEY);
-  if (cached && cached.data && typeof cached.data === 'object') {
-    ledger = cached.data;
-  } else if (isSupabaseConfigured()) {
-    const remote = await getSupabaseKvCache<MonthlyParlayEffectivenessLedger>(ADMIN_MONTHLY_PARLAYS_CACHE_KEY);
-    if (remote && remote.data && typeof remote.data === 'object') {
-      ledger = remote.data;
-    }
-  }
-
-  // Auto-borrado mensual (igual que Eficiencia +EV): si cambió el mes, purgar registros del mes anterior
-  if (ledger.monthKey !== currentMonth || !Array.isArray(ledger.records)) {
-    ledger = {
-      monthKey: currentMonth,
-      updatedAt: now,
-      records: []
-    };
-    setCacheItem(ADMIN_MONTHLY_PARLAYS_CACHE_KEY, ledger);
-    if (isSupabaseConfigured()) {
-      setSupabaseKvCache(ADMIN_MONTHLY_PARLAYS_CACHE_KEY, ledger).catch(() => {});
-    }
-  } else {
-    // Filtrar solo registros válidos del mes en curso y limitar a 120 máx (~14 KB en BD)
-    const cleanRecords = ledger.records
-      .filter((r) => r && typeof r === 'object' && r.id && String(r.d || '').startsWith(currentMonth))
-      .slice(0, 120);
-    if (cleanRecords.length !== ledger.records.length) {
-      ledger.records = cleanRecords;
-      ledger.updatedAt = now;
-      setCacheItem(ADMIN_MONTHLY_PARLAYS_CACHE_KEY, ledger);
-    } else if (!cached) {
-      setCacheItem(ADMIN_MONTHLY_PARLAYS_CACHE_KEY, ledger);
-    }
-  }
-
-  return ledger;
-}
-
-app.get('/api/admin/parlays-beta', async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const pin = extractAdminCredential(req);
-  const cfg = getAdminConfig();
-  if (!isValidAdminPin(pin, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: 'No autorizado' });
-  }
-  clearAuthFailures(req);
-
-  try {
-    const ledger = await loadAndPruneMonthlyParlayLedger();
-    return res.json({ success: true, ledger });
-  } catch {
-    return res.status(500).json({ success: false, error: 'Error al consultar efectividad mensual de parlays' });
-  }
-});
-
-app.post('/api/admin/parlays-beta', async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const { pin, records, resetMonth } = req.body || {};
-  const cfg = getAdminConfig();
-  const cred = extractAdminCredential(req, pin);
-  if (!isValidAdminPin(cred, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: 'No autorizado' });
-  }
-  clearAuthFailures(req);
-
-  try {
-    const currentMonth = getColombiaCurrentMonthKey();
-    const now = Date.now();
-    let ledger = await loadAndPruneMonthlyParlayLedger();
-
-    if (resetMonth === true) {
-      ledger = {
-        monthKey: currentMonth,
-        updatedAt: now,
-        records: []
-      };
-    } else if (Array.isArray(records) && records.length > 0) {
-      const map = new Map<string, CompactParlayAuditRecord>();
-      for (const existing of ledger.records) {
-        if (existing && existing.id) map.set(existing.id, existing);
-      }
-      for (const incoming of records) {
-        if (!incoming || typeof incoming !== 'object' || !incoming.id) continue;
-        const cleanDate = sanitizeText(String(incoming.d || ''), 10);
-        if (!cleanDate.startsWith(currentMonth)) continue;
-        const compactRec: CompactParlayAuditRecord = {
-          id: sanitizeText(String(incoming.id), 90),
-          d: cleanDate,
-          t: sanitizeText(String(incoming.t || 'Parlay G METRICS'), 55),
-          l: Number(incoming.l) === 3 ? 3 : 2,
-          o: Number(Number(incoming.o || 1.6).toFixed(2)),
-          f: Number(Number(incoming.f || 1.5).toFixed(2)),
-          s: incoming.s === 'HIT' ? 'HIT' : 'MISS',
-          legs: Array.isArray(incoming.legs)
-            ? incoming.legs.slice(0, 3).map((leg: any) => ({
-                m: sanitizeText(String(leg?.m || ''), 45),
-                p: sanitizeText(String(leg?.p || ''), 45),
-                h: Boolean(leg?.h)
-              }))
-            : []
-        };
-        map.set(compactRec.id, compactRec);
-      }
-      ledger = {
-        monthKey: currentMonth,
-        updatedAt: now,
-        records: Array.from(map.values())
-          .sort((a, b) => b.d.localeCompare(a.d))
-          .slice(0, 120)
-      };
-    }
-
-    setCacheItem(ADMIN_MONTHLY_PARLAYS_CACHE_KEY, ledger);
-    if (isSupabaseConfigured()) {
-      await setSupabaseKvCache(ADMIN_MONTHLY_PARLAYS_CACHE_KEY, ledger);
-    }
-
-    return res.json({ success: true, ledger });
-  } catch {
-    return res.status(500).json({ success: false, error: 'Error al actualizar efectividad mensual de parlays' });
-  }
-});
-
 // ============================================================================
 // SISTEMA DE PARLAYS INTELIGENTES G METRICS (TRACKING, EVALUACIÓN & MÉTRICAS)
 // ============================================================================
 
-const SMART_PARLAYS_STORAGE_KEY = '__gmetrics_smart_parlays_v3__';
-
-interface SmartParlaysStore {
-  updatedAt: number;
-  slips: SmartParlaySlip[];
-}
-
-let smartParlaysLastRemoteSync = 0;
-
-async function loadSmartParlaysStore(forceRemote = false): Promise<SmartParlaysStore> {
-  let loadedStore: SmartParlaysStore | null = null;
-  const cached = getCacheItem<SmartParlaysStore>(SMART_PARLAYS_STORAGE_KEY);
-  if (cached && cached.data && Array.isArray(cached.data.slips)) {
-    loadedStore = cached.data;
-  }
-
-  // Sincronización con Supabase (máx. 1 lectura / 30s por instancia, o forzada al generar) para evitar
-  // que una instancia serverless con memoria vieja sirva boletos obsoletos.
-  const needsRemote =
-    isSupabaseConfigured() && (!loadedStore || forceRemote || Date.now() - smartParlaysLastRemoteSync > 30000);
-  if (needsRemote) {
-    try {
-      const remote = await getSupabaseKvCache<SmartParlaysStore>(SMART_PARLAYS_STORAGE_KEY);
-      smartParlaysLastRemoteSync = Date.now();
-      if (remote && remote.data && Array.isArray(remote.data.slips)) {
-        if (!loadedStore || Number(remote.data.updatedAt || 0) >= Number(loadedStore.updatedAt || 0)) {
-          loadedStore = remote.data;
-        }
-      }
-    } catch {
-      // fallback to memory
-    }
-  }
-
-  if (loadedStore) {
-    // FILTRADO ESTRICTO ANTI-MOCK: Remover boletos semillas hardcodeados (conservar pendientes de versiones previas)
-    const cleanSlips = loadedStore.slips.filter(
-      (s) =>
-        s &&
-        s.id &&
-        !s.id.includes('seed') &&
-        !s.id.includes('_seed_') &&
-        !s.legs?.some((l: any) => String(l.fixtureId || '').startsWith('seed_'))
-    );
-    if (cleanSlips.length !== loadedStore.slips.length) {
-      loadedStore.slips = cleanSlips;
-      loadedStore.updatedAt = Date.now();
-      setCacheItem(SMART_PARLAYS_STORAGE_KEY, loadedStore);
-      if (isSupabaseConfigured()) {
-        setSupabaseKvCache(SMART_PARLAYS_STORAGE_KEY, loadedStore).catch(() => {});
-      }
-    } else {
-      setCacheItem(SMART_PARLAYS_STORAGE_KEY, loadedStore);
-    }
-    return loadedStore;
-  }
-
-  // Base inicial LIMPIA con 0 datos falsos o pre-cargados
-  const initialStore: SmartParlaysStore = {
-    updatedAt: Date.now(),
-    slips: []
-  };
-
-  setCacheItem(SMART_PARLAYS_STORAGE_KEY, initialStore);
-  if (isSupabaseConfigured()) {
-    setSupabaseKvCache(SMART_PARLAYS_STORAGE_KEY, initialStore).catch(() => {});
-  }
-  return initialStore;
-}
-
-async function saveSmartParlaysStore(store: SmartParlaysStore): Promise<void> {
-  store.updatedAt = Date.now();
-  setCacheItem(SMART_PARLAYS_STORAGE_KEY, store);
-  if (isSupabaseConfigured()) {
-    try {
-      await setSupabaseKvCache(SMART_PARLAYS_STORAGE_KEY, store);
-    } catch {
-      // non-fatal
-    }
-  }
-}
-
-function normalizeSoccerItemToFinished(f: any): NormalizedFinishedMatch | null {
-  if (!f) return null;
-  const id = String(f?.espnEventId || f?.fixture?.id || '');
-  if (!id) return null;
-  const hName = String(f?.teams?.home?.name || '');
-  const aName = String(f?.teams?.away?.name || '');
-  if (!hName || !aName) return null;
-
-  const hGoals = Number(f?.goals?.home ?? f?.currentScore?.home ?? 0);
-  const aGoals = Number(f?.goals?.away ?? f?.currentScore?.away ?? 0);
-  const hs = f?.liveStats?.home;
-  const as = f?.liveStats?.away;
-  const totalCorners = hs && as ? Number(hs.corners || 0) + Number(as.corners || 0) : null;
-  const totalYellows = hs && as ? Number(hs.yellowCards || 0) + Number(as.yellowCards || 0) : null;
-  const totalReds = hs && as ? Number(hs.redCards || 0) + Number(as.redCards || 0) : null;
-  const totalShots = hs && as ? Number(hs.shots || 0) + Number(as.shots || 0) : 0;
-  const hasStatsTelemetry = Boolean(
-    hs && as && (totalCorners! > 0 || (totalYellows || 0) + (totalReds || 0) > 0 || totalShots > 0)
-  );
-
-  const events = Array.isArray(f?.liveEvents) ? f.liveEvents : Array.isArray(f?.events) ? f.events : [];
-  const goalEvents = events.filter((e: any) => e?.type === 'GOAL');
-  const totGoals = hGoals + aGoals;
-  let firstHalfGoals: number | null = null;
-  let secondHalfGoals: number | null = null;
-  let hasEventsTelemetry = false;
-  if (totGoals === 0) {
-    firstHalfGoals = 0;
-    secondHalfGoals = 0;
-    hasEventsTelemetry = true;
-  } else if (goalEvents.length > 0) {
-    firstHalfGoals = goalEvents.filter((e: any) => Number(e.minute || 0) <= 45).length;
-    secondHalfGoals = goalEvents.filter((e: any) => Number(e.minute || 0) > 45).length;
-    hasEventsTelemetry = true;
-  }
-
-  const rawTs = f?.fixture?.timestamp ? Number(f.fixture.timestamp) * 1000 : Date.parse(String(f?.fixture?.date || ''));
-  const finishedAtMs = isFinite(rawTs) && rawTs > 0 ? rawTs + 115 * 60_000 : undefined;
-  const dateStr = f?.fixture?.date ? String(f.fixture.date).slice(0, 10) : undefined;
-
-  return {
-    id,
-    espnEventId: String(f?.espnEventId || id),
-    sport: 'SOCCER',
-    homeName: hName,
-    awayName: aName,
-    homeScore: hGoals,
-    awayScore: aGoals,
-    corners: totalCorners,
-    yellowCards: totalYellows,
-    redCards: totalReds,
-    hasStatsTelemetry,
-    firstHalfGoals,
-    secondHalfGoals,
-    hasEventsTelemetry,
-    finishedAtMs,
-    dateStr
-  };
-}
-
-function normalizeBasketballEventToFinished(bev: any): NormalizedFinishedMatch | null {
-  if (!bev) return null;
-  const state = String(bev?.status?.type?.state || '').toLowerCase();
-  const desc = String(bev?.status?.type?.description || '').toLowerCase();
-  if (state !== 'post' && bev?.status?.type?.completed !== true && !desc.includes('final')) {
-    return null;
-  }
-  const comp = bev?.competitions?.[0];
-  const competitors = Array.isArray(comp?.competitors) ? comp.competitors : [];
-  const homeComp = competitors.find((c: any) => c.homeAway === 'home') || competitors[0];
-  const awayComp = competitors.find((c: any) => c.homeAway === 'away') || competitors[1];
-  const homeName = String(homeComp?.team?.displayName || homeComp?.team?.name || '');
-  const awayName = String(awayComp?.team?.displayName || awayComp?.team?.name || '');
-  if (!homeName || !awayName) return null;
-  const hp = parseInt(String(homeComp?.score ?? ''), 10);
-  const ap = parseInt(String(awayComp?.score ?? ''), 10);
-  if (isNaN(hp) || isNaN(ap) || hp + ap < 70) return null;
-
-  const rawTs = Date.parse(String(bev?.date || ''));
-  const finishedAtMs = isFinite(rawTs) && rawTs > 0 ? rawTs + 135 * 60_000 : undefined;
-
-  return {
-    id: String(bev.id || ''),
-    espnEventId: String(bev.id || ''),
-    sport: 'NBA',
-    homeName,
-    awayName,
-    homeScore: hp,
-    awayScore: ap,
-    corners: null,
-    yellowCards: null,
-    redCards: null,
-    hasStatsTelemetry: false,
-    firstHalfGoals: null,
-    secondHalfGoals: null,
-    hasEventsTelemetry: false,
-    finishedAtMs,
-    dateStr: bev?._auditDateStr || (bev?.date ? String(bev.date).slice(0, 10) : undefined)
-  };
-}
-
-async function fetchFinishedMatchesForDates(
-  dates: string[],
-  includeExtraBasketball: boolean,
-  pendingTelemetryTargets: Array<{ fixtureId?: string; espnEventId?: string; matchName: string }>
-): Promise<NormalizedFinishedMatch[]> {
-  const uniqueDates = Array.from(new Set(dates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))).slice(0, 6);
-  if (uniqueDates.length === 0) return [];
-
-  const pool: NormalizedFinishedMatch[] = [];
-  const soccerNeedEnrich: Array<{ item: any; norm: NormalizedFinishedMatch }> = [];
-  const SETTLE_TTL = 10 * 60 * 1000;
-
-  for (const dStr of uniqueDates) {
-    const espnDate = dStr.replace(/-/g, '');
-
-    // 1. Fútbol (reutiliza caché por fecha, costo $0)
-    const sCacheKey = `settlement_soccer_v1_${espnDate}`;
-    let sEventsRaw = getCacheItem<any[]>(sCacheKey);
-    if (!sEventsRaw || Date.now() - sEventsRaw.timestamp > SETTLE_TTL) {
-      try {
-        const fetched = await runSingleFlight(sCacheKey, async () => {
-          const sbRes = await fetchWithStrictTimeout(
-            `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${espnDate}&limit=300`,
-            { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FutbolStatsPro/3.0' }, timeoutMs: 5000 }
-          );
-          if (!sbRes.ok) return [];
-          const sbData = await sbRes.json();
-          const evs = Array.isArray(sbData?.events) ? sbData.events : [];
-          const out: any[] = [];
-          for (const ev of evs) {
-            const st = String(ev?.status?.type?.state || '').toLowerCase();
-            if (wasNotPlayed(ev) || (st !== 'post' && ev?.status?.type?.completed !== true)) continue;
-            const comp = ev?.competitions?.[0];
-            if (!comp) continue;
-            const competitors = Array.isArray(comp.competitors) ? comp.competitors : [];
-            const homeComp = competitors.find((c: any) => c.homeAway === 'home') || competitors[0];
-            const awayComp = competitors.find((c: any) => c.homeAway === 'away') || competitors[1];
-            if (!homeComp || !awayComp) continue;
-            const hName = String(homeComp?.team?.displayName || homeComp?.team?.name || 'Local');
-            const aName = String(awayComp?.team?.displayName || awayComp?.team?.name || 'Visitante');
-            const tel = extractEspnScoreboardTelemetry(ev, comp, homeComp, awayComp, hName, aName, 90, true);
-            out.push({
-              espnEventId: String(ev.id || ''),
-              liveStats: tel.liveStats,
-              liveEvents: tel.liveEvents,
-              fixture: { id: parseInt(String(ev.id || '0'), 10) || 0, date: ev.date, timestamp: Math.floor(new Date(ev.date).getTime() / 1000) },
-              teams: { home: { name: hName }, away: { name: aName } },
-              goals: { home: parseInt(String(homeComp?.score || '0'), 10) || 0, away: parseInt(String(awayComp?.score || '0'), 10) || 0 }
-            });
-          }
-          return out;
-        });
-        if (fetched.length > 0) setCacheItem(sCacheKey, fetched);
-        sEventsRaw = { timestamp: Date.now(), data: fetched };
-      } catch {
-        sEventsRaw = { timestamp: Date.now(), data: [] };
-      }
-    }
-
-    for (const rawItem of sEventsRaw.data || []) {
-      const norm = normalizeSoccerItemToFinished(rawItem);
-      if (norm) {
-        pool.push(norm);
-        if ((!norm.hasStatsTelemetry || !norm.hasEventsTelemetry) && pendingTelemetryTargets.length > 0) {
-          const hitTarget = findMatchingFinishedMatch(
-            { fixtureId: norm.id, espnEventId: norm.espnEventId, matchName: `${norm.homeName} vs ${norm.awayName}`, sport: 'SOCCER' },
-            [norm]
-          );
-          if (hitTarget && pendingTelemetryTargets.some((t) => findMatchingFinishedMatch({ ...t, sport: 'SOCCER' }, [norm]))) {
-            soccerNeedEnrich.push({ item: rawItem, norm });
-          }
-        }
-      }
-    }
-
-    // 2. Baloncesto (NBA siempre + NCAA/WNBA/FIBA solo si hay pendientes de esas ligas)
-    const bCacheKey = `settlement_bball_v1_${espnDate}_${includeExtraBasketball ? 'all' : 'nba'}`;
-    let bEventsRaw = getCacheItem<any[]>(bCacheKey);
-    if (!bEventsRaw || Date.now() - bEventsRaw.timestamp > SETTLE_TTL) {
-      const urls = [
-        `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${espnDate}`,
-        ...(includeExtraBasketball
-          ? [
-              `https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard?dates=${espnDate}&limit=60`,
-              `https://site.api.espn.com/apis/site/v2/sports/basketball/womens-college-basketball/scoreboard?dates=${espnDate}&limit=60`,
-              `https://site.api.espn.com/apis/site/v2/sports/basketball/wnba/scoreboard?dates=${espnDate}`,
-              `https://site.api.espn.com/apis/site/v2/sports/basketball/fiba/scoreboard?dates=${espnDate}`
-            ]
-          : [])
-      ];
-      try {
-        const fetchedB = await runSingleFlight(bCacheKey, async () => {
-          const collected: any[] = [];
-          const resps = await Promise.allSettled(
-            urls.map((u) =>
-              fetchWithStrictTimeout(u, {
-                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) BasketStats/2.0' },
-                timeoutMs: 4500
-              }).then((r) => (r.ok ? r.json() : null))
-            )
-          );
-          for (const r of resps) {
-            if (r.status === 'fulfilled' && Array.isArray(r.value?.events)) {
-              for (const ev of r.value.events) {
-                ev._auditDateStr = dStr;
-                collected.push(ev);
-              }
-            }
-          }
-          return collected;
-        });
-        if (fetchedB.length > 0) setCacheItem(bCacheKey, fetchedB);
-        bEventsRaw = { timestamp: Date.now(), data: fetchedB };
-      } catch {
-        bEventsRaw = { timestamp: Date.now(), data: [] };
-      }
-    }
-
-    for (const bev of bEventsRaw.data || []) {
-      const norm = normalizeBasketballEventToFinished(bev);
-      if (norm) pool.push(norm);
-    }
-  }
-
-  // Enriquecer únicamente los partidos con pendientes de córners/tarjetas/mitades (máx 15 por ejecución)
-  if (soccerNeedEnrich.length > 0) {
-    await Promise.allSettled(
-      soccerNeedEnrich.slice(0, 15).map(async ({ item }) => {
-        try {
-          const enriched = await fetchEspnMatchSummaryTelemetry(
-            item.espnEventId,
-            item.teams.home.name,
-            item.teams.away.name,
-            90,
-            true,
-            { liveStats: item.liveStats, liveEvents: item.liveEvents || [] }
-          );
-          if (enriched?.liveStats) {
-            item.liveStats = enriched.liveStats;
-            item.liveEvents = enriched.liveEvents;
-            const refreshed = normalizeSoccerItemToFinished(item);
-            if (refreshed) {
-              const idx = pool.findIndex((p) => p.sport === 'SOCCER' && p.espnEventId === refreshed.espnEventId);
-              if (idx >= 0) pool[idx] = refreshed;
-            }
-          }
-        } catch {
-          // ignore
-        }
-      })
-    );
-  }
-
-  return pool;
-}
-
-let lastParlaySinglesSettleAt = 0;
-let lastParlaySinglesPurgeAt = 0;
-
-async function auditPendingParlaysAndSingles(
-  extraFixtures: any[] = [],
-  extraNBAEvents: any[] = [],
-  forceCheck = false
-): Promise<void> {
-  if (!isSupabaseConfigured()) return;
-  const now = Date.now();
-  const isFullScan = extraFixtures.length === 0 && extraNBAEvents.length === 0;
-  const cooldown = forceCheck ? 45_000 : 3 * 60_000;
-  if (isFullScan && now - lastParlaySinglesSettleAt < cooldown) {
-    return;
-  }
-  if (isFullScan) {
-    lastParlaySinglesSettleAt = now;
-  }
-
-  try {
-    const [{ slips }, { singles }] = await Promise.all([loadParlayHistory(35), loadSinglesHistory(35)]);
-    const recentLegCutoff = getColombiaDateStr(-7);
-    const pendingSlips = slips.filter(
-      (s) =>
-        s.status === 'PENDING' ||
-        (s.date >= recentLegCutoff && (s.legs || []).some((l) => !l.legStatus || l.legStatus === 'PENDING'))
-    );
-    const pendingSingles = singles.filter((s) => !s.status || s.status === 'PENDING');
-
-    if (pendingSlips.length === 0 && pendingSingles.length === 0) {
-      if (now - lastParlaySinglesPurgeAt > 3600_000) {
-        lastParlaySinglesPurgeAt = now;
-        purgeOldParlaysAndSingles(35).catch(() => {});
-      }
-      return;
-    }
-
-    const pool: NormalizedFinishedMatch[] = [];
-    for (const f of extraFixtures || []) {
-      const n = normalizeSoccerItemToFinished(f);
-      if (n) pool.push(n);
-    }
-    for (const bev of extraNBAEvents || []) {
-      const n = normalizeBasketballEventToFinished(bev);
-      if (n) pool.push(n);
-    }
-
-    const neededDates = new Set<string>();
-    const pendingTelemetryTargets: Array<{ fixtureId?: string; espnEventId?: string; matchName: string }> = [];
-    let includeExtraBasketball = false;
-
-    const addDateWithNextDay = (dStr?: string) => {
-      if (!dStr) return;
-      neededDates.add(dStr);
-      const ms = Date.parse(`${dStr}T12:00:00Z`);
-      if (Number.isFinite(ms)) {
-        neededDates.add(new Date(ms + 86_400_000).toISOString().slice(0, 10));
-      }
-    };
-
-    for (const s of pendingSlips) {
-      if (s.date) neededDates.add(s.date);
-      for (const l of s.legs || []) {
-        const cat = String(l.category || '');
-        if (cat === 'TOTAL_CORNERS_MATCH' || cat === 'TOTAL_CARDS' || cat === 'HALF_WITH_MOST_GOALS') {
-          pendingTelemetryTargets.push({ fixtureId: l.fixtureId, espnEventId: l.espnEventId, matchName: l.matchName });
-        }
-        const isBball = l.sport === 'NBA' || String(l.fixtureId || '').startsWith('nba-espn-') || cat.startsWith('NBA_');
-        if (isBball) {
-          addDateWithNextDay(s.date);
-          if ((l.leagueName || '').trim().toLowerCase() !== 'nba') {
-            includeExtraBasketball = true;
-          }
-        }
-      }
-    }
-    for (const sg of pendingSingles) {
-      if (sg.matchDate) neededDates.add(sg.matchDate);
-      if (sg.marketKey?.startsWith('CORNERS_')) {
-        pendingTelemetryTargets.push({ fixtureId: sg.fixtureId, espnEventId: sg.espnEventId, matchName: sg.matchTitle });
-      }
-      if (sg.sport === 'NBA') {
-        addDateWithNextDay(sg.matchDate);
-        if ((sg.leagueName || '').trim().toLowerCase() !== 'nba') {
-          includeExtraBasketball = true;
-        }
-      }
-    }
-
-    if (extraFixtures.length === 0 && extraNBAEvents.length === 0) {
-      const fetchedPool = await fetchFinishedMatchesForDates(
-        Array.from(neededDates).sort((a, b) => b.localeCompare(a)),
-        includeExtraBasketball,
-        pendingTelemetryTargets
-      );
-      pool.push(...fetchedPool);
-    }
-
-    if (pool.length > 0) {
-      const modifiedSlips: SmartParlaySlip[] = [];
-      for (const slip of pendingSlips) {
-        const { slip: updated, changed } = recomputeParlaySlipSettlement(slip, pool, now);
-        if (changed) modifiedSlips.push(updated);
-      }
-      if (modifiedSlips.length > 0) {
-        await upsertParlayHistory(modifiedSlips);
-      }
-
-      const singleUpdates: Array<{ id: string; status: 'WON' | 'LOST' | 'VOID'; actualResult: string; settledAt: number }> = [];
-      for (const sg of pendingSingles) {
-        const matched = findMatchingFinishedMatch(
-          {
-            fixtureId: sg.fixtureId,
-            espnEventId: sg.espnEventId,
-            matchName: sg.matchTitle,
-            homeTeamName: sg.homeTeamName,
-            awayTeamName: sg.awayTeamName,
-            sport: sg.sport
-          },
-          pool
-        );
-        if (!matched) continue;
-        const res = evaluatePickAgainstFinishedMatch(
-          {
-            marketKey: sg.marketKey,
-            label: sg.selectionLabel,
-            sport: sg.sport,
-            matchDate: sg.matchDate,
-            homeTeamName: sg.homeTeamName,
-            awayTeamName: sg.awayTeamName
-          },
-          matched,
-          now
-        );
-        if (res.status !== 'PENDING') {
-          singleUpdates.push({ id: sg.id, status: res.status, actualResult: res.actualResult, settledAt: now });
-        }
-      }
-      if (singleUpdates.length > 0) {
-        await updateSinglesSettlement(singleUpdates);
-      }
-    }
-
-    if (now - lastParlaySinglesPurgeAt > 3600_000) {
-      lastParlaySinglesPurgeAt = now;
-      purgeOldParlaysAndSingles(35).catch(() => {});
-    }
-  } catch (err) {
-    console.warn('[Settlement] Error auditando parlays/sencillas:', err);
-  }
-}
-
-// Endpoint GET /api/parlays/metrics (SOLO ADMINISTRADOR - FASE BETA)
-app.get('/api/parlays/metrics', dataRateLimitMiddleware, async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const pin = extractAdminCredential(req);
-  const cfg = getAdminConfig();
-  if (!isValidAdminPin(pin, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: 'No autorizado. Módulo Beta exclusivo para Administrador.' });
-  }
-  clearAuthFailures(req);
-  try {
-    const forceRefresh = req.query.refresh === 'true';
-    await auditPendingParlaysAndSingles([], [], forceRefresh);
-    const { slips, storageMode } = await loadParlayHistory(35);
-    const stats = computeParlayEfficiencyStats(slips);
-
-    return res.json({
-      success: true,
-      storageMode,
-      metrics: {
-        totalGenerated: stats.overall.total,
-        totalWon: stats.overall.won,
-        totalLost: stats.overall.lost,
-        totalPending: stats.overall.pending,
-        totalVoid: stats.overall.voidCount,
-        winRate: stats.overall.winRate,
-        avgOdds: stats.overall.avgOdds,
-        netYieldUnits: stats.overall.netYieldUnits,
-        yieldPercent: stats.overall.yieldPercent,
-        legWinRate: stats.overall.legWinRate,
-        legTotal: stats.overall.legTotal,
-        legWon: stats.overall.legWon,
-        legLost: stats.overall.legLost,
-        legVoid: stats.overall.legVoid
-      },
-      weeklyStats: stats.byWeek,
-      monthlyStats: stats.byMonth,
-      profileStats: stats.byProfile,
-      legMarketStats: stats.byLegMarket,
-      slips
-    });
-  } catch (err: unknown) {
-    return res.status(500).json({
-      success: false,
-      error: 'Error al consultar métricas de parlays inteligentes',
-      details: err instanceof Error ? err.message : String(err)
-    });
-  }
-});
-
-// Endpoint POST /api/parlays/generate-day (SOLO ADMINISTRADOR - Generación Real Certificada)
-app.post('/api/parlays/generate-day', async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const pin = extractAdminCredential(req);
-  const cfg = getAdminConfig();
-  if (!isValidAdminPin(pin, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: 'No autorizado. Módulo Beta exclusivo para Administrador.' });
-  }
-  clearAuthFailures(req);
-
-  try {
-    const todayStr = getColombiaDateStr(0);
-    const { fixtures: incomingFixtures, nbaFixtures: incomingNBAFixtures, force = true } = req.body || {};
-
-    let candidateFixtures: any[] = [];
-    if (Array.isArray(incomingFixtures) && incomingFixtures.length > 0) {
-      candidateFixtures = incomingFixtures;
-    } else {
-      const sharedUpcoming =
-        getCacheItem<any[]>(`upcoming_v13_${todayStr}`) ||
-        getCacheItem<any[]>(`upcoming_v10_${todayStr}`) ||
-        getCacheItem<any[]>(`upcoming_v9_${todayStr}`);
-      candidateFixtures = (sharedUpcoming?.data || []).map((r: any) =>
-        r && r.homeTeam ? r : mapApiSportsFixture(r, todayStr)
-      );
-    }
-
-    let candidateNBAFixtures: any[] = [];
-    if (Array.isArray(incomingNBAFixtures) && incomingNBAFixtures.length > 0) {
-      candidateNBAFixtures = incomingNBAFixtures;
-    }
-
-    if (candidateFixtures.length + candidateNBAFixtures.length < 2) {
-      return res.status(400).json({
-        success: false,
-        error: 'Se requieren al menos 2 partidos activos con datos analíticos para generar parlays reales.'
-      });
-    }
-
-    let generated = generateSmartParlays(candidateFixtures, todayStr, candidateNBAFixtures, force ? 1 : 0);
-
-    {
-      const seenPicks = new Set<string>();
-      generated = generated.filter((slip) => {
-        const hasDup = slip.legs.some((l) => {
-          const sig = getCanonicalPickSignature(l.matchName, l.label);
-          if (seenPicks.has(sig)) return true;
-          seenPicks.add(sig);
-          return false;
-        });
-        return !hasDup;
-      });
-    }
-    if (generated.length === 0) {
-      return res.status(422).json({
-        success: false,
-        error: 'No se encontraron combinaciones que cumplan los filtros cuantitativos de cuota y +EV para los partidos de hoy.'
-      });
-    }
-
-    const now = Date.now();
-    const weekKey = getIsoWeekKey(todayStr);
-    generated = generated.map((s) => ({
-      ...s,
-      weekKey: s.weekKey || weekKey,
-      effectiveOdds: s.effectiveOdds ?? s.totalOdds,
-      createdAt: s.createdAt || now
-    }));
-
-    // Solo se muestran: no se guardan, porque sus cuotas las calcula la app y no son de una casa
-    const stats = computeParlayEfficiencyStats(generated);
-
-    return res.json({
-      success: true,
-      message: `Se generaron exitosamente ${generated.length} parlays para la jornada de hoy (${todayStr}) · motor ${PARLAY_ENGINE_VERSION}.`,
-      generatedCount: generated.length,
-      slips: generated,
-      weeklyStats: stats.byWeek,
-      monthlyStats: stats.byMonth,
-      profileStats: stats.byProfile,
-      legMarketStats: stats.byLegMarket
-    });
-  } catch {
-    return res.status(500).json({
-      success: false,
-      error: 'Error al generar parlays del día'
-    });
-  }
-});
-
-// Endpoint POST /api/parlays/purge-seeds (SOLO ADMINISTRADOR - Purgar Semillas / Datos Mock)
-app.post('/api/parlays/purge-seeds', async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const pin = extractAdminCredential(req);
-  const cfg = getAdminConfig();
-  if (!isValidAdminPin(pin, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: 'No autorizado.' });
-  }
-  clearAuthFailures(req);
-
-  try {
-    const store = await loadSmartParlaysStore();
-    const beforeCount = store.slips.length;
-    store.slips = store.slips.filter(
-      (s) =>
-        s &&
-        s.id &&
-        !s.id.includes('seed') &&
-        !s.id.includes('_seed_') &&
-        !s.legs?.some((l: any) => String(l.fixtureId || '').startsWith('seed_'))
-    );
-    const purgedCount = beforeCount - store.slips.length;
-    await saveSmartParlaysStore(store);
-
-    return res.json({
-      success: true,
-      purgedCount,
-      remainingCount: store.slips.length,
-      message: `Se purgaron ${purgedCount} boletos semilla residuales exitosamente.`
-    });
-  } catch {
-    return res.status(500).json({
-      success: false,
-      error: 'Error al purgar boletos semilla'
-    });
-  }
-});
-
 // ============================================================================
 // APUESTAS SENCILLAS: MÉTRICAS & PURGA
 // ============================================================================
-app.get('/api/admin/singles/metrics', dataRateLimitMiddleware, async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const pin = extractAdminCredential(req);
-  const cfg = getAdminConfig();
-  if (!isValidAdminPin(pin, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: 'No autorizado.' });
-  }
-  clearAuthFailures(req);
-
-  try {
-    const forceRefresh = req.query.refresh === 'true';
-    await auditPendingParlaysAndSingles([], [], forceRefresh);
-    const { singles, storageMode } = await loadSinglesHistory(35);
-    const stats = computeSinglesEfficiencyStats(singles);
-
-    return res.json({
-      success: true,
-      storageMode,
-      singles,
-      metrics: stats.overall,
-      weeklyStats: stats.byWeek,
-      monthlyStats: stats.byMonth,
-      byType: stats.byType,
-      bySport: stats.bySport,
-      byMarket: stats.byMarket
-    });
-  } catch {
-    return res.status(500).json({ success: false, error: 'Error al consultar métricas de apuestas sencillas' });
-  }
-});
-
-app.post('/api/admin/parlays-singles/purge', async (req, res) => {
-  if (checkAuthLockout(req, res)) return;
-  const pin = extractAdminCredential(req);
-  const cfg = getAdminConfig();
-  if (!isValidAdminPin(pin, cfg)) {
-    await recordAuthFailure(req);
-    return res.status(403).json({ success: false, error: 'No autorizado.' });
-  }
-  clearAuthFailures(req);
-
-  try {
-    const rawDays = req.body?.maxDays;
-    const maxDays = rawDays === 0 ? 0 : Math.max(0, parseInt(String(rawDays ?? '30'), 10) || 30);
-    const result = await purgeOldParlaysAndSingles(maxDays);
-    return res.json({ success: true, ...result });
-  } catch {
-    return res.status(500).json({ success: false, error: 'Error al purgar historial de parlays y sencillas' });
-  }
-});
-
-
 // ============================================================================
 // BUZÓN PRIVADO DE FEEDBACK Y CALIFICACIONES DE USUARIOS (SOLO ADMIN · $0 COSTO)
 // ============================================================================

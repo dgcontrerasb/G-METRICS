@@ -1,7 +1,7 @@
 import { parseMarketLine } from './math/pickPricing';
-import { NBAMatchFixture, NBATeamInfo, NBAPlayerProp } from '../types';
-import { getColombiaDateString, getUserTimeZone } from './apiService';
-import { findNBARosterForTeam } from './nbaRostersData';
+import { NBAMatchFixture, NBATeamInfo } from '../types';
+import { fetchWithRetry, getColombiaDateString, getUserTimeZone } from './apiService';
+import type { BasketballCenter } from './basketballCenter';
 
 export function americanToDecimal(americanStr?: string | number): number | undefined {
   if (americanStr === undefined || americanStr === null || americanStr === '') return undefined;
@@ -31,7 +31,7 @@ function parseWinLossSummary(summary?: string): { wins?: number; losses?: number
   return { wins: w, losses: l };
 }
 
-// Database of elite NBA franchises with accurate tactical metrics, pace and rosters
+// Database of elite NBA franchises with accurate tactical metrics and pace
 export const NBA_TEAMS: Record<string, NBATeamInfo> = {
   celtics: {
     id: 1,
@@ -50,49 +50,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 11.8,
     threePointAttemptRate: 0.472,
     threePointPct: 38.6,
-    restDays: 2,
-    keyPlayers: [
-      {
-        id: 'tatum',
-        name: 'Jayson Tatum',
-        team: 'Boston Celtics',
-        position: 'SF',
-        seasonPpg: 27.4,
-        season3pm: 3.2,
-        seasonApg: 4.9,
-        seasonRpg: 8.3,
-        projectedMinutes: 36,
-        usageRate: 29.8,
-        projectedPoints: 28.1,
-        pointsLine: 27.5,
-        overPointsProb: 56.4,
-        underPointsProb: 43.6,
-        projected3pm: 3.4,
-        threePointersLine: 3.5,
-        over3pmProb: 52.8,
-        under3pmProb: 47.2
-      },
-      {
-        id: 'brown',
-        name: 'Jaylen Brown',
-        team: 'Boston Celtics',
-        position: 'SG',
-        seasonPpg: 23.2,
-        season3pm: 2.3,
-        seasonApg: 3.6,
-        seasonRpg: 5.5,
-        projectedMinutes: 34,
-        usageRate: 27.1,
-        projectedPoints: 23.8,
-        pointsLine: 23.5,
-        overPointsProb: 54.2,
-        underPointsProb: 45.8,
-        projected3pm: 2.4,
-        threePointersLine: 2.5,
-        over3pmProb: 48.6,
-        under3pmProb: 51.4
-      }
-    ]
+    restDays: 2
   },
   lakers: {
     id: 2,
@@ -111,49 +69,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 2.2,
     threePointAttemptRate: 0.354,
     threePointPct: 36.4,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'lebron',
-        name: 'LeBron James',
-        team: 'Los Angeles Lakers',
-        position: 'SF',
-        seasonPpg: 25.1,
-        season3pm: 2.2,
-        seasonApg: 8.2,
-        seasonRpg: 7.3,
-        projectedMinutes: 35,
-        usageRate: 28.4,
-        projectedPoints: 25.6,
-        pointsLine: 25.5,
-        overPointsProb: 53.8,
-        underPointsProb: 46.2,
-        projected3pm: 2.3,
-        threePointersLine: 2.5,
-        over3pmProb: 46.2,
-        under3pmProb: 53.8
-      },
-      {
-        id: 'ad',
-        name: 'Anthony Davis',
-        team: 'Los Angeles Lakers',
-        position: 'C',
-        seasonPpg: 24.8,
-        season3pm: 0.6,
-        seasonApg: 3.4,
-        seasonRpg: 12.4,
-        projectedMinutes: 36,
-        usageRate: 27.2,
-        projectedPoints: 26.2,
-        pointsLine: 25.5,
-        overPointsProb: 57.1,
-        underPointsProb: 42.9,
-        projected3pm: 0.6,
-        threePointersLine: 0.5,
-        over3pmProb: 45.1,
-        under3pmProb: 54.9
-      }
-    ]
+    restDays: 1
   },
   warriors: {
     id: 3,
@@ -172,29 +88,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 3.2,
     threePointAttemptRate: 0.442,
     threePointPct: 37.9,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'curry',
-        name: 'Stephen Curry',
-        team: 'Golden State Warriors',
-        position: 'PG',
-        seasonPpg: 27.2,
-        season3pm: 4.8,
-        seasonApg: 5.1,
-        seasonRpg: 4.4,
-        projectedMinutes: 34,
-        usageRate: 30.6,
-        projectedPoints: 28.4,
-        pointsLine: 27.5,
-        overPointsProb: 58.6,
-        underPointsProb: 41.4,
-        projected3pm: 4.7,
-        threePointersLine: 4.5,
-        over3pmProb: 55.4,
-        under3pmProb: 44.6
-      }
-    ]
+    restDays: 1
   },
   nuggets: {
     id: 4,
@@ -213,49 +107,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 7.5,
     threePointAttemptRate: 0.362,
     threePointPct: 37.4,
-    restDays: 2,
-    keyPlayers: [
-      {
-        id: 'jokic',
-        name: 'Nikola Jokić',
-        team: 'Denver Nuggets',
-        position: 'C',
-        seasonPpg: 26.3,
-        season3pm: 1.2,
-        seasonApg: 9.2,
-        seasonRpg: 12.2,
-        projectedMinutes: 35,
-        usageRate: 28.9,
-        projectedPoints: 27.1,
-        pointsLine: 26.5,
-        overPointsProb: 56.8,
-        underPointsProb: 43.2,
-        projected3pm: 1.3,
-        threePointersLine: 1.5,
-        over3pmProb: 43.2,
-        under3pmProb: 56.8
-      },
-      {
-        id: 'murray',
-        name: 'Jamal Murray',
-        team: 'Denver Nuggets',
-        position: 'PG',
-        seasonPpg: 21.2,
-        season3pm: 2.5,
-        seasonApg: 6.5,
-        seasonRpg: 4.1,
-        projectedMinutes: 34,
-        usageRate: 25.8,
-        projectedPoints: 21.8,
-        pointsLine: 21.5,
-        overPointsProb: 52.4,
-        underPointsProb: 47.6,
-        projected3pm: 2.6,
-        threePointersLine: 2.5,
-        over3pmProb: 53.6,
-        under3pmProb: 46.4
-      }
-    ]
+    restDays: 2
   },
   mavericks: {
     id: 5,
@@ -274,49 +126,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 3.9,
     threePointAttemptRate: 0.435,
     threePointPct: 37.2,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'doncic',
-        name: 'Luka Dončić',
-        team: 'Dallas Mavericks',
-        position: 'PG',
-        seasonPpg: 33.9,
-        season3pm: 4.1,
-        seasonApg: 9.8,
-        seasonRpg: 9.2,
-        projectedMinutes: 37,
-        usageRate: 35.8,
-        projectedPoints: 34.6,
-        pointsLine: 33.5,
-        overPointsProb: 59.4,
-        underPointsProb: 40.6,
-        projected3pm: 4.2,
-        threePointersLine: 3.5,
-        over3pmProb: 62.4,
-        under3pmProb: 37.6
-      },
-      {
-        id: 'kyrie',
-        name: 'Kyrie Irving',
-        team: 'Dallas Mavericks',
-        position: 'SG',
-        seasonPpg: 25.6,
-        season3pm: 3.0,
-        seasonApg: 5.2,
-        seasonRpg: 5.0,
-        projectedMinutes: 35,
-        usageRate: 27.6,
-        projectedPoints: 25.8,
-        pointsLine: 25.5,
-        overPointsProb: 53.2,
-        underPointsProb: 46.8,
-        projected3pm: 3.1,
-        threePointersLine: 2.5,
-        over3pmProb: 58.2,
-        under3pmProb: 41.8
-      }
-    ]
+    restDays: 1
   },
   bucks: {
     id: 6,
@@ -335,49 +145,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 3.7,
     threePointAttemptRate: 0.408,
     threePointPct: 37.6,
-    restDays: 2,
-    keyPlayers: [
-      {
-        id: 'giannis',
-        name: 'Giannis Antetokounmpo',
-        team: 'Milwaukee Bucks',
-        position: 'PF',
-        seasonPpg: 30.7,
-        season3pm: 0.5,
-        seasonApg: 6.4,
-        seasonRpg: 11.2,
-        projectedMinutes: 35,
-        usageRate: 33.2,
-        projectedPoints: 31.4,
-        pointsLine: 30.5,
-        overPointsProb: 58.2,
-        underPointsProb: 41.8,
-        projected3pm: 0.5,
-        threePointersLine: 0.5,
-        over3pmProb: 39.4,
-        under3pmProb: 60.6
-      },
-      {
-        id: 'lillard',
-        name: 'Damian Lillard',
-        team: 'Milwaukee Bucks',
-        position: 'PG',
-        seasonPpg: 24.4,
-        season3pm: 3.2,
-        seasonApg: 7.0,
-        seasonRpg: 4.4,
-        projectedMinutes: 35,
-        usageRate: 28.1,
-        projectedPoints: 24.9,
-        pointsLine: 24.5,
-        overPointsProb: 54.1,
-        underPointsProb: 45.9,
-        projected3pm: 3.3,
-        threePointersLine: 3.5,
-        over3pmProb: 49.5,
-        under3pmProb: 50.5
-      }
-    ]
+    restDays: 2
   },
   thunder: {
     id: 7,
@@ -396,29 +164,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 8.4,
     threePointAttemptRate: 0.388,
     threePointPct: 39.2,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'shai',
-        name: 'Shai Gilgeous-Alexander',
-        team: 'Oklahoma City Thunder',
-        position: 'PG',
-        seasonPpg: 31.1,
-        season3pm: 1.4,
-        seasonApg: 6.5,
-        seasonRpg: 5.6,
-        projectedMinutes: 35,
-        usageRate: 32.6,
-        projectedPoints: 31.8,
-        pointsLine: 30.5,
-        overPointsProb: 59.8,
-        underPointsProb: 40.2,
-        projected3pm: 1.5,
-        threePointersLine: 1.5,
-        over3pmProb: 48.2,
-        under3pmProb: 51.8
-      }
-    ]
+    restDays: 1
   },
   knicks: {
     id: 8,
@@ -437,29 +183,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 4.7,
     threePointAttemptRate: 0.402,
     threePointPct: 37.0,
-    restDays: 2,
-    keyPlayers: [
-      {
-        id: 'brunson',
-        name: 'Jalen Brunson',
-        team: 'New York Knicks',
-        position: 'PG',
-        seasonPpg: 27.8,
-        season3pm: 2.8,
-        seasonApg: 6.7,
-        seasonRpg: 3.6,
-        projectedMinutes: 36,
-        usageRate: 31.4,
-        projectedPoints: 28.5,
-        pointsLine: 27.5,
-        overPointsProb: 57.6,
-        underPointsProb: 42.4,
-        projected3pm: 2.9,
-        threePointersLine: 2.5,
-        over3pmProb: 56.4,
-        under3pmProb: 43.6
-      }
-    ]
+    restDays: 2
   },
   timberwolves: {
     id: 9,
@@ -478,29 +202,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 7.6,
     threePointAttemptRate: 0.384,
     threePointPct: 37.8,
-    restDays: 2,
-    keyPlayers: [
-      {
-        id: 'edwards',
-        name: 'Anthony Edwards',
-        team: 'Minnesota Timberwolves',
-        position: 'SG',
-        seasonPpg: 26.8,
-        season3pm: 2.6,
-        seasonApg: 5.2,
-        seasonRpg: 5.4,
-        projectedMinutes: 35,
-        usageRate: 31.8,
-        projectedPoints: 27.4,
-        pointsLine: 26.5,
-        overPointsProb: 57.2,
-        underPointsProb: 42.8,
-        projected3pm: 2.8,
-        threePointersLine: 2.5,
-        over3pmProb: 54.8,
-        under3pmProb: 45.2
-      }
-    ]
+    restDays: 2
   },
   pacers: {
     id: 10,
@@ -519,29 +221,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 4.6,
     threePointAttemptRate: 0.412,
     threePointPct: 38.2,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'haliburton',
-        name: 'Tyrese Haliburton',
-        team: 'Indiana Pacers',
-        position: 'PG',
-        seasonPpg: 21.4,
-        season3pm: 3.1,
-        seasonApg: 10.9,
-        seasonRpg: 3.9,
-        projectedMinutes: 34,
-        usageRate: 26.4,
-        projectedPoints: 22.1,
-        pointsLine: 21.5,
-        overPointsProb: 55.4,
-        underPointsProb: 44.6,
-        projected3pm: 3.3,
-        threePointersLine: 2.5,
-        over3pmProb: 59.2,
-        under3pmProb: 40.8
-      }
-    ]
+    restDays: 1
   },
   grizzlies: {
     id: 11,
@@ -560,29 +240,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 2.4,
     threePointAttemptRate: 0.395,
     threePointPct: 36.2,
-    restDays: 2,
-    keyPlayers: [
-      {
-        id: 'morant',
-        name: 'Ja Morant',
-        team: 'Memphis Grizzlies',
-        position: 'PG',
-        seasonPpg: 25.1,
-        season3pm: 1.8,
-        seasonApg: 8.1,
-        seasonRpg: 5.6,
-        projectedMinutes: 34,
-        usageRate: 32.2,
-        projectedPoints: 26.0,
-        pointsLine: 25.5,
-        overPointsProb: 56.1,
-        underPointsProb: 43.9,
-        projected3pm: 1.9,
-        threePointersLine: 1.5,
-        over3pmProb: 51.5,
-        under3pmProb: 48.5
-      }
-    ]
+    restDays: 2
   },
   magic: {
     id: 12,
@@ -601,29 +259,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 3.1,
     threePointAttemptRate: 0.362,
     threePointPct: 35.5,
-    restDays: 2,
-    keyPlayers: [
-      {
-        id: 'banchero',
-        name: 'Paolo Banchero',
-        team: 'Orlando Magic',
-        position: 'PF',
-        seasonPpg: 23.0,
-        season3pm: 1.6,
-        seasonApg: 5.4,
-        seasonRpg: 6.9,
-        projectedMinutes: 35,
-        usageRate: 29.7,
-        projectedPoints: 23.8,
-        pointsLine: 22.5,
-        overPointsProb: 56.4,
-        underPointsProb: 43.6,
-        projected3pm: 1.7,
-        threePointersLine: 1.5,
-        over3pmProb: 49.2,
-        under3pmProb: 50.8
-      }
-    ]
+    restDays: 2
   },
   bulls: {
     id: 13,
@@ -642,29 +278,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: -1.4,
     threePointAttemptRate: 0.378,
     threePointPct: 36.1,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'lavine',
-        name: 'Zach LaVine',
-        team: 'Chicago Bulls',
-        position: 'SG',
-        seasonPpg: 22.6,
-        season3pm: 2.7,
-        seasonApg: 4.1,
-        seasonRpg: 4.8,
-        projectedMinutes: 34,
-        usageRate: 28.5,
-        projectedPoints: 23.2,
-        pointsLine: 22.5,
-        overPointsProb: 54.3,
-        underPointsProb: 45.7,
-        projected3pm: 2.8,
-        threePointersLine: 2.5,
-        over3pmProb: 52.8,
-        under3pmProb: 47.2
-      }
-    ]
+    restDays: 1
   },
   suns: {
     id: 14,
@@ -683,29 +297,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 3.6,
     threePointAttemptRate: 0.388,
     threePointPct: 37.9,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'booker',
-        name: 'Devin Booker',
-        team: 'Phoenix Suns',
-        position: 'SG',
-        seasonPpg: 27.1,
-        season3pm: 2.3,
-        seasonApg: 6.9,
-        seasonRpg: 4.5,
-        projectedMinutes: 36,
-        usageRate: 30.1,
-        projectedPoints: 27.8,
-        pointsLine: 26.5,
-        overPointsProb: 58.2,
-        underPointsProb: 41.8,
-        projected3pm: 2.5,
-        threePointersLine: 2.5,
-        over3pmProb: 51.2,
-        under3pmProb: 48.8
-      }
-    ]
+    restDays: 1
   },
   pelicans: {
     id: 15,
@@ -724,29 +316,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 3.9,
     threePointAttemptRate: 0.368,
     threePointPct: 37.5,
-    restDays: 2,
-    keyPlayers: [
-      {
-        id: 'zion',
-        name: 'Zion Williamson',
-        team: 'New Orleans Pelicans',
-        position: 'PF',
-        seasonPpg: 24.2,
-        season3pm: 0.2,
-        seasonApg: 5.1,
-        seasonRpg: 6.2,
-        projectedMinutes: 33,
-        usageRate: 29.5,
-        projectedPoints: 24.8,
-        pointsLine: 23.5,
-        overPointsProb: 56.8,
-        underPointsProb: 43.2,
-        projected3pm: 0.2,
-        threePointersLine: 0.5,
-        over3pmProb: 24.0,
-        under3pmProb: 76.0
-      }
-    ]
+    restDays: 2
   },
   jazz: {
     id: 16,
@@ -765,29 +335,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: -4.4,
     threePointAttemptRate: 0.428,
     threePointPct: 36.4,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'markkanen',
-        name: 'Lauri Markkanen',
-        team: 'Utah Jazz',
-        position: 'PF',
-        seasonPpg: 23.2,
-        season3pm: 3.2,
-        seasonApg: 2.0,
-        seasonRpg: 8.2,
-        projectedMinutes: 34,
-        usageRate: 27.2,
-        projectedPoints: 23.9,
-        pointsLine: 22.5,
-        overPointsProb: 57.5,
-        underPointsProb: 42.5,
-        projected3pm: 3.4,
-        threePointersLine: 2.5,
-        over3pmProb: 61.2,
-        under3pmProb: 38.8
-      }
-    ]
+    restDays: 1
   },
   hornets: {
     id: 17,
@@ -806,29 +354,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: -7.1,
     threePointAttemptRate: 0.418,
     threePointPct: 35.8,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'lamelo',
-        name: 'LaMelo Ball',
-        team: 'Charlotte Hornets',
-        position: 'PG',
-        seasonPpg: 24.1,
-        season3pm: 3.3,
-        seasonApg: 8.2,
-        seasonRpg: 5.3,
-        projectedMinutes: 34,
-        usageRate: 31.0,
-        projectedPoints: 24.6,
-        pointsLine: 23.5,
-        overPointsProb: 55.8,
-        underPointsProb: 44.2,
-        projected3pm: 3.5,
-        threePointersLine: 3.5,
-        over3pmProb: 53.4,
-        under3pmProb: 46.6
-      }
-    ]
+    restDays: 1
   },
   nets: {
     id: 18,
@@ -847,29 +373,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: -3.9,
     threePointAttemptRate: 0.422,
     threePointPct: 36.2,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'camthomas',
-        name: 'Cam Thomas',
-        team: 'Brooklyn Nets',
-        position: 'SG',
-        seasonPpg: 22.8,
-        season3pm: 2.3,
-        seasonApg: 3.1,
-        seasonRpg: 3.4,
-        projectedMinutes: 33,
-        usageRate: 30.5,
-        projectedPoints: 23.5,
-        pointsLine: 22.5,
-        overPointsProb: 54.9,
-        underPointsProb: 45.1,
-        projected3pm: 2.4,
-        threePointersLine: 2.5,
-        over3pmProb: 48.9,
-        under3pmProb: 51.1
-      }
-    ]
+    restDays: 1
   },
   blazers: {
     id: 19,
@@ -888,49 +392,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: -8.2,
     threePointAttemptRate: 0.382,
     threePointPct: 34.5,
-    restDays: 2,
-    keyPlayers: [
-      {
-        id: 'grant',
-        name: 'Jerami Grant',
-        team: 'Portland Trail Blazers',
-        position: 'PF',
-        seasonPpg: 21.0,
-        season3pm: 2.1,
-        seasonApg: 2.8,
-        seasonRpg: 3.5,
-        projectedMinutes: 34,
-        usageRate: 25.4,
-        projectedPoints: 21.5,
-        pointsLine: 20.5,
-        overPointsProb: 53.4,
-        underPointsProb: 46.6,
-        projected3pm: 2.2,
-        threePointersLine: 2.5,
-        over3pmProb: 47.1,
-        under3pmProb: 52.9
-      },
-      {
-        id: 'simons',
-        name: 'Anfernee Simons',
-        team: 'Portland Trail Blazers',
-        position: 'SG',
-        seasonPpg: 22.6,
-        season3pm: 3.4,
-        seasonApg: 5.5,
-        seasonRpg: 3.6,
-        projectedMinutes: 34,
-        usageRate: 28.2,
-        projectedPoints: 23.0,
-        pointsLine: 22.5,
-        overPointsProb: 54.1,
-        underPointsProb: 45.9,
-        projected3pm: 3.3,
-        threePointersLine: 3.5,
-        over3pmProb: 49.2,
-        under3pmProb: 50.8
-      }
-    ]
+    restDays: 2
   },
   sixers: {
     id: 20,
@@ -949,49 +411,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 3.3,
     threePointAttemptRate: 0.384,
     threePointPct: 36.8,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'embiid',
-        name: 'Joel Embiid',
-        team: 'Philadelphia 76ers',
-        position: 'C',
-        seasonPpg: 34.7,
-        season3pm: 1.4,
-        seasonApg: 5.6,
-        seasonRpg: 11.0,
-        projectedMinutes: 34,
-        usageRate: 38.2,
-        projectedPoints: 33.5,
-        pointsLine: 32.5,
-        overPointsProb: 56.8,
-        underPointsProb: 43.2,
-        projected3pm: 1.5,
-        threePointersLine: 1.5,
-        over3pmProb: 47.8,
-        under3pmProb: 52.2
-      },
-      {
-        id: 'maxey',
-        name: 'Tyrese Maxey',
-        team: 'Philadelphia 76ers',
-        position: 'PG',
-        seasonPpg: 25.9,
-        season3pm: 3.0,
-        seasonApg: 6.2,
-        seasonRpg: 3.7,
-        projectedMinutes: 37,
-        usageRate: 28.0,
-        projectedPoints: 26.4,
-        pointsLine: 25.5,
-        overPointsProb: 55.2,
-        underPointsProb: 44.8,
-        projected3pm: 3.1,
-        threePointersLine: 2.5,
-        over3pmProb: 57.4,
-        under3pmProb: 42.6
-      }
-    ]
+    restDays: 1
   },
   cavaliers: {
     id: 21,
@@ -1010,49 +430,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 4.2,
     threePointAttemptRate: 0.412,
     threePointPct: 36.7,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'mitchell',
-        name: 'Donovan Mitchell',
-        team: 'Cleveland Cavaliers',
-        position: 'SG',
-        seasonPpg: 26.6,
-        season3pm: 3.3,
-        seasonApg: 6.1,
-        seasonRpg: 5.1,
-        projectedMinutes: 35,
-        usageRate: 31.5,
-        projectedPoints: 27.2,
-        pointsLine: 26.5,
-        overPointsProb: 56.0,
-        underPointsProb: 44.0,
-        projected3pm: 3.4,
-        threePointersLine: 3.5,
-        over3pmProb: 52.6,
-        under3pmProb: 47.4
-      },
-      {
-        id: 'garland',
-        name: 'Darius Garland',
-        team: 'Cleveland Cavaliers',
-        position: 'PG',
-        seasonPpg: 18.0,
-        season3pm: 2.3,
-        seasonApg: 6.5,
-        seasonRpg: 2.7,
-        projectedMinutes: 33,
-        usageRate: 24.8,
-        projectedPoints: 18.5,
-        pointsLine: 17.5,
-        overPointsProb: 52.4,
-        underPointsProb: 47.6,
-        projected3pm: 2.4,
-        threePointersLine: 2.5,
-        over3pmProb: 48.9,
-        under3pmProb: 51.1
-      }
-    ]
+    restDays: 1
   },
   heat: {
     id: 22,
@@ -1071,49 +449,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 2.3,
     threePointAttemptRate: 0.385,
     threePointPct: 37.0,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'butler',
-        name: 'Jimmy Butler',
-        team: 'Miami Heat',
-        position: 'SF',
-        seasonPpg: 20.8,
-        season3pm: 1.0,
-        seasonApg: 5.0,
-        seasonRpg: 5.3,
-        projectedMinutes: 34,
-        usageRate: 25.0,
-        projectedPoints: 21.4,
-        pointsLine: 20.5,
-        overPointsProb: 54.0,
-        underPointsProb: 46.0,
-        projected3pm: 1.1,
-        threePointersLine: 0.5,
-        over3pmProb: 59.2,
-        under3pmProb: 40.8
-      },
-      {
-        id: 'herro',
-        name: 'Tyler Herro',
-        team: 'Miami Heat',
-        position: 'SG',
-        seasonPpg: 20.8,
-        season3pm: 3.1,
-        seasonApg: 4.5,
-        seasonRpg: 5.3,
-        projectedMinutes: 33,
-        usageRate: 27.5,
-        projectedPoints: 21.0,
-        pointsLine: 20.5,
-        overPointsProb: 53.5,
-        underPointsProb: 46.5,
-        projected3pm: 3.2,
-        threePointersLine: 2.5,
-        over3pmProb: 58.4,
-        under3pmProb: 41.6
-      }
-    ]
+    restDays: 1
   },
   hawks: {
     id: 23,
@@ -1132,49 +468,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: -1.8,
     threePointAttemptRate: 0.415,
     threePointPct: 36.4,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'trae',
-        name: 'Trae Young',
-        team: 'Atlanta Hawks',
-        position: 'PG',
-        seasonPpg: 25.7,
-        season3pm: 3.2,
-        seasonApg: 10.8,
-        seasonRpg: 2.8,
-        projectedMinutes: 36,
-        usageRate: 31.8,
-        projectedPoints: 26.5,
-        pointsLine: 25.5,
-        overPointsProb: 56.5,
-        underPointsProb: 43.5,
-        projected3pm: 3.3,
-        threePointersLine: 2.5,
-        over3pmProb: 59.5,
-        under3pmProb: 40.5
-      },
-      {
-        id: 'bogdanovic',
-        name: 'Bogdan Bogdanović',
-        team: 'Atlanta Hawks',
-        position: 'SG',
-        seasonPpg: 16.9,
-        season3pm: 3.0,
-        seasonApg: 3.1,
-        seasonRpg: 3.4,
-        projectedMinutes: 30,
-        usageRate: 22.0,
-        projectedPoints: 17.2,
-        pointsLine: 16.5,
-        overPointsProb: 53.0,
-        underPointsProb: 47.0,
-        projected3pm: 3.1,
-        threePointersLine: 2.5,
-        over3pmProb: 56.8,
-        under3pmProb: 43.2
-      }
-    ]
+    restDays: 1
   },
   kings: {
     id: 24,
@@ -1193,49 +487,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 1.8,
     threePointAttemptRate: 0.435,
     threePointPct: 36.6,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'fox',
-        name: "De'Aaron Fox",
-        team: 'Sacramento Kings',
-        position: 'PG',
-        seasonPpg: 26.6,
-        season3pm: 2.7,
-        seasonApg: 5.6,
-        seasonRpg: 4.6,
-        projectedMinutes: 36,
-        usageRate: 30.5,
-        projectedPoints: 27.0,
-        pointsLine: 26.5,
-        overPointsProb: 55.0,
-        underPointsProb: 45.0,
-        projected3pm: 2.8,
-        threePointersLine: 2.5,
-        over3pmProb: 54.0,
-        under3pmProb: 46.0
-      },
-      {
-        id: 'sabonis',
-        name: 'Domantas Sabonis',
-        team: 'Sacramento Kings',
-        position: 'C',
-        seasonPpg: 19.4,
-        season3pm: 0.4,
-        seasonApg: 8.2,
-        seasonRpg: 13.7,
-        projectedMinutes: 35,
-        usageRate: 22.4,
-        projectedPoints: 20.0,
-        pointsLine: 19.5,
-        overPointsProb: 53.8,
-        underPointsProb: 46.2,
-        projected3pm: 0.4,
-        threePointersLine: 0.5,
-        over3pmProb: 36.5,
-        under3pmProb: 63.5
-      }
-    ]
+    restDays: 1
   },
   spurs: {
     id: 25,
@@ -1254,49 +506,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: -5.8,
     threePointAttemptRate: 0.405,
     threePointPct: 34.7,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'wemby',
-        name: 'Victor Wembanyama',
-        team: 'San Antonio Spurs',
-        position: 'C',
-        seasonPpg: 21.4,
-        season3pm: 1.8,
-        seasonApg: 3.9,
-        seasonRpg: 10.6,
-        projectedMinutes: 32,
-        usageRate: 32.2,
-        projectedPoints: 22.8,
-        pointsLine: 21.5,
-        overPointsProb: 56.2,
-        underPointsProb: 43.8,
-        projected3pm: 2.0,
-        threePointersLine: 1.5,
-        over3pmProb: 55.4,
-        under3pmProb: 44.6
-      },
-      {
-        id: 'vassell',
-        name: 'Devin Vassell',
-        team: 'San Antonio Spurs',
-        position: 'SG',
-        seasonPpg: 19.5,
-        season3pm: 2.4,
-        seasonApg: 4.1,
-        seasonRpg: 3.8,
-        projectedMinutes: 33,
-        usageRate: 24.0,
-        projectedPoints: 19.8,
-        pointsLine: 18.5,
-        overPointsProb: 53.5,
-        underPointsProb: 46.5,
-        projected3pm: 2.5,
-        threePointersLine: 2.5,
-        over3pmProb: 50.8,
-        under3pmProb: 49.2
-      }
-    ]
+    restDays: 1
   },
   clippers: {
     id: 26,
@@ -1315,49 +525,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 5.8,
     threePointAttemptRate: 0.388,
     threePointPct: 38.1,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'kawhi',
-        name: 'Kawhi Leonard',
-        team: 'LA Clippers',
-        position: 'SF',
-        seasonPpg: 23.7,
-        season3pm: 2.1,
-        seasonApg: 3.6,
-        seasonRpg: 6.1,
-        projectedMinutes: 34,
-        usageRate: 26.5,
-        projectedPoints: 24.2,
-        pointsLine: 23.5,
-        overPointsProb: 55.0,
-        underPointsProb: 45.0,
-        projected3pm: 2.2,
-        threePointersLine: 2.5,
-        over3pmProb: 47.8,
-        under3pmProb: 52.2
-      },
-      {
-        id: 'harden',
-        name: 'James Harden',
-        team: 'LA Clippers',
-        position: 'PG',
-        seasonPpg: 16.6,
-        season3pm: 2.6,
-        seasonApg: 8.5,
-        seasonRpg: 5.1,
-        projectedMinutes: 34,
-        usageRate: 21.0,
-        projectedPoints: 17.5,
-        pointsLine: 16.5,
-        overPointsProb: 54.0,
-        underPointsProb: 46.0,
-        projected3pm: 2.7,
-        threePointersLine: 2.5,
-        over3pmProb: 53.5,
-        under3pmProb: 46.5
-      }
-    ]
+    restDays: 1
   },
   rockets: {
     id: 27,
@@ -1376,49 +544,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: 0.9,
     threePointAttemptRate: 0.402,
     threePointPct: 35.2,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'sengun',
-        name: 'Alperen Şengün',
-        team: 'Houston Rockets',
-        position: 'C',
-        seasonPpg: 21.1,
-        season3pm: 0.5,
-        seasonApg: 5.0,
-        seasonRpg: 9.3,
-        projectedMinutes: 33,
-        usageRate: 27.5,
-        projectedPoints: 21.8,
-        pointsLine: 20.5,
-        overPointsProb: 55.4,
-        underPointsProb: 44.6,
-        projected3pm: 0.6,
-        threePointersLine: 0.5,
-        over3pmProb: 42.0,
-        under3pmProb: 58.0
-      },
-      {
-        id: 'green',
-        name: 'Jalen Green',
-        team: 'Houston Rockets',
-        position: 'SG',
-        seasonPpg: 19.6,
-        season3pm: 2.5,
-        seasonApg: 3.5,
-        seasonRpg: 5.2,
-        projectedMinutes: 32,
-        usageRate: 26.8,
-        projectedPoints: 20.2,
-        pointsLine: 19.5,
-        overPointsProb: 53.2,
-        underPointsProb: 46.8,
-        projected3pm: 2.6,
-        threePointersLine: 2.5,
-        over3pmProb: 51.5,
-        under3pmProb: 48.5
-      }
-    ]
+    restDays: 1
   },
   wizards: {
     id: 28,
@@ -1437,49 +563,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: -8.7,
     threePointAttemptRate: 0.410,
     threePointPct: 34.8,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'poole',
-        name: 'Jordan Poole',
-        team: 'Washington Wizards',
-        position: 'SG',
-        seasonPpg: 17.4,
-        season3pm: 2.4,
-        seasonApg: 4.4,
-        seasonRpg: 2.7,
-        projectedMinutes: 30,
-        usageRate: 27.0,
-        projectedPoints: 18.2,
-        pointsLine: 17.5,
-        overPointsProb: 52.8,
-        underPointsProb: 47.2,
-        projected3pm: 2.5,
-        threePointersLine: 2.5,
-        over3pmProb: 50.2,
-        under3pmProb: 49.8
-      },
-      {
-        id: 'kuzma',
-        name: 'Kyle Kuzma',
-        team: 'Washington Wizards',
-        position: 'PF',
-        seasonPpg: 22.2,
-        season3pm: 2.2,
-        seasonApg: 4.2,
-        seasonRpg: 6.6,
-        projectedMinutes: 33,
-        usageRate: 29.5,
-        projectedPoints: 22.8,
-        pointsLine: 21.5,
-        overPointsProb: 54.6,
-        underPointsProb: 45.4,
-        projected3pm: 2.3,
-        threePointersLine: 2.5,
-        over3pmProb: 47.5,
-        under3pmProb: 52.5
-      }
-    ]
+    restDays: 1
   },
   raptors: {
     id: 29,
@@ -1498,49 +582,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: -4.4,
     threePointAttemptRate: 0.380,
     threePointPct: 34.7,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'barnes',
-        name: 'Scottie Barnes',
-        team: 'Toronto Raptors',
-        position: 'SF',
-        seasonPpg: 19.9,
-        season3pm: 1.9,
-        seasonApg: 6.1,
-        seasonRpg: 8.2,
-        projectedMinutes: 35,
-        usageRate: 25.4,
-        projectedPoints: 20.5,
-        pointsLine: 19.5,
-        overPointsProb: 54.0,
-        underPointsProb: 46.0,
-        projected3pm: 2.0,
-        threePointersLine: 1.5,
-        over3pmProb: 56.0,
-        under3pmProb: 44.0
-      },
-      {
-        id: 'barrett',
-        name: 'RJ Barrett',
-        team: 'Toronto Raptors',
-        position: 'SG',
-        seasonPpg: 21.8,
-        season3pm: 1.6,
-        seasonApg: 4.1,
-        seasonRpg: 6.4,
-        projectedMinutes: 34,
-        usageRate: 26.2,
-        projectedPoints: 22.1,
-        pointsLine: 21.5,
-        overPointsProb: 53.0,
-        underPointsProb: 47.0,
-        projected3pm: 1.7,
-        threePointersLine: 1.5,
-        over3pmProb: 51.0,
-        under3pmProb: 49.0
-      }
-    ]
+    restDays: 1
   },
   pistons: {
     id: 30,
@@ -1559,49 +601,7 @@ export const NBA_TEAMS: Record<string, NBATeamInfo> = {
     netRating: -7.9,
     threePointAttemptRate: 0.370,
     threePointPct: 34.8,
-    restDays: 1,
-    keyPlayers: [
-      {
-        id: 'cunningham',
-        name: 'Cade Cunningham',
-        team: 'Detroit Pistons',
-        position: 'PG',
-        seasonPpg: 22.7,
-        season3pm: 1.9,
-        seasonApg: 7.5,
-        seasonRpg: 4.3,
-        projectedMinutes: 34,
-        usageRate: 30.0,
-        projectedPoints: 23.4,
-        pointsLine: 22.5,
-        overPointsProb: 55.2,
-        underPointsProb: 44.8,
-        projected3pm: 2.0,
-        threePointersLine: 1.5,
-        over3pmProb: 56.5,
-        under3pmProb: 43.5
-      },
-      {
-        id: 'ivey',
-        name: 'Jaden Ivey',
-        team: 'Detroit Pistons',
-        position: 'SG',
-        seasonPpg: 15.4,
-        season3pm: 1.6,
-        seasonApg: 3.8,
-        seasonRpg: 3.4,
-        projectedMinutes: 29,
-        usageRate: 24.0,
-        projectedPoints: 16.0,
-        pointsLine: 15.5,
-        overPointsProb: 52.4,
-        underPointsProb: 47.6,
-        projected3pm: 1.7,
-        threePointersLine: 1.5,
-        over3pmProb: 50.5,
-        under3pmProb: 49.5
-      }
-    ]
+    restDays: 1
   }
 };
 
@@ -1678,8 +678,6 @@ export function resolveNBATeam(comp: any, leagueName = 'NBA', overrideRecord?: s
           calibratedNet = Number((calibratedOff - calibratedDef).toFixed(1));
         }
 
-        const foundRoster = findNBARosterForTeam(dispName) || findNBARosterForTeam(name) || findNBARosterForTeam(key);
-        const enrichedKeyPlayers = foundRoster ? buildKeyPlayersFromRoster(foundRoster, t.name) : t.keyPlayers;
         return {
           ...t,
           logo: team.logo || t.logo,
@@ -1688,7 +686,9 @@ export function resolveNBATeam(comp: any, leagueName = 'NBA', overrideRecord?: s
           offensiveRating: calibratedOff,
           defensiveRating: calibratedDef,
           netRating: calibratedNet,
-          keyPlayers: enrichedKeyPlayers && enrichedKeyPlayers.length > 0 ? enrichedKeyPlayers : t.keyPlayers
+          nickname: team.shortDisplayName || team.name,
+          color: team.color,
+          alternateColor: team.alternateColor
         };
       }
     }
@@ -1711,33 +711,6 @@ export function resolveNBATeam(comp: any, leagueName = 'NBA', overrideRecord?: s
   const fullTeamName = team.displayName || team.name || 'Equipo Baloncesto';
   const shortTeamName = team.shortDisplayName || team.name || team.abbreviation || fullTeamName;
 
-  // Busca roster real de NBA
-  const foundRoster = findNBARosterForTeam(fullTeamName) || findNBARosterForTeam(shortTeamName) || findNBARosterForTeam(abbr);
-  const keyPlayers: NBAPlayerProp[] = foundRoster
-    ? buildKeyPlayersFromRoster(foundRoster, fullTeamName)
-    : [
-        {
-          id: `player-${team.id || '1'}`,
-          name: shortTeamName,
-          team: fullTeamName,
-          position: 'PG' as const,
-          seasonPpg: 20.5,
-          season3pm: 2.4,
-          seasonApg: 5.0,
-          seasonRpg: 4.6,
-          projectedMinutes: 33,
-          usageRate: 27.5,
-          projectedPoints: 21.0,
-          pointsLine: 20.5,
-          overPointsProb: 52.5,
-          underPointsProb: 47.5,
-          projected3pm: 2.5,
-          threePointersLine: 2.5,
-          over3pmProb: 51.0,
-          under3pmProb: 49.0
-        }
-      ];
-
   return {
     id: parseInt(team.id, 10) || Math.floor(Math.random() * 1000) + 100,
     name: fullTeamName,
@@ -1756,53 +729,10 @@ export function resolveNBATeam(comp: any, leagueName = 'NBA', overrideRecord?: s
     threePointAttemptRate: 0.41,
     threePointPct: 36.5,
     restDays: 1,
-    keyPlayers
+    nickname: shortTeamName,
+    color: team.color,
+    alternateColor: team.alternateColor
   };
-}
-
-function buildKeyPlayersFromRoster(roster: any, fullTeamName: string): NBAPlayerProp[] {
-  if (!roster) return [];
-  const startersProps: NBAPlayerProp[] = (roster.starters || []).map((p: any) => ({
-    id: p.id,
-    name: p.name,
-    team: fullTeamName,
-    position: (p.position || 'PG') as 'C' | 'PF' | 'PG' | 'SF' | 'SG',
-    seasonPpg: p.ppg,
-    season3pm: p.threePm,
-    seasonApg: p.apg,
-    seasonRpg: p.rpg,
-    projectedMinutes: 34,
-    usageRate: 26.0,
-    projectedPoints: p.ppg,
-    pointsLine: Math.floor(p.ppg) + 0.5,
-    overPointsProb: 53.5,
-    underPointsProb: 46.5,
-    projected3pm: p.threePm,
-    threePointersLine: Math.floor(p.threePm) + 0.5,
-    over3pmProb: 51.5,
-    under3pmProb: 48.5
-  }));
-  const benchProps: NBAPlayerProp[] = (roster.bench || []).slice(0, 3).map((p: any) => ({
-    id: p.id,
-    name: p.name,
-    team: fullTeamName,
-    position: (p.position || 'SG') as 'C' | 'PF' | 'PG' | 'SF' | 'SG',
-    seasonPpg: p.ppg,
-    season3pm: p.threePm,
-    seasonApg: p.apg,
-    seasonRpg: p.rpg,
-    projectedMinutes: 22,
-    usageRate: 18.0,
-    projectedPoints: p.ppg,
-    pointsLine: Math.floor(p.ppg) + 0.5,
-    overPointsProb: 51.0,
-    underPointsProb: 49.0,
-    projected3pm: p.threePm,
-    threePointersLine: Math.floor(p.threePm) + 0.5,
-    over3pmProb: 50.0,
-    under3pmProb: 50.0
-  }));
-  return [...startersProps, ...benchProps];
 }
 
 /** Cuota vigente del marcador de ESPN (`close` es la actual mientras el partido no empieza). */
@@ -1937,84 +867,6 @@ export function convertESPNEventToNBAMatch(ev: any, dateStr: string): NBAMatchFi
       } : undefined
     };
 
-    // Extract live play-by-play situation from ESPN feed when match is IN_PLAY
-    let liveSituation: NBAMatchFixture['liveSituation'] = undefined;
-    if (status === 'IN_PLAY') {
-      const sit = comp.situation;
-      const lastPlay = sit?.lastPlay;
-      const rawText = String(lastPlay?.text || lastPlay?.type?.text || '');
-      const textLower = rawText.toLowerCase();
-
-      const playTeamId = String(lastPlay?.team?.id || sit?.possession || '');
-      const isHomePlay =
-        playTeamId && String(homeComp.team?.id) === playTeamId
-          ? true
-          : playTeamId && String(awayComp.team?.id) === playTeamId
-          ? false
-          : (homeScoreNum + awayScoreNum) % 2 === 0;
-
-      const teamSide: 'HOME' | 'AWAY' = isHomePlay ? 'HOME' : 'AWAY';
-      const activeTeamObj = isHomePlay ? homeTeam : awayTeam;
-
-      const athleteName =
-        lastPlay?.athletesInvolved?.[0]?.displayName ||
-        lastPlay?.athletesInvolved?.[0]?.shortName ||
-        activeTeamObj.shortName;
-      const athletePos =
-        lastPlay?.athletesInvolved?.[0]?.position?.abbreviation ||
-        'PF';
-
-      const isScoringPlay = Boolean(lastPlay?.scoringPlay);
-      let actionKind: NonNullable<NBAMatchFixture['liveSituation']>['actionKind'] = 'POSSESSION';
-      let typeLabel = 'Circulación en Perímetro';
-      let statSummary = 'Control de posesión en vivo';
-      let pointsAdded = 0;
-
-      if (isScoringPlay && (textLower.includes('three point') || textLower.includes('3-pt') || lastPlay?.scoreValue === 3)) {
-        actionKind = 'SCORE_3PT';
-        typeLabel = '3 pt anotado';
-        statSummary = 'Triple Anotado (3P)';
-        pointsAdded = 3;
-      } else if (isScoringPlay && (textLower.includes('free throw') || lastPlay?.scoreValue === 1)) {
-        actionKind = 'SCORE_FT';
-        typeLabel = '1 pt tiro libre';
-        statSummary = 'Tiro Libre Anotado (+1 PT)';
-        pointsAdded = 1;
-      } else if (isScoringPlay && (textLower.includes('makes') || lastPlay?.scoreValue === 2)) {
-        actionKind = 'SCORE_2PT';
-        typeLabel = '2 pt anotado';
-        statSummary = 'Canasta de Campo (+2 PTS)';
-        pointsAdded = 2;
-      } else if (textLower.includes('turnover') || textLower.includes('steal') || textLower.includes('bad pass')) {
-        actionKind = 'TURNOVER';
-        typeLabel = 'Recuperación y Transición';
-        statSummary = 'Defensa activa en duela';
-        pointsAdded = 0;
-      } else if (textLower.includes('rebound')) {
-        actionKind = 'REBOUND';
-        typeLabel = 'Rebote y Salida';
-        statSummary = 'Control de tablero';
-        pointsAdded = 0;
-      } else {
-        actionKind = 'POSSESSION';
-        typeLabel = 'Circulación Táctica';
-        statSummary = 'Posesión activa en duela';
-        pointsAdded = 0;
-      }
-
-      liveSituation = {
-        id: String(lastPlay?.id || `${ev.id}-${homeScoreNum}-${awayScoreNum}-${liveClock}`),
-        text: rawText || `${athleteName} (${typeLabel})`,
-        typeLabel,
-        actionKind,
-        teamSide,
-        playerName: athleteName,
-        playerPosition: athletePos,
-        statSummary,
-        pointsAdded
-      };
-    }
-
     // Extract official sportsbook pre-match lines from immutable server snapshot or ESPN pickcenter open odds
     const rawOdds = snap?.odds || comp.odds?.[0];
     let consensusOdds: NBAMatchFixture['consensusOdds'] = undefined;
@@ -2099,17 +951,15 @@ export function convertESPNEventToNBAMatch(ev: any, dateStr: string): NBAMatchFi
         away: awayScoreNum
       },
       quarters,
-      liveSituation,
       homeTeam,
       awayTeam,
       arena: {
-        name: comp.venue?.fullName || `${leagueMeta.name} Arena`,
+        name: comp.venue?.fullName || '',
         city: comp.venue?.address?.city || homeTeam.city
       },
       currentOdds,
       actualThrees:
         homeThrees !== undefined && awayThrees !== undefined ? { home: homeThrees, away: awayThrees } : undefined,
-      h2h: { totalMatches: 0, homeWins: 0, awayWins: 0 },
       preMatchLocked: Boolean(snap),
       preMatchSnapshot: snap
         ? {
@@ -2129,116 +979,7 @@ export function convertESPNEventToNBAMatch(ev: any, dateStr: string): NBAMatchFi
   }
 }
 
-/**
- * Generates official upcoming NBA fixtures for today as fallback
- */
-export function generateNBAFixtures(dateStr: string): NBAMatchFixture[] {
-  const timberwolves = NBA_TEAMS.timberwolves;
-  const pacers = NBA_TEAMS.pacers;
-  const grizzlies = NBA_TEAMS.grizzlies;
-  const magic = NBA_TEAMS.magic;
-  const bulls = NBA_TEAMS.bulls;
-  const suns = NBA_TEAMS.suns;
-  const thunder = NBA_TEAMS.thunder;
-  const bucks = NBA_TEAMS.bucks;
-  const warriors = NBA_TEAMS.warriors;
-  const blazers = NBA_TEAMS.blazers;
-
-  return [
-    // 1. Minnesota Timberwolves en Indiana Pacers (18:00 COL)
-    {
-      id: `nba-${dateStr}-wolves-pacers`,
-      date: dateStr,
-      time: '18:00',
-      status: 'SCHEDULED',
-      homeTeam: pacers,
-      awayTeam: timberwolves,
-      arena: {
-        name: 'Gainbridge Fieldhouse',
-        city: 'Indianapolis'
-      },
-      h2h: {
-        totalMatches: 5,
-        homeWins: 3,
-        awayWins: 2
-      }
-    },
-    // 2. Orlando Magic en Memphis Grizzlies (19:00 COL)
-    {
-      id: `nba-${dateStr}-magic-grizzlies`,
-      date: dateStr,
-      time: '19:00',
-      status: 'SCHEDULED',
-      homeTeam: grizzlies,
-      awayTeam: magic,
-      arena: {
-        name: 'FedExForum',
-        city: 'Memphis'
-      },
-      h2h: {
-        totalMatches: 5,
-        homeWins: 3,
-        awayWins: 2
-      }
-    },
-    // 3. Milwaukee Bucks en Oklahoma City Thunder (19:00 COL)
-    {
-      id: `nba-${dateStr}-bucks-thunder`,
-      date: dateStr,
-      time: '19:00',
-      status: 'SCHEDULED',
-      homeTeam: thunder,
-      awayTeam: bucks,
-      arena: {
-        name: 'Paycom Center',
-        city: 'Oklahoma City'
-      },
-      h2h: {
-        totalMatches: 5,
-        homeWins: 3,
-        awayWins: 2
-      }
-    },
-    // 4. Phoenix Suns en Chicago Bulls (19:00 COL)
-    {
-      id: `nba-${dateStr}-suns-bulls`,
-      date: dateStr,
-      time: '19:00',
-      status: 'SCHEDULED',
-      homeTeam: bulls,
-      awayTeam: suns,
-      arena: {
-        name: 'United Center',
-        city: 'Chicago'
-      },
-      h2h: {
-        totalMatches: 5,
-        homeWins: 2,
-        awayWins: 3
-      }
-    },
-    // 5. Golden State Warriors en Portland Trail Blazers (21:00 COL)
-    {
-      id: `nba-${dateStr}-warriors-blazers`,
-      date: dateStr,
-      time: '21:00',
-      status: 'SCHEDULED',
-      homeTeam: blazers,
-      awayTeam: warriors,
-      arena: {
-        name: 'Moda Center',
-        city: 'Portland'
-      },
-      h2h: {
-        totalMatches: 5,
-        homeWins: 2,
-        awayWins: 3
-      }
-    }
-  ];
-}
-
-const NBA_CACHE_PREFIX = 'basketstats_nba_v8_';
+const NBA_CACHE_PREFIX = 'basketstats_nba_v9_';
 const NBA_PREMATCH_LOCK_PREFIX = 'gmetrics_nba_prematch_lock_v1_';
 const NBA_CACHE_TTL_LIVE = 25 * 1000; // 25 seconds for live matches
 const NBA_CACHE_TTL_SCHEDULED = 5 * 60 * 1000; // 5 minutes for scheduled/completed
@@ -2386,10 +1127,38 @@ function applyPreMatchLockToFixture(
   return false;
 }
 
+export interface NBAFixturesResult {
+  fixtures: NBAMatchFixture[];
+  allFixtures?: NBAMatchFixture[];
+  count: number;
+  isLiveMatchActive: boolean;
+  /** No respondió ninguna fuente y tampoco hay copia guardada */
+  loadFailed?: boolean;
+  /** Hora de la copia guardada, cuando no se pudo actualizar */
+  savedAt?: number;
+}
+
+/** Última copia real de ese día guardada en este dispositivo, aunque ya haya vencido. */
+function readSavedNBAFixtures(targetDate: string): NBAFixturesResult | null {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(`${NBA_CACHE_PREFIX}${targetDate}`) || 'null');
+    if (!Array.isArray(parsed?.fixtures) || parsed.fixtures.length === 0) return null;
+    return {
+      fixtures: parsed.fixtures,
+      allFixtures: Array.isArray(parsed.allFixtures) ? parsed.allFixtures : parsed.fixtures,
+      count: parsed.fixtures.length,
+      isLiveMatchActive: parsed.fixtures.some((f: NBAMatchFixture) => f.status === 'IN_PLAY'),
+      savedAt: parsed.timestamp
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchNBAFixtures(
   dateStr?: string,
   options: { forceRefresh?: boolean } = {}
-): Promise<{ fixtures: NBAMatchFixture[]; allFixtures?: NBAMatchFixture[]; count: number; isLiveMatchActive: boolean }> {
+): Promise<NBAFixturesResult> {
   const targetDate = dateStr || getColombiaDateString(0);
 
   // 1. Check local cache if not forcing refresh
@@ -2457,38 +1226,53 @@ export async function fetchNBAFixtures(
         });
 
         const isLiveMatchActive = parsedList.some(f => f.status === 'IN_PLAY');
+        const savedAt: number | undefined = json.savedAt;
 
-        try {
-          localStorage.setItem(
-            `${NBA_CACHE_PREFIX}${targetDate}`,
-            JSON.stringify({
-              fixtures: parsedList,
-              allFixtures: allParsedList,
-              timestamp: Date.now(),
-              targetDate
-            })
-          );
-        } catch {
-          // ignore
+        // Una copia vieja del servidor no se guarda como si fuera reciente
+        if (!savedAt) {
+          try {
+            localStorage.setItem(
+              `${NBA_CACHE_PREFIX}${targetDate}`,
+              JSON.stringify({
+                fixtures: parsedList,
+                allFixtures: allParsedList,
+                timestamp: Date.now(),
+                targetDate
+              })
+            );
+          } catch {
+            // ignore
+          }
         }
 
         return {
           fixtures: parsedList,
           allFixtures: allParsedList,
           count: parsedList.length,
-          isLiveMatchActive
+          isLiveMatchActive,
+          savedAt
         };
       }
     }
   } catch (err) {
-    console.warn('NBA live scoreboard fetch failed, falling back to schedule:', err);
+    console.warn('No se pudieron actualizar los partidos de baloncesto:', err);
   }
 
-  // 3. Fallback: only if offline or network error
-  const fallback = generateNBAFixtures(targetDate);
-  return {
-    fixtures: fallback,
-    count: fallback.length,
-    isLiveMatchActive: fallback.some(f => f.status === 'IN_PLAY')
-  };
+  // 3. Sin conexión: la última copia real; si no hay, se avisa. Nunca partidos inventados.
+  return (
+    readSavedNBAFixtures(targetDate) || { fixtures: [], count: 0, isLiveMatchActive: false, loadFailed: true }
+  );
+}
+
+const centerMemory = new Map<string, BasketballCenter>();
+
+/** Lo último que se vio de un partido de la NBA, para mostrarlo al instante al volver a abrirlo. */
+export const knownBasketballCenter = (espnEventId?: string): BasketballCenter | undefined =>
+  espnEventId ? centerMemory.get(espnEventId) : undefined;
+
+export async function fetchBasketballCenter(espnEventId: string): Promise<BasketballCenter | null> {
+  const reply = await fetchWithRetry<{ center: BasketballCenter }>(`/api/nba/center?espnId=${encodeURIComponent(espnEventId)}`);
+  if (!reply) return centerMemory.get(espnEventId) || null;
+  centerMemory.set(espnEventId, reply.center);
+  return reply.center;
 }

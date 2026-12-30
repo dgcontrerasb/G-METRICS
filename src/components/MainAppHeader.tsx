@@ -1,121 +1,44 @@
-import React, { useRef, useState, useEffect } from 'react';
-import { ActiveSport } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import { FileSpreadsheet, FileText, History, MoreVertical, Search, Sparkles, X } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
-import { GuideModalTab } from './DidacticGuideModal';
-import { LicenseValidationResult } from '../services/licenseService';
-import { getColombiaDateString } from '../services/apiService';
-import { SportStatsLogo } from './SportStatsLogo';
-import {
-  ShieldCheck,
-  BookOpen,
-  ChevronDown,
-  FileSpreadsheet,
-  FileText,
-  Power,
-  Search,
-  Download,
-  Clock,
-  Crown,
-  Sparkles,
-  Sun,
-  Moon
-} from 'lucide-react';
-import { useThemeMode } from '../services/themeService';
+import type { LicenseValidationResult } from '../services/licenseService';
 
-export interface MainAppHeaderProps {
-  freeAccessMode?: boolean;
-  activeSport: ActiveSport;
-  onSelectSport: (sport: ActiveSport) => void;
-  viewMode: 'SIMPLE' | 'EXPERT';
-  onToggleViewMode: (mode: 'SIMPLE' | 'EXPERT') => void;
-  paletteTextAccentClass: string;
+interface MainAppHeaderProps {
+  freeAccessMode: boolean;
   activeLicenseInfo: LicenseValidationResult | null;
-  onSecretAdminLogoClick: () => void;
-  onOpenAdminModal: () => void;
-  onOpenGuideModal: (tab?: GuideModalTab) => void;
-  onRefreshMatches: () => void;
-  isLoading: boolean;
-  refreshCooldown: number;
-  currentTotalVisible: number;
+  visibleCount: number;
   selectedCount: number;
   onClearSelection: () => void;
   onDownloadExcel: (onlySelected: boolean) => void;
   onDownloadPDF: (onlySelected: boolean) => void;
-  onOpenDefaultSimulator: () => void;
-  onLogoutSession: () => void;
-  mainTab: 'TOP_PICKS' | 'ALL_LEAGUES' | 'LIVE';
-  onSelectMainTab: (tab: 'TOP_PICKS' | 'ALL_LEAGUES' | 'LIVE') => void;
-  topPicksCount: number;
-  allLeaguesCount: number;
-  liveMatchesCount: number;
-  // Fintech Clean Deck new props
-  searchQuery?: string;
-  onSearchChange?: (q: string) => void;
-  currentDate?: string;
-  onDateChange?: (dateStr: string) => void;
-  onOpenMobileDrawer?: () => void;
-  onOpenOnboardingTour?: () => void;
-}
-
-function getShortDayLabel(offset: number, dateStr: string): string {
-  if (offset === -1) return 'Ayer';
-  if (offset === 0) return 'Hoy';
-  if (offset === 1) return 'Mañana';
-  try {
-    const [y, m, d] = dateStr.split('-').map(Number);
-    const dt = new Date(y, m - 1, d, 12, 0, 0);
-    const days = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
-    return `${days[dt.getDay()]} ${String(d).padStart(2, '0')}`;
-  } catch {
-    return dateStr.slice(5);
-  }
+  onLogoClick: () => void;
+  onOpenAudit: () => void;
+  onOpenTour: () => void;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
 }
 
 export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
-  freeAccessMode = true,
-  activeSport,
-  activeLicenseInfo,
-  onSecretAdminLogoClick,
-  onOpenAdminModal,
-  onOpenGuideModal,
-  onRefreshMatches,
-  isLoading,
-  refreshCooldown,
-  currentTotalVisible,
-  selectedCount,
-  onClearSelection,
-  onDownloadExcel,
-  onDownloadPDF,
-  onOpenDefaultSimulator,
-  onLogoutSession,
-  searchQuery = '',
-  onSearchChange,
-  currentDate,
-  onDateChange,
-  onOpenMobileDrawer,
-  onOpenOnboardingTour
+  freeAccessMode, activeLicenseInfo, visibleCount, selectedCount, onClearSelection, onDownloadExcel,
+  onDownloadPDF, onLogoClick, onOpenAudit, onOpenTour, searchQuery, onSearchChange
 }) => {
-  const [isDownloadMenuOpen, setIsDownloadMenuOpen] = useState<boolean>(false);
-  const downloadMenuRef = useRef<HTMLDivElement>(null);
-  const { isLight, toggleTheme } = useThemeMode();
-
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
   const hasSelection = selectedCount > 0;
 
   useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      const target = event.target as Node;
-      if (downloadMenuRef.current && !downloadMenuRef.current.contains(target)) {
-        setIsDownloadMenuOpen(false);
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const isAdminVisible =
-    Boolean(activeLicenseInfo?.clientName && activeLicenseInfo.clientName.toLowerCase().includes('propietario')) ||
-    (localStorage.getItem('sportstats_admin_remember') === 'true' &&
-      JSON.parse(localStorage.getItem('sportstats_auth_user') || '{}')?.role === 'admin');
+    if (!isMoreOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (!moreRef.current?.contains(e.target as Node)) setIsMoreOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setIsMoreOpen(false);
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [isMoreOpen]);
 
   const userPlanData = React.useMemo(() => {
     // 1. Verificar si es administrador propietario
@@ -199,281 +122,50 @@ export const MainAppHeader: React.FC<MainAppHeaderProps> = ({
     return null;
   }, [activeLicenseInfo]);
 
-  const fiveDays = React.useMemo(() => {
-    return [-1, 0, 1, 2, 3].map((offset) => {
-      const dStr = getColombiaDateString(offset);
-      return { offset, dateStr: dStr, label: getShortDayLabel(offset, dStr) };
-    });
-  }, []);
+  const option = (icon: React.ReactNode, name: string, action: () => void, disabled = false) => (
+    <button type="button" disabled={disabled} onClick={() => { action(); setIsMoreOpen(false); }}>{icon}{name}</button>
+  );
+  const what = hasSelection ? ` (${selectedCount} elegidos)` : '';
+  const daysLeft = userPlanData?.daysRemaining ?? 0;
 
   return (
-    <header className="sticky top-0 z-30 w-full cyber-glass-nav transition-colors duration-200">
-      {/* Fila 1: Cabecera Principal Compacta */}
-      <div className="max-w-6xl mx-auto px-3 sm:px-6 py-2 flex items-center justify-between gap-2 sm:gap-4">
-        {/* Left Zone: Isotipo compacto solo en móvil (en PC el lockup canónico vive en el Sidebar) */}
-        <div className="flex items-center gap-2 shrink-0">
-          <div
-            data-tour="tour-sports-mobile"
-            className="lg:hidden flex items-center gap-2 select-none"
-            title="G METRICS"
-          >
-            <SportStatsLogo size="xs" activeSport={activeSport} withGlow={false} />
-            <span className="gmetrics-brand-title text-[12px] leading-none whitespace-nowrap">
-              G METRICS
-            </span>
-          </div>
-          <div className="hidden lg:flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-[#b0a798] select-none">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#e2b95f]" />
-            <span>
-              Terminal Cuantitativo · <strong className="text-white">{activeSport === 'NBA' ? 'NBA' : 'Fútbol'}</strong>
-            </span>
-          </div>
-        </div>
-
-        {/* Center Zone: Botón Admin unificado con el sistema de chips */}
-        <div className="flex-1 flex items-center justify-center">
-          {isAdminVisible && (
-            <button
-              type="button"
-              onClick={onOpenAdminModal}
-              className="cyber-chrome-chip cyber-chrome-chip-gold active:scale-95"
-              title="Abrir Panel de Administración"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
-              <span className="font-mono text-xs font-bold tracking-tight">Admin</span>
-            </button>
+    <header className="gx gx-header">
+      <div>
+        <img className="logo" src="/icon.png" alt="G METRICS" onClick={onLogoClick} />
+        <label>
+          <Search size={18} aria-hidden="true" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Buscar equipo o torneo"
+            aria-label="Buscar equipo o torneo"
+          />
+          {searchQuery && (
+            <button type="button" className="sq" onClick={() => onSearchChange('')} aria-label="Borrar la búsqueda"><X size={18} /></button>
           )}
-        </div>
+        </label>
 
-        {/* Right Zone: Membresía + Sincronizar + Fondo + Exportar (Lenguaje unificado .cyber-chrome-chip) */}
-        <div data-tour="tour-header-actions" className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Indicador de Tiempo de Membresía / Prueba VIP (Oculto mientras el cobro esté suspendido) */}
+        <div className="acts" ref={moreRef}>
           {!freeAccessMode && userPlanData && (
-            userPlanData.isPermanent ? (
-              <div
-                className="cyber-chrome-chip cyber-chrome-chip-gold cursor-default select-none"
-                title="Acceso Propietario / Vitalicio Activo"
-              >
-                <Crown className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
-                <span className="hidden sm:inline font-mono tabular-nums font-bold">Vitalicio</span>
-                <span className="sm:hidden font-mono tabular-nums text-[11px] font-bold">VIP</span>
-              </div>
-            ) : userPlanData.isExpired || userPlanData.daysRemaining === 0 ? (
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('open-vip-payment-modal'))}
-                className="cyber-chrome-chip cyber-chrome-chip-gold"
-                title="Tu acceso VIP ha finalizado. Clic para reactivar tu pase"
-              >
-                <Clock className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
-                <span className="font-mono tabular-nums font-bold text-white text-xs">0d</span>
-                <span className="hidden sm:inline font-sans text-[11px] font-semibold">Renovar</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('open-vip-payment-modal'))}
-                className="cyber-chrome-chip cyber-chrome-chip-gold"
-                title={`Te quedan ${userPlanData.daysRemaining ?? 0} ${(userPlanData.daysRemaining ?? 0) === 1 ? 'día' : 'días'} de acceso VIP. Clic para recargar o ver opciones`}
-              >
-                <Clock className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
-                <span className="font-mono tabular-nums font-bold text-white text-xs">
-                  {userPlanData.daysRemaining ?? 0}d
-                </span>
-                <span className="hidden sm:inline font-sans text-[11px] font-semibold">VIP</span>
+            userPlanData.isPermanent ? <span className="plan">VIP</span> : (
+              <button type="button" className="plan" onClick={() => window.dispatchEvent(new CustomEvent('open-vip-payment-modal'))}>
+                {userPlanData.isExpired || daysLeft === 0 ? 'Renovar' : `${daysLeft} ${daysLeft === 1 ? 'día' : 'días'}`}
               </button>
             )
           )}
-
-          {/* Histórico Semanal / Auditoría Verificada */}
-          <button
-            type="button"
-            onClick={() => onOpenGuideModal('AUDIT')}
-            className="cyber-chrome-chip cyber-chrome-chip-gold"
-            title="Ver resultados, estadísticas y auditoría de los últimos 7 días"
-          >
-            <ShieldCheck className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
-            <span className="hidden md:inline font-sans font-semibold text-white">Histórico 7d</span>
-          </button>
-
-          {/* Modo Claro / Oscuro */}
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="cyber-chrome-chip"
-            title={isLight ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
-            aria-label={isLight ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
-          >
-            {isLight ? (
-              <Moon className="w-3.5 h-3.5 text-[#475569] shrink-0" strokeWidth={2} />
-            ) : (
-              <Sun className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
-            )}
-            <span className="hidden xl:inline">{isLight ? 'Oscuro' : 'Claro'}</span>
-          </button>
-
-          {/* Export Dropdown (Excel / PDF) */}
-          <div className="relative" ref={downloadMenuRef}>
-            <button
-              type="button"
-              onClick={() => setIsDownloadMenuOpen(!isDownloadMenuOpen)}
-              disabled={currentTotalVisible === 0}
-              className="cyber-chrome-chip disabled:opacity-40"
-              title="Exportar pronósticos y estadísticas a Excel o PDF"
-            >
-              <Download className="w-3.5 h-3.5 text-[#e2b95f] shrink-0" strokeWidth={2} />
-              <span className="hidden md:inline font-mono tabular-nums">
-                {hasSelection ? `Exportar (${selectedCount})` : 'Exportar'}
-              </span>
-              <ChevronDown
-                className={`w-3 h-3 text-[#8f8778] transition-transform ${
-                  isDownloadMenuOpen ? 'rotate-180' : ''
-                }`}
-                strokeWidth={2}
-              />
-            </button>
-
-            {isDownloadMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-60 rounded-xl cyber-glass-dropdown py-2 z-50 text-white shadow-2xl">
-                <div className="px-3.5 py-1.5 border-b border-[#38342e] flex items-center justify-between">
-                  <span className="text-[11px] font-mono tabular-nums font-bold text-[#b0a798]">
-                    {hasSelection ? `${selectedCount} seleccionados` : `Todos (${currentTotalVisible})`}
-                  </span>
-                  {hasSelection && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClearSelection();
-                        setIsDownloadMenuOpen(false);
-                      }}
-                      className="text-[11px] text-[#e2b95f] hover:underline font-medium cursor-pointer"
-                    >
-                      Limpiar
-                    </button>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onDownloadExcel(hasSelection);
-                    setIsDownloadMenuOpen(false);
-                  }}
-                  className="w-full px-3.5 py-2.5 text-left text-xs hover:bg-[#292622] flex items-center gap-2.5 transition-colors cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-4 h-4 text-[#e2b95f] shrink-0" strokeWidth={2} />
-                  <div>
-                    <div className="font-semibold text-white">Descargar Excel (.csv)</div>
-                    <div className="text-[10px] text-[#b0a798]">Tabla completa de probabilidades</div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onDownloadPDF(hasSelection);
-                    setIsDownloadMenuOpen(false);
-                  }}
-                  className="w-full px-3.5 py-2.5 text-left text-xs hover:bg-[#292622] flex items-center gap-2.5 transition-colors cursor-pointer"
-                >
-                  <FileText className="w-4 h-4 text-[#b0a798] shrink-0" strokeWidth={2} />
-                  <div>
-                    <div className="font-semibold text-white">Descargar Informe PDF</div>
-                    <div className="text-[10px] text-[#b0a798]">Resumen ejecutivo listo para compartir</div>
-                  </div>
-                </button>
-
-                <div className="border-t border-[#38342e] mt-1 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenGuideModal('GUIDE');
-                      setIsDownloadMenuOpen(false);
-                    }}
-                    className="w-full px-3.5 py-2 text-left text-xs hover:bg-[#292622] flex items-center gap-2.5 text-[#b0a798] hover:text-white cursor-pointer"
-                  >
-                    <BookOpen className="w-3.5 h-3.5 text-[#e2b95f]" strokeWidth={2} />
-                    <span>Guía y Glosario A-Z</span>
-                  </button>
-                  {onOpenOnboardingTour && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onOpenOnboardingTour();
-                        setIsDownloadMenuOpen(false);
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs hover:bg-[#292622] flex items-center gap-2.5 text-[#b0a798] hover:text-[#e2b95f] cursor-pointer"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-[#e2b95f]" strokeWidth={2} />
-                      <span>Tour de Inicio Rápido</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onLogoutSession();
-                      setIsDownloadMenuOpen(false);
-                    }}
-                    className="w-full px-3.5 py-2 text-left text-xs hover:bg-[#292622] flex items-center gap-2.5 text-[#b0a798] hover:text-white font-medium cursor-pointer"
-                  >
-                    <Power className="w-3.5 h-3.5" strokeWidth={2} />
-                    <span>Cerrar Sesión</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
           <PWAInstallButton />
-        </div>
-      </div>
-
-      {/* Fila 2: Sub-barra Compacta de Búsqueda y Selector de Días */}
-      <div className="border-t border-[#2c2925] bg-[#141311]/90 px-3 sm:px-6 py-1.5 transition-colors">
-        <div data-tour="tour-search-date" className="max-w-6xl mx-auto flex items-center gap-2">
-          {onSearchChange && (
-            <div className="relative flex-1 min-w-0">
-              <Search
-                className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#8f8778] pointer-events-none"
-                strokeWidth={2}
-              />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                placeholder={
-                  activeSport === 'NBA'
-                    ? 'Buscar equipo o jugador'
-                    : 'Buscar equipo o liga'
-                }
-                className="w-full h-8 bg-[#1f1d1a] border border-[#38342e] focus:border-[#e2b95f] rounded-xl pl-8 pr-7 text-xs font-sans text-white placeholder-[#8f8778] focus:outline-none transition-all"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => onSearchChange('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#b0a798] hover:text-white text-xs p-0.5 cursor-pointer"
-                  aria-label="Limpiar búsqueda"
-                >
-                  ✕
-                </button>
-              )}
+          <button type="button" className="sq" data-tour="more" aria-expanded={isMoreOpen} aria-label="Más opciones" title="Más opciones" onClick={() => setIsMoreOpen(!isMoreOpen)}>
+            <MoreVertical size={22} />
+          </button>
+          {isMoreOpen && (
+            <div className="drop">
+              {option(<FileSpreadsheet />, `Descargar Excel${what}`, () => onDownloadExcel(hasSelection), visibleCount === 0)}
+              {option(<FileText />, `Descargar PDF${what}`, () => onDownloadPDF(hasSelection), visibleCount === 0)}
+              {hasSelection && option(<X />, 'Quitar la selección', onClearSelection)}
+              {option(<History />, 'Resultados de los últimos 7 días', onOpenAudit)}
+              {option(<Sparkles />, 'Recorrido por la app', onOpenTour)}
             </div>
-          )}
-
-          {activeSport === 'NBA' && currentDate && onDateChange && (
-            <select
-              value={currentDate}
-              onChange={(e) => onDateChange(e.target.value)}
-              className="h-8 bg-[#1f1d1a] hover:bg-[#292622] border border-[#38342e] focus:border-[#e2b95f] rounded-xl px-3 text-xs font-mono tabular-nums font-bold text-white focus:outline-none cursor-pointer shrink-0 transition-colors"
-              title="Consultar programación (hasta 5 días)"
-            >
-              {fiveDays.map((d) => (
-                <option key={d.dateStr} value={d.dateStr} className="bg-[#1f1d1a] text-white">
-                  {d.label}
-                </option>
-              ))}
-            </select>
           )}
         </div>
       </div>

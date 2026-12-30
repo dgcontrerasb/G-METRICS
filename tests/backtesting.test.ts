@@ -13,8 +13,6 @@ import {
   parseEspnClosingOdds,
   type MatchClosingUpdate
 } from '../src/services/closingOdds';
-import { buildNBAH2HAnalysis } from '../src/services/nbaEngine';
-import type { NBAMatchFixture } from '../src/types';
 
 const side = (moneyLine: string) => ({ close: { moneyLine: { american: moneyLine } } });
 const provider = (name: string, home: string, away: string, close: Record<string, string>) => ({
@@ -156,25 +154,5 @@ describe('liquidación', () => {
     assert.equal(evaluateModelPredictionOutcome('1X2_HOME', match), null);
     assert.equal(evaluateModelPredictionOutcome('1X2_HOME', { ...match, wentToExtraTime: false }), 1);
     assert.equal(evaluateModelPredictionOutcome('1X2_HOME', { homeScore: NaN, awayScore: 0 }), null);
-  });
-});
-
-describe('historial directo NBA', () => {
-  const team = (name: string) => ({ name, shortName: name, logo: '' });
-  const fixture = {
-    id: 'x', espnEventId: '99', homeEspnId: '18', homeTeam: team('Knicks'), awayTeam: team('Spurs')
-  } as unknown as NBAMatchFixture;
-  const game = (id: string, completed: boolean, home: string, hs: string, away: string, as: string) => ({
-    id, date: '2026-12-25T17:00:00Z', statusType: { completed },
-    competitors: [{ homeAway: 'home', team: { id: home }, score: hs }, { homeAway: 'away', team: { id: away }, score: as }]
-  });
-
-  it('muestra solo duelos jugados y nunca inventa', () => {
-    assert.equal(buildNBAH2HAnalysis(fixture, [{ events: [game('1', false, '24', '0', '18', '0')] }], 220), null);
-    const h2h = buildNBAH2HAnalysis(fixture, [{ events: [game('1', true, '24', '93', '18', '91')] }], 220)!;
-    assert.equal(h2h.totalMatches, 1);
-    assert.equal(h2h.awayWins, 1);
-    assert.equal(h2h.recentMatches[0].homeShortName, 'Spurs');
-    assert.equal(h2h.underCount, 1);
   });
 });

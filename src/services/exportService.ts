@@ -212,9 +212,7 @@ export function exportNBAToExcel(items: NBAExportItem[], fileNamePrefix = 'Prono
     '1Q Proyectado',
     '2Q Proyectado',
     '3Q Proyectado',
-    '4Q Proyectado',
-    'Estrella Local (Pts/3PM)',
-    'Estrella Visita (Pts/3PM)'
+    '4Q Proyectado'
   ];
 
   const rows = items.map(({ fixture, analysis }) => {
@@ -229,12 +227,6 @@ export function exportNBAToExcel(items: NBAExportItem[], fileNamePrefix = 'Prono
     const q2 = analysis.quarterProjections.find((q) => q.quarter === 'Q2');
     const q3 = analysis.quarterProjections.find((q) => q.quarter === 'Q3');
     const q4 = analysis.quarterProjections.find((q) => q.quarter === 'Q4');
-
-    const starH = analysis.playerProps.find((p) => p.team === fixture.homeTeam.shortName);
-    const starA = analysis.playerProps.find((p) => p.team === fixture.awayTeam.shortName);
-
-    const starHText = starH ? `${starH.name}: ${starH.projectedPoints} pts / ${starH.projected3pm} 3PM` : '—';
-    const starAText = starA ? `${starA.name}: ${starA.projectedPoints} pts / ${starA.projected3pm} 3PM` : '—';
 
     return [
       `"${fixture.date}"`,
@@ -252,9 +244,7 @@ export function exportNBAToExcel(items: NBAExportItem[], fileNamePrefix = 'Prono
       `"${q1 ? `${q1.projectedHome}-${q1.projectedAway} (O/U ${q1.overLine})` : '—'}"`,
       `"${q2 ? `${q2.projectedHome}-${q2.projectedAway} (O/U ${q2.overLine})` : '—'}"`,
       `"${q3 ? `${q3.projectedHome}-${q3.projectedAway} (O/U ${q3.overLine})` : '—'}"`,
-      `"${q4 ? `${q4.projectedHome}-${q4.projectedAway} (O/U ${q4.overLine})` : '—'}"`,
-      `"${starHText}"`,
-      `"${starAText}"`
+      `"${q4 ? `${q4.projectedHome}-${q4.projectedAway} (O/U ${q4.overLine})` : '—'}"`
     ].join(';');
   });
 
@@ -310,12 +300,10 @@ export function exportNBAToPDF(items: NBAExportItem[], title = 'Reporte de Pron�
   doc.text(`Generado el ${nowStr} · Total de partidos NBA: ${items.length}`, 30, 48);
 
   const tableHead = [
-    ['Hora (COL)', 'Partido (Local vs Visita)', 'Prob. Local', 'Prob. Visita', 'Total Pts', 'Ritmo', 'Spread', '1Q Proy', 'Estrella Principal']
+    ['Hora (COL)', 'Partido (Local vs Visita)', 'Prob. Local', 'Prob. Visita', 'Total Pts', 'Ritmo', 'Spread', '1Q Proy']
   ];
 
   const tableBody = items.map(({ fixture, analysis }) => {
-    const star = analysis.playerProps[0];
-    const starText = star ? `${star.name} (${star.projectedPoints} pts, ${star.projected3pm} 3PM)` : '—';
     const q1 = analysis.quarterProjections.find((q) => q.quarter === 'Q1');
     const q1Text = q1 ? `${q1.projectedHome}-${q1.projectedAway}` : '—';
 
@@ -327,8 +315,7 @@ export function exportNBAToPDF(items: NBAExportItem[], title = 'Reporte de Pron�
       `${analysis.projectedTotalPoints} pts\n(O/U ${analysis.fairTotalLine})`,
       `${analysis.expectedPace}`,
       formatFavoriteSpread(analysis.fairSpread, fixture.homeTeam.shortName, fixture.awayTeam.shortName),
-      q1Text,
-      starText
+      q1Text
     ];
   });
 
@@ -354,14 +341,13 @@ export function exportNBAToPDF(items: NBAExportItem[], title = 'Reporte de Pron�
     },
     columnStyles: {
       0: { cellWidth: 60, halign: 'center' },
-      1: { cellWidth: 160, fontStyle: 'bold' },
+      1: { cellWidth: 325, fontStyle: 'bold' },
       2: { cellWidth: 60, halign: 'center', textColor: [5, 150, 105], fontStyle: 'bold' },
       3: { cellWidth: 60, halign: 'center', textColor: [37, 99, 235], fontStyle: 'bold' },
       4: { cellWidth: 80, halign: 'center', fontStyle: 'bold' },
       5: { cellWidth: 55, halign: 'center' },
       6: { cellWidth: 55, halign: 'center' },
-      7: { cellWidth: 65, halign: 'center' },
-      8: { cellWidth: 185 }
+      7: { cellWidth: 85, halign: 'center' }
     },
     alternateRowStyles: {
       fillColor: [254, 252, 232]

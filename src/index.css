@@ -3,118 +3,31 @@
 
 /* Los grises azulados y verdes de Tailwind pasan a la paleta cálida de la app. */
 @theme {
-  --color-slate-50: #faf8f3; --color-slate-100: #f5f0e6; --color-slate-200: #e6dfd1; --color-slate-300: #cfc7b7;
-  --color-slate-400: #b0a798; --color-slate-500: #8f8778; --color-slate-600: #655d51; --color-slate-700: #4a443b;
-  --color-slate-800: #38342e; --color-slate-900: #1f1d1a; --color-slate-950: #141311;
-  --color-emerald-300: #b5d3b4; --color-emerald-400: #94c096; --color-emerald-500: #5f9466; --color-emerald-600: #477a50;
+  --color-slate-50: #f1f0ed; --color-slate-100: #dce0e1; --color-slate-200: #d2d7d9; --color-slate-300: #c3cacd;
+  --color-slate-400: #adb5b9; --color-slate-500: #a0a9ad; --color-slate-600: #5b666c; --color-slate-700: #475056;
+  --color-slate-800: #33393d; --color-slate-900: #2a2f32; --color-slate-950: #212528;
+  --color-emerald-300: #b5d3b4; --color-emerald-400: #9fc6a8; --color-emerald-500: #5f9466; --color-emerald-600: #3f7049;
+  --color-rose-300: #ebb9bf; --color-rose-400: #e4a1a9; --color-rose-500: #b0485c; --color-rose-600: #963349;
+  --color-amber-200: #e8d3a0; --color-amber-300: #dfc381; --color-amber-400: #d8b566; --color-amber-500: #c9a556;
+  --color-sky-300: #bcd3df; --color-sky-400: #a5c3d3; --color-cyan-400: #a5c3d3; --color-red-400: #e4a1a9;
 }
 
+/* Nombres anteriores: apuntan a los colores de gold.css para no tener dos paletas. */
 :root,
-[data-theme="dark"] {
-  color-scheme: dark;
-  --bg-primary: #141311;
-  --bg-secondary: #1a1816;
-  --bg-surface: #1b1916;
-  --bg-card: #1f1d1a;
-  --bg-card-hover: #292622;
-  --bg-elevated: #2b2824;
-  --border-hairline: rgba(255, 255, 255, 0.08);
-  --border-subtle: #38342e;
-  --border-subtle-dark: #2c2925;
-  --border-light: rgba(255, 255, 255, 0.08);
-  --text-primary: #f5f0e6;
-  --text-secondary: #dcd4c5;
-  --text-muted: #b0a798;
-  --text-dim: #8f8778;
-  --accent-cyber: #8ab88d;
-  --accent-cyber-glow: rgba(0, 230, 118, 0.22);
-  --accent-cyber-subtle: rgba(0, 230, 118, 0.08);
-  --accent-cyber-border: rgba(0, 230, 118, 0.35);
-  --brand-gold: #e2b95f;
-  --brand-gold-glow: rgba(226,185,95, 0.22);
-  --brand-gold-subtle: rgba(226,185,95, 0.10);
-  --brand-gold-border: rgba(226,185,95, 0.45);
-  --accent-live: #e58d9a;
-  --row-zebra: rgba(255, 255, 255, 0.018);
-  --scrollbar-track: #141311;
-  --scrollbar-thumb: #38342e;
-  --scrollbar-thumb-hover: #5b544a;
+.preserve-dark {
+  --bg-primary: var(--gx-bg); --bg-secondary: var(--gx-sf); --bg-surface: var(--gx-sf); --bg-card: var(--gx-sf);
+  --bg-card-hover: var(--gx-sf2); --bg-elevated: var(--gx-sf2);
+  --border-hairline: var(--gx-ln); --border-subtle: var(--gx-ln); --border-subtle-dark: var(--gx-ln); --border-light: var(--gx-ln);
+  --text-primary: var(--gx-ink); --text-secondary: var(--gx-ink); --text-muted: var(--gx-mut); --text-dim: var(--gx-mut);
+  --accent-cyber: var(--gx-gold); --brand-gold: var(--gx-gold); --accent-live: var(--gx-wine);
+  --accent-cyber-glow: color-mix(in srgb, var(--gx-fill) 20%, transparent); --brand-gold-glow: var(--accent-cyber-glow);
+  --accent-cyber-subtle: color-mix(in srgb, var(--gx-fill) 12%, transparent); --brand-gold-subtle: var(--accent-cyber-subtle);
+  --accent-cyber-border: color-mix(in srgb, var(--gx-gold) 50%, transparent); --brand-gold-border: var(--accent-cyber-border);
+  --row-zebra: color-mix(in srgb, var(--gx-ink) 3%, transparent);
+  --scrollbar-track: var(--gx-bg); --scrollbar-thumb: var(--gx-ln); --scrollbar-thumb-hover: var(--gx-mid);
 }
-
-[data-theme="light"] {
-  color-scheme: light;
-  --bg-primary: #edeae4;
-  --bg-secondary: #ffffff;
-  --bg-surface: #ffffff;
-  --bg-card: #ffffff;
-  --bg-card-hover: #f6f3ed;
-  --bg-elevated: #f0ebe1;
-  --border-hairline: #d9d3c7;
-  --border-subtle: #cfc7b7;
-  --border-subtle-dark: #c4bba9;
-  --border-light: rgba(60, 45, 20, 0.08);
-  --text-primary: #1c1916;
-  --text-secondary: #3f392f;
-  --text-muted: #655d51;
-  --text-dim: #756c5e;
-  --accent-cyber: #3d6b45;
-  --accent-cyber-glow: rgba(4, 120, 87, 0.14);
-  --accent-cyber-subtle: rgba(4, 120, 87, 0.08);
-  --accent-cyber-border: rgba(4, 120, 87, 0.32);
-  --brand-gold: #80590a;
-  --brand-gold-glow: rgba(128, 89, 10, 0.14);
-  --brand-gold-subtle: rgba(128, 89, 10, 0.09);
-  --brand-gold-border: rgba(128, 89, 10, 0.35);
-  --accent-live: #7a1f30;
-  --row-zebra: rgba(60, 45, 20, 0.024);
-  --scrollbar-track: #f6f3ed;
-  --scrollbar-thumb: #c4bba9;
-  --scrollbar-thumb-hover: #a39a89;
-}
-
-[data-palette="emerald"] {
-  --accent-cyber: #8ab88d;
-  --accent-cyber-glow: rgba(0, 230, 118, 0.22);
-  --accent-cyber-subtle: rgba(0, 230, 118, 0.08);
-  --accent-cyber-border: rgba(0, 230, 118, 0.35);
-}
-
-[data-theme="light"][data-palette="emerald"] {
-  --accent-cyber: #3d6b45;
-}
-
-[data-palette="gold"] {
-  --accent-cyber: #e2b95f;
-  --accent-cyber-glow: rgba(226,185,95, 0.22);
-  --accent-cyber-subtle: rgba(226,185,95, 0.10);
-  --accent-cyber-border: rgba(226,185,95, 0.45);
-}
-
-[data-theme="light"][data-palette="gold"] {
-  --accent-cyber: #80590a;
-}
-
-[data-palette="sapphire"] {
-  --accent-cyber: #00e5ff;
-  --accent-cyber-glow: rgba(0, 229, 255, 0.22);
-  --accent-cyber-subtle: rgba(0, 229, 255, 0.08);
-  --accent-cyber-border: rgba(0, 229, 255, 0.35);
-}
-
-[data-theme="light"][data-palette="sapphire"] {
-  --accent-cyber: #0369a1;
-}
-
-[data-palette="crimson"] {
-  --accent-cyber: #ff2a5f;
-  --accent-cyber-glow: rgba(255, 42, 95, 0.22);
-  --accent-cyber-subtle: rgba(255, 42, 95, 0.08);
-  --accent-cyber-border: rgba(255, 42, 95, 0.35);
-}
-
-[data-theme="light"][data-palette="crimson"] {
-  --accent-cyber: #7a1f30;
-}
+:root { color-scheme: dark; }
+[data-theme="light"] { color-scheme: light; }
 
 html {
   font-size: 16px;
@@ -161,73 +74,17 @@ input[type="text"].font-mono {
   font-feature-settings: "tnum" 1, "zero" 1 !important;
 }
 
-/* Standardize radius utility */
-.cyber-rounded {
-  border-radius: 8px !important;
-}
-
 /* 3. Alternating Horizontal Data Rows for High Legibility */
-table tbody tr:nth-child(even),
-.cyber-table tbody tr:nth-child(even) {
+table tbody tr:nth-child(even) {
   background-color: var(--row-zebra) !important;
 }
 
-table tbody tr:nth-child(odd),
-.cyber-table tbody tr:nth-child(odd) {
+table tbody tr:nth-child(odd) {
   background-color: transparent !important;
 }
 
-table tbody tr:hover,
-.cyber-table tbody tr:hover {
+table tbody tr:hover {
   background-color: var(--accent-cyber-subtle) !important;
-}
-
-/* Clear Visual Hierarchy: Final numbers have heavier weight than descriptive labels */
-.stat-val,
-.metric-num,
-.odds-num {
-  font-weight: 700 !important;
-  color: var(--text-primary) !important;
-  font-variant-numeric: tabular-nums !important;
-}
-
-.stat-label,
-.metric-lbl {
-  font-weight: 500 !important;
-  color: var(--text-muted) !important;
-}
-
-/* 4. Subtle Pulse for Active Live Signals */
-@keyframes cyberNeonPulse {
-  0%, 100% {
-    box-shadow: 0 0 6px var(--accent-cyber-glow);
-    border-color: var(--accent-cyber-border);
-  }
-  50% {
-    box-shadow: 0 0 12px var(--accent-cyber-glow);
-    border-color: var(--accent-cyber);
-  }
-}
-
-.cyber-glow {
-  animation: cyberNeonPulse 2.4s infinite ease-in-out;
-}
-
-/* 5. Top Navigation & Dropdowns (Zero heavy blur overhead on scroll) */
-.cyber-glass-nav {
-  background-color: var(--bg-primary) !important;
-  border-bottom: 1px solid var(--border-hairline) !important;
-}
-
-.cyber-glass-dropdown {
-  background-color: var(--bg-surface) !important;
-  border: 1px solid var(--border-subtle) !important;
-  border-radius: 8px !important;
-  box-shadow: 0 12px 28px -8px rgba(0, 0, 0, 0.35);
-}
-
-[data-theme="light"] .cyber-glass-dropdown {
-  box-shadow: 0 12px 28px -8px rgba(60, 45, 20, 0.14);
 }
 
 /* 6. Global Form Controls */
@@ -266,295 +123,30 @@ select:focus {
   background: var(--scrollbar-thumb-hover);
 }
 
-/* 8. G METRICS Official Brand Typography */
-.gmetrics-brand-title {
-  font-family: 'Orbitron', 'Cinzel', 'Plus Jakarta Sans', sans-serif;
-  font-weight: 900;
-  letter-spacing: 0.045em;
-  text-transform: uppercase;
-  color: #ffffff;
-  -webkit-text-stroke: 0.7px #d9b114;
-  paint-order: stroke fill;
-  text-shadow:
-    0 1px 0 rgba(217, 177, 20, 0.55),
-    0 2px 8px rgba(0, 0, 0, 0.75);
-}
-
-[data-theme="light"] .gmetrics-brand-title {
-  color: #0f172a;
-  -webkit-text-stroke: 0.4px #9a7700;
-  text-shadow: 0 1px 0 rgba(154, 119, 0, 0.22);
-}
-
-/* 9. G METRICS Unified Loader */
-.gmetrics-dark-pulse {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-weight: 900;
-  font-size: 1.15rem;
-  letter-spacing: 0.16em;
-  color: var(--brand-gold);
-  text-transform: uppercase;
-  animation: gmetricsBrandPulse 1s infinite alternate ease-in-out;
-}
-
-@keyframes gmetricsBrandPulse {
-  0% {
-    opacity: 0.45;
-    transform: scale(0.98);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1.03);
-  }
-}
-
-/* 10. Editorial Surface Helpers (Theme-aware) */
-.bento-card-gold {
-  background: var(--bg-surface);
-  border: 1px solid var(--brand-gold-border);
-  box-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.45);
-}
-
-[data-theme="light"] .bento-card-gold {
-  box-shadow: 0 8px 22px -12px rgba(60, 45, 20, 0.12);
-}
-
-.bento-floating-dock {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-hairline);
-  box-shadow: 0 14px 32px -14px rgba(0, 0, 0, 0.5);
-}
-
-[data-theme="light"] .bento-floating-dock {
-  box-shadow: 0 10px 28px -12px rgba(60, 45, 20, 0.12);
-}
-
-.bento-pill-gold {
-  background: var(--brand-gold-subtle);
-  border: 1px solid var(--brand-gold-border);
-  color: var(--brand-gold);
-}
-
-.bento-pill-emerald {
-  background: var(--accent-cyber-subtle);
-  border: 1px solid var(--accent-cyber-border);
-  color: var(--accent-cyber);
-}
-
-/* Unified Editorial Chip System */
-.cyber-chrome-chip {
-  height: 2rem;
-  padding-left: 0.65rem;
-  padding-right: 0.65rem;
-  border-radius: 0.45rem;
-  background-color: transparent;
-  border: 1px solid var(--border-hairline);
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-  cursor: pointer;
-}
-
-.cyber-chrome-chip:hover {
-  background-color: var(--bg-card-hover);
-  border-color: var(--border-subtle);
-  color: var(--text-primary);
-}
-
-.cyber-chrome-chip-active {
-  background-color: var(--brand-gold-subtle);
-  border: 1px solid var(--brand-gold-border);
-  color: var(--text-primary);
-}
-
-.cyber-chrome-chip-gold {
-  background-color: transparent;
-  border: 1px solid var(--brand-gold-border);
-  color: var(--brand-gold);
-}
-
-.cyber-chrome-chip-gold:hover {
-  background-color: var(--brand-gold-subtle);
-  border-color: var(--brand-gold);
-  color: var(--text-primary);
-}
-
 /* ============================================================
-   11. Light Mode Contrast Safety Net (Anti-Invisible-Text Shield)
-   Ensures 100% of views — including Admin, Billing/ProGate, Guide,
-   NBA, Soccer & Modals — never render white/faint text on light surfaces.
-   Solid accent buttons & tactical pitches (.preserve-dark) keep high contrast.
+   11. Lectura en los dos modos. Los tonos de Tailwind que quedan
+   se traducen aquí a los colores de gold.css.
    ============================================================ */
-[data-theme="light"] [class*="bg-[#141311]"],
-[data-theme="light"] [class*="bg-[#151412]"],
-[data-theme="light"] [class*="bg-[#090c11]"],
-[data-theme="light"] [class*="bg-[#0a0d14]"],
-[data-theme="light"] [class*="bg-[#1a1816]"],
-[data-theme="light"] [class*="bg-[#080b10]"],
-[data-theme="light"] [class*="bg-[#06080d]"],
-[data-theme="light"] [class*="bg-[#141311/"],
-[data-theme="light"] [class*="bg-[#151412/"] {
-  background-color: var(--bg-primary) !important;
-}
+.text-white:not([class*="bg-emerald-"]):not([class*="bg-green-"]):not([class*="bg-red-"]):not([class*="bg-rose-"]):not([class*="bg-blue-"]):not(.on-accent),
+[class*="text-white/"], .text-slate-100, .text-slate-200, .text-slate-300 { color: var(--gx-ink); }
+.text-slate-400, .text-slate-500, .text-slate-600 { color: var(--gx-mut); }
+.text-amber-200, .text-amber-300, .text-amber-400, .text-amber-500, .text-amber-600, .text-yellow-300, .text-yellow-400, .text-orange-400 { color: var(--gx-gold); }
+.text-emerald-200, .text-emerald-300, .text-emerald-400, .text-emerald-500, .text-green-400 { color: var(--gx-ok); }
+.text-rose-200, .text-rose-300, .text-rose-400, .text-rose-500, .text-red-300, .text-red-400, .text-red-500 { color: var(--gx-wine); }
+.text-sky-300, .text-sky-400, .text-cyan-300, .text-cyan-400, .text-blue-400, .text-purple-400, .text-purple-300, .text-indigo-300, .text-indigo-400 { color: var(--gx-info); }
+.hover\:text-white:hover, .group:hover .group-hover\:text-white { color: var(--gx-ink); }
+.on-accent, .on-accent * { color: #ffffff; }
 
-[data-theme="light"] [class*="bg-[#1f1d1a]"],
-[data-theme="light"] [class*="bg-[#1c1a17]"],
-[data-theme="light"] [class*="bg-[#1b1916]"],
-[data-theme="light"] [class*="bg-[#1d1b18]"],
-[data-theme="light"] [class*="bg-slate-900"],
-[data-theme="light"] [class*="bg-slate-950"],
-[data-theme="light"] [class*="bg-zinc-900"],
-[data-theme="light"] [class*="bg-neutral-900"] {
-  background-color: var(--bg-surface) !important;
-}
-
-[data-theme="light"] [class*="bg-[#292622]"],
-[data-theme="light"] [class*="bg-[#2a2723]"],
-[data-theme="light"] [class*="bg-slate-800"],
-[data-theme="light"] [class*="bg-zinc-800"] {
-  background-color: var(--bg-elevated) !important;
-}
-
-/* Neutralize dark card/panel gradients in light mode */
-[data-theme="light"] [class*="from-[#1f1d1a]"],
-[data-theme="light"] [class*="from-[#141311]"],
-[data-theme="light"] [class*="from-[#151412]"],
-[data-theme="light"] [class*="from-slate-900"],
-[data-theme="light"] [class*="from-slate-950"],
-[data-theme="light"] [class*="to-[#141311]"],
-[data-theme="light"] [class*="to-[#1f1d1a]"] {
-  --tw-gradient-from: #ffffff !important;
-  --tw-gradient-via: #faf8f3 !important;
-  --tw-gradient-to: #f6f3ed !important;
-}
-
-/* Soft translucent containers in light mode (excluding modal backdrops) */
-[data-theme="light"] [class*="bg-black/40"]:not(.modal-backdrop-dim),
-[data-theme="light"] [class*="bg-black/50"]:not(.modal-backdrop-dim),
-[data-theme="light"] [class*="bg-black/60"]:not(.modal-backdrop-dim),
-[data-theme="light"] [class*="bg-black/30"]:not(.modal-backdrop-dim),
-[data-theme="light"] [class*="bg-black/20"]:not(.modal-backdrop-dim) {
-  background-color: #ffffff !important;
-}
-
-[data-theme="light"] [class*="bg-white/5"],
-[data-theme="light"] [class*="bg-white/10"] {
-  background-color: rgba(60, 45, 20, 0.05) !important;
-}
-
-/* Modal backdrops stay dimmed cleanly */
-[data-theme="light"] .modal-backdrop-dim {
-  background-color: rgba(60, 45, 20, 0.45) !important;
-}
-
-/* Dark borders -> Crisp editorial 1px light borders */
-[data-theme="light"] [class*="border-[#38342e]"],
-[data-theme="light"] [class*="border-[#2c2925]"],
-[data-theme="light"] [class*="border-white/"],
-[data-theme="light"] [class*="border-slate-800"],
-[data-theme="light"] [class*="border-slate-700"],
-[data-theme="light"] [class*="divide-[#38342e]"],
-[data-theme="light"] [class*="divide-white/"],
-[data-theme="light"] [class*="divide-slate-800"] {
-  border-color: var(--border-hairline) !important;
-}
-
-/* White & light-gray text -> Deep slate ink on light surfaces */
-[data-theme="light"] .text-white:not(.on-accent):not(.bg-emerald-500):not(.bg-emerald-600):not(.bg-green-600):not(.bg-red-500):not(.bg-red-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-blue-500):not(.bg-blue-600):not(.bg-indigo-600):not(.bg-purple-600),
-[data-theme="light"] [class*="text-white/"],
-[data-theme="light"] [class*="text-[#dcd4c5]"],
-[data-theme="light"] [class*="text-slate-100"],
-[data-theme="light"] [class*="text-slate-200"],
-[data-theme="light"] [class*="text-zinc-100"],
-[data-theme="light"] [class*="text-zinc-200"],
-[data-theme="light"] [class*="text-gray-100"],
-[data-theme="light"] [class*="text-gray-200"],
-[data-theme="light"] [class*="text-[#f5f0e6]"],
-[data-theme="light"] [class*="text-[#f3eee3]"] {
-  color: var(--text-primary) !important;
-}
-
-/* Hover text-white must NEVER turn text invisible white in light mode */
-[data-theme="light"] [class*="hover:text-white"]:hover,
-[data-theme="light"] .group:hover [class*="group-hover:text-white"] {
-  color: var(--text-primary) !important;
-}
-
-[data-theme="light"] [class*="text-[#b0a798]"],
-[data-theme="light"] [class*="text-slate-300"],
-[data-theme="light"] [class*="text-slate-400"],
-[data-theme="light"] [class*="text-zinc-300"],
-[data-theme="light"] [class*="text-zinc-400"],
-[data-theme="light"] [class*="text-gray-300"],
-[data-theme="light"] [class*="text-gray-400"] {
-  color: var(--text-muted) !important;
-}
-
-[data-theme="light"] [class*="text-[#8f8778]"],
-[data-theme="light"] [class*="text-slate-500"],
-[data-theme="light"] [class*="text-zinc-500"],
-[data-theme="light"] [class*="text-gray-500"] {
-  color: var(--text-dim) !important;
-}
-
-/* Neon emerald / gold accents -> High-contrast dark emerald / dark gold on light */
-[data-theme="light"] [class*="text-[#94c096]"],
-[data-theme="light"] [class*="text-[#8ab88d]"],
-[data-theme="light"] [class*="text-emerald-400"],
-[data-theme="light"] [class*="text-emerald-300"],
-[data-theme="light"] [class*="text-green-400"] {
-  color: #3d6b45 !important;
-}
-
-[data-theme="light"] [class*="text-[#e2b95f]"],
-[data-theme="light"] [class*="text-amber-400"],
-[data-theme="light"] [class*="text-amber-300"],
-[data-theme="light"] [class*="text-yellow-400"],
-[data-theme="light"] [class*="text-yellow-300"] {
-  color: #80590a !important;
-}
-
-[data-theme="light"] [class*="text-cyan-400"],
-[data-theme="light"] [class*="text-sky-400"] {
-  color: #0369a1 !important;
-}
-
-[data-theme="light"] [class*="text-rose-400"],
-[data-theme="light"] [class*="text-red-400"] {
-  color: #7a1f30 !important;
-}
-
-/* Preserve white text ONLY on explicit solid accent buttons (never wildcard ancestors!) */
-[data-theme="light"] button.bg-emerald-500,
-[data-theme="light"] button.bg-emerald-600,
-[data-theme="light"] button.bg-red-600,
-[data-theme="light"] button.bg-rose-600,
-[data-theme="light"] button.bg-blue-600,
-[data-theme="light"] button.bg-indigo-600,
-[data-theme="light"] .on-accent,
-[data-theme="light"] .on-accent * {
-  color: #ffffff !important;
-}
-
-/* Preserve dark sports pitches & courts (2D/2.5D turf & hardwood) */
-[data-theme="light"] .preserve-dark {
-  background-color: #141311 !important;
-  color: #ffffff !important;
-}
-[data-theme="light"] .preserve-dark .text-white {
-  color: #ffffff !important;
-}
-
-/* Subtle hover backgrounds in light mode */
-[data-theme="light"] [class*="hover:bg-white/"]:hover,
-[data-theme="light"] [class*="hover:bg-[#292622]"]:hover {
-  background-color: var(--bg-card-hover) !important;
-}
+[data-theme="light"] [class*="bg-slate-950"], [data-theme="light"] [class*="bg-zinc-950"] { background-color: var(--gx-bg); }
+[data-theme="light"] [class*="bg-slate-900"], [data-theme="light"] [class*="bg-zinc-900"], [data-theme="light"] [class*="bg-neutral-900"] { background-color: var(--gx-sf); }
+[data-theme="light"] [class*="bg-slate-800"], [data-theme="light"] [class*="bg-zinc-800"], [data-theme="light"] [class*="bg-slate-700"] { background-color: var(--gx-sf2); }
+[data-theme="light"] :is([class*="bg-cyan-9"], [class*="bg-sky-9"], [class*="bg-blue-9"], [class*="bg-indigo-9"], [class*="bg-purple-9"], [class*="bg-emerald-9"], [class*="bg-amber-9"], [class*="bg-rose-9"], [class*="bg-red-9"]) { background-color: var(--gx-sf2); }
+[data-theme="light"] :is([class*="from-slate-9"], [class*="to-slate-9"]) { --tw-gradient-from: var(--gx-sf); --tw-gradient-via: var(--gx-sf); --tw-gradient-to: var(--gx-sf2); }
+[data-theme="light"] :is([class*="bg-black/2"], [class*="bg-black/3"], [class*="bg-black/4"], [class*="bg-black/5"]) { background-color: var(--gx-sf2); }
+[data-theme="light"] :is([class*="border-white/"], [class*="border-slate-8"], [class*="border-slate-7"], [class*="divide-white/"], [class*="divide-slate-8"]) { border-color: var(--gx-ln); }
+/* Las canchas siguen oscuras en los dos modos. */
+.preserve-dark { color: var(--gx-ink); }
+[data-theme="light"] .preserve-dark { background-color: var(--gx-bg); }
 
 /* Inputs & selects in light mode */
 [data-theme="light"] input,
@@ -562,9 +154,10 @@ select:focus {
 [data-theme="light"] textarea {
   color: var(--text-primary) !important;
 }
-[data-theme="light"] input::placeholder,
-[data-theme="light"] textarea::placeholder {
-  color: var(--text-dim) !important;
+input::placeholder,
+textarea::placeholder {
+  color: var(--gx-mut) !important;
+  opacity: 1;
 }
 
 /* ============================================================

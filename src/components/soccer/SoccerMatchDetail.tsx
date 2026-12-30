@@ -1,17 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import type { MatchAnalysis, MatchFixture, TimelineEventItem } from '../../types';
 import { fetchMatchDetail, knownMatchDetail, type MatchDetailData } from '../../services/apiService';
 import { describePlay, type MatchCenter, type MatchPlay, type PlayKind } from '../../services/matchCenter';
 import type { MatchHistory, RecentMatch } from '../../services/matchHistory';
+import { soccerReasons, winsOf } from '../../services/matchReasons';
 import {
-  TOPICS, buildMatchPicks, clockLabel, isFinishedMatch, isLiveMatch, offInfo, teamColor, teamName,
+  TOPICS, buildMatchPicks, clockLabel, isFinishedMatch, isLiveMatch, offInfo, teamName,
   type MatchPicks, type TopicKey
 } from '../../services/soccerTopics';
 import { ProGate } from '../ProGate';
 import { LiveField } from './LiveField';
 import { PlayerSheet } from './PlayerSheet';
 import { PlayersTab, type PlayerRef } from './PlayersTab';
-import { Crest, LeagueTag, Mark, pct } from './shared';
+import { Crest, DetailHero, Mark, pct, RetryBox, useMatchFeed } from './shared';
 import { project, Turf, type Point } from './Turf';
 
 type FieldTopic = Exclude<TopicKey, 'rec'>;
@@ -40,31 +41,6 @@ const Field: React.FC<{ picks: MatchPicks; topic: FieldTopic; onTopic: (t: Field
   </div>
 );
 
-function reasons(f: MatchFixture, a: MatchAnalysis, h: MatchHistory | null | undefined): string[] {
-  const out: string[] = [];
-  const home = teamName(f, 'home');
-  const away = teamName(f, 'away');
-  const n = h?.headToHead.length || 0;
-  if (h && n > 1) {
-    const aboutGoals = /goles|marca|gol /i.test(buildMatchPicks(f, a).picks.rec.label);
-    if (aboutGoals) {
-      const goals = h.headToHead.reduce((s, m) => s + m.homeScore + m.awayScore, 0);
-      out.push(`Hubo ${(goals / n).toFixed(1)} goles por partido en sus últimos ${n} enfrentamientos.`);
-    } else {
-      out.push(`Últimos ${n} enfrentamientos: ${home} ganó ${winsOf(h, h.homeId)}, ${away} ganó ${winsOf(h, h.awayId)}.`);
-    }
-  }
-  if (h && h.homeRecent.length >= 3 && h.awayRecent.length >= 3) {
-    const wins = (l: RecentMatch[]) => l.filter((m) => m.result === 'W').length;
-    out.push(`${home} ganó ${wins(h.homeRecent)} de sus últimos ${h.homeRecent.length} y ${away} ganó ${wins(h.awayRecent)} de ${h.awayRecent.length}.`);
-  }
-  out.push(`Se esperan ${a.dixonColes.totalXG.toFixed(1)} goles en el partido.`);
-  return out;
-}
-
-const winsOf = (h: MatchHistory, id: string) =>
-  h.headToHead.filter((m) => m.homeScore !== m.awayScore && (m.homeScore > m.awayScore ? m.home.id : m.away.id) === id).length;
-
 const longDate = (iso: string) =>
   new Date(iso).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -81,7 +57,7 @@ const PicksTab: React.FC<{
       <div className="gx-best"><div>
         <small>Pronóstico principal, el que cuenta en los aciertos</small>
         <div className="r"><span className="gx-d">{rec.label}</span><span className="gx-d">{pct(rec.prob)}</span></div>
-        <ul>{reasons(f, a, history).map((x) => <li key={x}>{x}</li>)}</ul>
+        <ul>{soccerReasons(f, a, history).map((x) => <li key={x}>{x}</li>)}</ul>
         {rec.hit !== null && <p className="res"><Mark hit={rec.hit} />{rec.hit ? 'Se cumplió' : 'No se cumplió'}</p>}
       </div></div>
       <div className="gx-sec" style={{ padding: '20px 14px 4px' }}><h2>Explora el partido</h2><span>Toca un escudo</span></div>
@@ -303,6 +279,8 @@ const DataTab: React.FC<{ f: MatchFixture; center: MatchCenter | null | undefine
 
 const known = (value: string | undefined, fillers: RegExp) => (value && !fillers.test(value) ? value : null);
 
+const FEED = { known: knownMatchDetail, fetch: fetchMatchDetail, stateOf: (d: MatchDetailData) => d.center.state };
+
 export const SoccerMatchDetail: React.FC<{
   fixture: MatchFixture;
   analysis: MatchAnalysis;
@@ -313,28 +291,8 @@ export const SoccerMatchDetail: React.FC<{
   onClose?: () => void;
 }> = ({ fixture: f, analysis, startTopic, isPro, isFavorite, onToggleFavorite, onClose }) => {
   const [tab, setTab] = useState<Tab>('picks');
-  const [detail, setDetail] = useState<MatchDetailData | null | undefined>(() => knownMatchDetail(f.espnEventId));
-  const [attempt, setAttempt] = useState(0);
+  const [detail, retry] = useMatchFeed(f.espnEventId, FEED);
   const [player, setPlayer] = useState<PlayerRef | null>(null);
-
-  // Un solo pedido trae todo. Se repite cada 20 s en vivo y cada 2 min antes de empezar.
-  useEffect(() => {
-    setDetail(knownMatchDetail(f.espnEventId));
-    setPlayer(null);
-    if (!f.espnEventId) { setDetail(null); return; }
-    let alive = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = async () => {
-      const next = document.hidden ? undefined : await fetchMatchDetail(f.espnEventId!);
-      if (!alive) return;
-      if (next) setDetail(next);
-      else if (next === null) setDetail((prev) => prev || null);
-      if (next !== null && next?.center.state !== 'post') timer = setTimeout(load, next?.center.state === 'pre' ? 120_000 : 20_000);
-      else if (next === null) timer = setTimeout(load, 60_000);
-    };
-    load();
-    return () => { alive = false; clearTimeout(timer); };
-  }, [f.espnEventId, attempt]);
 
   const center = detail && detail.center;
   const history = detail && detail.history;
@@ -350,35 +308,20 @@ export const SoccerMatchDetail: React.FC<{
 
   return (
     <article className="gx gx-sheet" aria-label={`${teamName(f, 'home')} contra ${teamName(f, 'away')}`}>
-      <div
-        className="gx-hero"
-        style={{
-          '--a': teamColor(f.homeTeam.color, f.homeTeam.alternateColor),
-          '--b': teamColor(f.awayTeam.color, f.awayTeam.alternateColor, '#45413b')
-        } as React.CSSProperties}
+      <DetailHero
+        league={f.league}
+        home={{ ...f.homeTeam, name: teamName(f, 'home') }}
+        away={{ ...f.awayTeam, name: teamName(f, 'away') }}
+        middle={score ? `${score.home} - ${score.away}` : f.time}
+        status={off ? off.label : score ? clockLabel(f) : f.date}
+        isOff={Boolean(off)}
+        isFavorite={isFavorite}
+        onToggleFavorite={() => onToggleFavorite(f.id)}
+        onClose={onClose}
       >
-        <div className="gx-top">
-          {onClose ? <button type="button" onClick={onClose}>← Volver</button> : <span />}
-          <button
-            type="button"
-            aria-pressed={isFavorite}
-            aria-label={isFavorite ? 'Quitar de favoritos' : 'Guardar en favoritos'}
-            onClick={() => onToggleFavorite(f.id)}
-          >
-            <svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z" /></svg>
-          </button>
-        </div>
-        <LeagueTag league={f.league} />
-        <div className="gx-vs">
-          <div><Crest src={f.homeTeam.logo} /><p>{teamName(f, 'home')}</p></div>
-          <div className="gx-d">{score ? `${score.home} - ${score.away}` : f.time}<small className={off ? 'off' : undefined}>{off ? off.label : score ? clockLabel(f) : f.date}</small></div>
-          <div><Crest src={f.awayTeam.logo} /><p>{teamName(f, 'away')}</p></div>
-        </div>
-        <p className="gx-meta">
-          {venue && <>{venue}{city ? `, ${city}` : ''}<br /></>}
-          {(!idle || referee) && `Árbitro: ${referee || (isFinishedMatch(f) ? 'sin dato' : 'por confirmar')}`}
-        </p>
-      </div>
+        {venue && <>{venue}{city ? `, ${city}` : ''}<br /></>}
+        {(!idle || referee) && `Árbitro: ${referee || (isFinishedMatch(f) ? 'sin dato' : 'por confirmar')}`}
+      </DetailHero>
       <div className="gx-tabs" role="group" aria-label="Información del partido">
         {([['picks', 'Pronósticos'], ['field', 'Cancha'], ['data', 'Datos'], ['history', 'Historial'], ['players', 'Jugadores']] as const).map(([k, n]) => (
           <button type="button" key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{n}</button>
@@ -390,12 +333,7 @@ export const SoccerMatchDetail: React.FC<{
           <PicksTab key={f.id} f={f} a={analysis} history={history} startTopic={startTopic === 'rec' ? 'win' : startTopic} />
         </ProGate>
       )}
-      {tab !== 'picks' && detail === null && (
-        <div className="gx-box gx-retry">
-          <p>No pudimos traer los detalles de este partido.</p>
-          <button type="button" className="gx-btn" onClick={() => { setDetail(undefined); setAttempt((n) => n + 1); }}>Intentar de nuevo</button>
-        </div>
-      )}
+      {tab !== 'picks' && detail === null && <RetryBox onRetry={retry} />}
       {tab === 'field' && <LiveField key={f.id} f={f} center={center} idle={idle} onPlayer={setPlayer} />}
       {tab === 'data' && !idle && <DataTab f={f} center={center} />}
       {tab === 'history' && detail !== null && <HistoryTab f={f} history={history} />}

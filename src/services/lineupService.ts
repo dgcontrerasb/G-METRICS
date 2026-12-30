@@ -1,5 +1,4 @@
-import { MatchFixture, NBAMatchFixture, TimelineEventItem } from '../types';
-import { findNBARosterForTeam } from './nbaRostersData';
+import { MatchFixture, TimelineEventItem } from '../types';
 
 export interface SoccerPlayerInfo {
   id: string;
@@ -33,32 +32,6 @@ export interface SoccerLineupData {
   stadiumName: string;
   stadiumCity?: string;
   refereeName?: string;
-  status: LineupStatus;
-}
-
-export interface NBAPlayerRosterInfo {
-  id: string;
-  name: string;
-  number: number;
-  position: 'PG' | 'SG' | 'SF' | 'PF' | 'C';
-  ppg: number;
-  apg: number;
-  rpg: number;
-  threePm: number;
-  isInjured?: boolean;
-  injuryStatus?: 'Out' | 'GTD' | 'Probable';
-  photoUrl?: string;
-}
-
-export interface NBALineupData {
-  homeStarters: NBAPlayerRosterInfo[];
-  awayStarters: NBAPlayerRosterInfo[];
-  homeBench: NBAPlayerRosterInfo[];
-  awayBench: NBAPlayerRosterInfo[];
-  homeCoach: string;
-  awayCoach: string;
-  arenaName: string;
-  arenaCity: string;
   status: LineupStatus;
 }
 
@@ -521,42 +494,6 @@ export function findSoccerRosterForTeam(teamName: string) {
   return null;
 }
 
-// Real Official NBA Rosters Database
-const NBA_REAL_ROSTERS: Record<string, { coach: string; starters: NBAPlayerRosterInfo[]; bench: NBAPlayerRosterInfo[] }> = {
-  'celtics': {
-    coach: 'Joe Mazzulla',
-    starters: [
-      { id: 'bos1', name: 'Jrue Holiday', number: 4, position: 'PG', ppg: 12.8, apg: 4.8, rpg: 5.4, threePm: 2.0 },
-      { id: 'bos2', name: 'Derrick White', number: 9, position: 'SG', ppg: 15.2, apg: 5.1, rpg: 4.2, threePm: 2.7 },
-      { id: 'bos3', name: 'Jaylen Brown', number: 7, position: 'SF', ppg: 23.2, apg: 3.6, rpg: 5.5, threePm: 2.3 },
-      { id: 'bos4', name: 'Jayson Tatum', number: 0, position: 'PF', ppg: 27.4, apg: 4.9, rpg: 8.3, threePm: 3.2 },
-      { id: 'bos5', name: 'Kristaps Porzingis', number: 8, position: 'C', ppg: 20.1, apg: 2.0, rpg: 7.2, threePm: 1.9 }
-    ],
-    bench: [
-      { id: 'bos6', name: 'Al Horford', number: 42, position: 'C', ppg: 8.6, apg: 2.6, rpg: 6.4, threePm: 1.5 },
-      { id: 'bos7', name: 'Payton Pritchard', number: 11, position: 'PG', ppg: 9.6, apg: 3.4, rpg: 3.2, threePm: 1.8 },
-      { id: 'bos8', name: 'Sam Hauser', number: 30, position: 'SF', ppg: 9.0, apg: 1.0, rpg: 3.5, threePm: 2.5 },
-      { id: 'bos9', name: 'Luke Kornet', number: 40, position: 'C', ppg: 5.3, apg: 1.1, rpg: 4.1, threePm: 0.0 }
-    ]
-  },
-  'lakers': {
-    coach: 'JJ Redick',
-    starters: [
-      { id: 'lal1', name: "D'Angelo Russell", number: 1, position: 'PG', ppg: 18.0, apg: 6.3, rpg: 3.1, threePm: 2.8 },
-      { id: 'lal2', name: 'Austin Reaves', number: 15, position: 'SG', ppg: 15.9, apg: 5.5, rpg: 4.3, threePm: 1.9 },
-      { id: 'lal3', name: 'LeBron James', number: 23, position: 'SF', ppg: 25.1, apg: 8.2, rpg: 7.3, threePm: 2.2 },
-      { id: 'lal4', name: 'Rui Hachimura', number: 28, position: 'PF', ppg: 13.6, apg: 1.2, rpg: 4.3, threePm: 1.5 },
-      { id: 'lal5', name: 'Anthony Davis', number: 3, position: 'C', ppg: 24.7, apg: 3.5, rpg: 12.6, threePm: 0.4 }
-    ],
-    bench: [
-      { id: 'lal6', name: 'Dalton Knecht', number: 4, position: 'SG', ppg: 11.2, apg: 1.4, rpg: 3.1, threePm: 2.1 },
-      { id: 'lal7', name: 'Gabe Vincent', number: 7, position: 'PG', ppg: 5.4, apg: 2.1, rpg: 1.2, threePm: 1.1 },
-      { id: 'lal8', name: 'Jarred Vanderbilt', number: 2, position: 'PF', ppg: 5.2, apg: 1.2, rpg: 4.8, threePm: 0.2 },
-      { id: 'lal9', name: 'Cam Reddish', number: 5, position: 'SF', ppg: 5.4, apg: 1.0, rpg: 2.1, threePm: 0.8 }
-    ]
-  }
-};
-
 // Resolves the star attacker name for a soccer club. Returns '' when it is not known: never invents one.
 export function resolveTeamStarPlayerName(
   teamName: string,
@@ -739,76 +676,6 @@ export function getSoccerLineupData(fixture: MatchFixture): SoccerLineupData {
     stadiumName: fixture.venue?.name || '',
     stadiumCity: fixture.venue?.city || '',
     refereeName: fixture.referee?.name,
-    status: homeRoster && awayRoster ? 'PROBABLE' : 'UNAVAILABLE'
-  };
-}
-
-// NBA Lineup Data Generator (Utiliza base de 30 franquias oficiales reales y bajas oficiales de ESPN)
-export function getNBALineupData(fixture: NBAMatchFixture): NBALineupData {
-  const hName = fixture.homeTeam.name || '';
-  const aName = fixture.awayTeam.name || '';
-  const hShort = fixture.homeTeam.shortName || '';
-  const aShort = fixture.awayTeam.shortName || '';
-
-  // 1. Busca en la base de datos oficial de los 30 equipos NBA
-  const homeRoster = findNBARosterForTeam(hName) || findNBARosterForTeam(hShort) || findNBARosterForTeam(fixture.homeTeam.city || '');
-  const awayRoster = findNBARosterForTeam(aName) || findNBARosterForTeam(aShort) || findNBARosterForTeam(fixture.awayTeam.city || '');
-
-  // 2. Jugadores titulares y banca (clonados para aplicar lesiones específicas del partido)
-  const homeStarters: NBAPlayerRosterInfo[] = homeRoster
-    ? homeRoster.starters.map((p: NBAPlayerRosterInfo) => ({ ...p }))
-    : [];
-
-  const awayStarters: NBAPlayerRosterInfo[] = awayRoster
-    ? awayRoster.starters.map((p: NBAPlayerRosterInfo) => ({ ...p }))
-    : [];
-
-  const homeBench: NBAPlayerRosterInfo[] = homeRoster
-    ? homeRoster.bench.map((p: NBAPlayerRosterInfo) => ({ ...p }))
-    : [];
-
-  const awayBench: NBAPlayerRosterInfo[] = awayRoster
-    ? awayRoster.bench.map((p: NBAPlayerRosterInfo) => ({ ...p }))
-    : [];
-
-  // 3. Aplica reporte oficial de bajas y lesiones (ESPN Injuries Feed) si está disponible
-  if (Array.isArray(fixture.officialInjuries) && fixture.officialInjuries.length > 0) {
-    const applyInjuries = (list: NBAPlayerRosterInfo[]) => {
-      list.forEach((p) => {
-        const pLower = p.name.toLowerCase();
-        const found = fixture.officialInjuries?.find((inj) => {
-          const injLower = inj.athleteName.toLowerCase();
-          return pLower.includes(injLower) || injLower.includes(pLower);
-        });
-        if (found) {
-          p.isInjured = true;
-          const statusLower = found.status.toLowerCase();
-          if (statusLower.includes('out') || statusLower.includes('fuera')) {
-            p.injuryStatus = 'Out';
-          } else if (statusLower.includes('day') || statusLower.includes('question') || statusLower.includes('duda')) {
-            p.injuryStatus = 'GTD';
-          } else {
-            p.injuryStatus = 'Probable';
-          }
-        }
-      });
-    };
-    applyInjuries(homeStarters);
-    applyInjuries(awayStarters);
-    applyInjuries(homeBench);
-    applyInjuries(awayBench);
-  }
-
-  return {
-    homeStarters,
-    awayStarters,
-    homeBench,
-    awayBench,
-    homeCoach: homeRoster?.coach || '',
-    awayCoach: awayRoster?.coach || '',
-    arenaName: fixture.arena?.name || '',
-    arenaCity: fixture.arena?.city || '',
-    // Los quintetos salen del plantel guardado: no hay fuente oficial, así que nunca se marcan como confirmados
     status: homeRoster && awayRoster ? 'PROBABLE' : 'UNAVAILABLE'
   };
 }

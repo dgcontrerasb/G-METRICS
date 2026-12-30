@@ -18,14 +18,15 @@
     <meta name="twitter:description" content="Modelos probabilísticos avanzados y analítica deportiva de precisión. Deja el azar a un lado y toma decisiones con ventaja estadística." />
     <meta name="twitter:image" content="/icon.png" />
     <meta name="twitter:image:alt" content="G METRICS" />
-    <meta name="theme-color" content="#141311" />
+    <meta name="theme-color" content="#212528" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="G METRICS" />
     <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=4" />
     <link rel="icon" type="image/png" sizes="512x512" href="/icon.png?v=4" />
-    <link rel="apple-touch-icon" sizes="512x512" href="/apple-touch-icon.png?v=4" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=5" />
+    <link rel="preload" as="image" href="/logo-360.webp" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="shortcut icon" href="/favicon.png?v=4" />
     <script type="application/ld+json">
@@ -41,7 +42,7 @@
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800&family=Cinzel:wght@800;900&family=Hanken+Grotesk:wght@400;500;600;700;800&family=Orbitron:wght@800;900&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800&family=Hanken+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <script>
       (() => {
         try {
@@ -123,35 +124,32 @@
       })();
     </script>
   </head>
-  <body class="bg-[#141311] text-slate-100 antialiased selection:bg-emerald-500 selection:text-white min-h-screen">
-    <div id="pwa-critical-splash" style="position: fixed; inset: 0; z-index: 99999; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #141311; user-select: none;">
-      <img src="/icon.png?v=4" alt="G METRICS" style="width: 72px; height: 72px; object-fit: contain; margin-bottom: 14px; filter: drop-shadow(0 0 18px rgba(226,185,95,0.45));" />
-      <div class="loader"></div>
-      <p style="margin-top: 10px; font-family: 'Hanken Grotesk', system-ui, sans-serif; font-size: 12px; font-weight: 500; color: #b0a798; letter-spacing: 0.02em; text-align: center; padding: 0 24px;">
-        Sincronizando telemetría y modelos en tiempo real...
-      </p>
+  <body class="bg-[#212528] text-slate-100 antialiased selection:bg-emerald-500 selection:text-white min-h-screen">
+    <!-- Arranque: el logo queda del mismo tamaño y en el mismo sitio que en la pantalla que dibuja el celular. -->
+    <div id="pwa-critical-splash">
+      <div class="boot-logo"></div>
+      <img class="boot-name" src="/marca.webp" alt="G METRICS" width="660" height="118" />
+      <p>Cargando los partidos…</p>
     </div>
 
     <style>
-      .loader {
-        width: fit-content;
-        font-weight: 800;
-        font-family: monospace;
-        font-size: 16px;
-        letter-spacing: 0.14em;
-        color: #e2b95f;
-        animation: gmetricsPulse 1s infinite alternate ease-in-out;
-      }
-
-      .loader::before {
-        content: "G METRICS";
-      }
-
-      @keyframes gmetricsPulse {
-        0% { opacity: 0.45; transform: scale(0.98); }
-        100% { opacity: 1; transform: scale(1.02); }
-      }
+      #pwa-critical-splash { position: fixed; inset: 0; z-index: 99999; overflow: hidden; background: #212528; user-select: none; --y: calc(50% - var(--bar, 0px) / 2); }
+      #pwa-critical-splash > * { position: absolute; left: 50%; }
+      .boot-logo { top: var(--y); width: 180px; height: 173px; margin: -86.5px 0 0 -90px; background: url(/logo-360.webp) center / contain no-repeat; }
+      .boot-logo::after { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 38%, #fff3cf 50%, transparent 62%) 130% 0 / 260% 100% no-repeat; -webkit-mask: url(/logo-360.webp) center / contain no-repeat; mask: url(/logo-360.webp) center / contain no-repeat; mix-blend-mode: overlay; animation: boot-light .9s .05s ease-in-out both; }
+      .boot-name { top: calc(var(--y) + 112px); width: 190px; height: auto; margin-left: -95px; animation: boot-in .4s .1s ease-out both; }
+      #pwa-critical-splash p { top: calc(var(--y) + 168px); width: 280px; margin: 0 0 0 -140px; font: 500 15px 'Hanken Grotesk', system-ui, sans-serif; color: #c6c9c8; text-align: center; animation: boot-in .4s 3s ease-out both; }
+      @keyframes boot-light { from { background-position: 130% 0; } to { background-position: -30% 0; } }
+      @keyframes boot-in { from { opacity: 0; } }
+      @media (max-height: 480px) { .boot-logo { margin-top: -120px; } .boot-name { top: calc(var(--y) + 70px); } #pwa-critical-splash p { top: calc(var(--y) + 116px); } }
+      @media (prefers-reduced-motion: reduce) { .boot-logo::after { display: none; } .boot-name { animation: none; } }
     </style>
+    <script>
+      // El celular centra su logo contando la barra de la hora; la página empieza debajo de ella.
+      if (matchMedia('(display-mode: standalone)').matches && /Android/i.test(navigator.userAgent)) {
+        document.getElementById('pwa-critical-splash').style.setProperty('--bar', Math.min(60, Math.max(0, screen.height - innerHeight)) + 'px');
+      }
+    </script>
 
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>

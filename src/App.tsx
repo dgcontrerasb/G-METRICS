@@ -9,39 +9,39 @@ import type {
   ExportItem,
   NBAExportItem
 } from './services/exportService';
-import { DetailMatchPayload } from './components/MatchDetailModal';
-import { GuideModalTab } from './components/DidacticGuideModal';
-import { WeeklyAuditModal } from './components/WeeklyAuditModal';
+import type { HelpTab } from './components/HelpWindow';
+import { ResultsWindow } from './components/ResultsWindow';
 import { AuditPickItem, resolveAuditMatchFixture } from './services/historicalAuditService';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { AccessLockScreen } from './components/AccessLockScreen';
 import { SubscriptionAlertBanner } from './components/SubscriptionAlertBanner';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { MainAppHeader } from './components/MainAppHeader';
-import { SoccerFilterType } from './components/SoccerFilterBar';
-import { NBAFilterType } from './components/NBAFilterBar';
-import { FintechSidebar } from './components/FintechSidebar';
+import { SideMenu } from './components/SideMenu';
+import { groupByLeague, leagueKey } from './components/soccer/leagueLook';
+import { Brand } from './components/Brand';
 import { AppFooter } from './components/AppFooter';
 import { AppModalsContainer } from './components/AppModalsContainer';
 import { UserFeedbackWidget } from './components/UserFeedbackWidget';
 import { SoccerBoard, SoccerView } from './components/soccer/SoccerBoard';
 import { SoccerMatchDetail } from './components/soccer/SoccerMatchDetail';
-import { SoccerDetailOverlay } from './components/soccer/SoccerDetailOverlay';
+import { DetailOverlay } from './components/DetailOverlay';
+import { BasketBoard } from './components/basket/BasketBoard';
+import { BasketMatchDetail } from './components/basket/BasketMatchDetail';
+import { basketLeague, basketLeagueKey, groupByBasketLeague } from './components/basket/leagues';
+import { isFinishedGame, isLiveGame, isNBA, type BasketballTopic } from './services/basketballTopics';
 import { isLiveMatch, offInfo, isFinishedMatch, type TopicKey } from './services/soccerTopics';
-import { NBAWorkspaceView } from './components/workspace/NBAWorkspaceView';
-import { MatchSpotlightPanel, SpotlightPayload } from './components/MatchSpotlightPanel';
 
+type SoccerPayload = { type: 'SOCCER'; fixture: MatchFixture; analysis: MatchAnalysis };
+type BasketPayload = { type: 'NBA'; fixture: NBAMatchFixture; analysis: NBAAnalysis };
+type DetailMatchPayload = SoccerPayload | BasketPayload;
+
+const Entrance = React.lazy(() => import('./components/entrance/Entrance').then((m) => ({ default: m.Entrance })));
 const VipPaymentModal = React.lazy(() =>
   import('./components/VipPaymentModal').then((m) => ({ default: m.VipPaymentModal }))
 );
 import { LiveAlertsOverlay } from './components/workspace/LiveAlertsOverlay';
-import { useTheme } from './context/ThemeContext';
-import { getSoccerDidacticAdvice, getNBADidacticAdvice } from './services/didacticService';
 import {
-  groupFixturesByCompetition,
-  matchesLeagueSelection,
   isColombianBookmakerPrimeLeague,
-  STATIC_SOCCER_CATALOG
 } from './services/leagueCategorizer';
 import {
   getActiveStoredLicense,
@@ -66,6 +66,9 @@ import {
 } from './services/pushNotificationService';
 import { getBrowserSupabase } from './services/supabaseBrowser';
 import { checkIsProClient } from './components/ProGate';
+
+/** Mismo nombre que usaba la casilla «No volver a mostrar», para respetar a quien ya la marcó. */
+const TOUR_SEEN_KEY = 'gmetrics_hide_onboarding_tour';
 
 export default function App() {
   // Animación de entrada y salida de sesión
@@ -108,7 +111,6 @@ export default function App() {
     }
   });
 
-  const { paletteConfig } = useTheme();
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
   const [isVipModalOpen, setIsVipModalOpen] = useState(false);
@@ -141,21 +143,20 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // Apertura automática del Tour de Onboarding al iniciar sesión (si el usuario no marcó ocultarlo)
+  // El recorrido sale solo la primera vez en cada dispositivo. Después está en «Más opciones» y en Ayuda.
   useEffect(() => {
-    if (isAppUnlocked) {
-      try {
-        const hideTour = localStorage.getItem('gmetrics_hide_onboarding_tour') === 'true';
-        const sessionEvaluated = sessionStorage.getItem('gmetrics_session_tour_evaluated') === 'true';
-        if (!hideTour && !sessionEvaluated) {
-          sessionStorage.setItem('gmetrics_session_tour_evaluated', 'true');
-          const timer = setTimeout(() => setIsOnboardingTourOpen(true), 800);
-          return () => clearTimeout(timer);
-        }
-      } catch {
-        // no-op
-      }
+    if (!isAppUnlocked) return;
+    let timer: number | undefined;
+    try {
+      if (localStorage.getItem(TOUR_SEEN_KEY) === 'true') return;
+      timer = window.setTimeout(() => {
+        localStorage.setItem(TOUR_SEEN_KEY, 'true');
+        setIsOnboardingTourOpen(true);
+      }, 1200);
+    } catch {
+      // sin almacenamiento no se puede recordar: mejor no mostrarlo en cada ingreso
     }
+    return () => window.clearTimeout(timer);
   }, [isAppUnlocked]);
 
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState<boolean>(false);
@@ -230,6 +231,7 @@ export default function App() {
   const [finishedToday, setFinishedToday] = useState<MatchFixture[]>([]);
   const [soccerView, setSoccerView] = useState<SoccerView>('games');
   const [detailTopic, setDetailTopic] = useState<TopicKey>('rec');
+  const [basketTopic, setBasketTopic] = useState<BasketballTopic>('win');
   const [isWide, setIsWide] = useState<boolean>(() => window.matchMedia('(min-width: 1280px)').matches);
 
   useEffect(() => {
@@ -319,7 +321,6 @@ export default function App() {
   };
 
   // Filters (Defaults to PRIME_CO: Ligas Principales disponibles en Casas de Apuestas Colombianas con alta precisión)
-  const [selectedFilter, setSelectedFilter] = useState<SoccerFilterType>('ALL');
   const [selectedLeague, setSelectedLeague] = useState<string>('PRIME_CO');
 
   // Primary Navigation Tab (🔥 Top Picks | 🌐 Cartelera | 🔴 En Vivo)
@@ -342,11 +343,6 @@ export default function App() {
       // ignore
     }
   }, []);
-
-  const densityView = 'COMPACT' as const;
-
-  // Progressive batch rendering count (default 5 matches so initial screen has zero scroll fatigue)
-  const [visibleMatchLimit, setVisibleMatchLimit] = useState<number>(5);
 
   // Silent Background Revalidation (Capa 5 Sesión - Sincronización en vivo de días)
   const revalidateSession = useCallback(async () => {
@@ -564,16 +560,12 @@ export default function App() {
   }, [isAppUnlocked]);
 
   // Reset pagination limit to 5 when any filter, tab, sport, or date changes
-  useEffect(() => {
-    setVisibleMatchLimit(5);
-  }, [currentDate, selectedLeague, selectedFilter, searchQuery, mainTab, activeSport]);
-
   // NBA Specific States & Filters
   const [nbaFixtures, setNbaFixtures] = useState<NBAMatchFixture[]>([]);
+  const [nbaLoadIssue, setNbaLoadIssue] = useState<{ failed: boolean; savedAt?: number }>({ failed: false });
   const [isNBALoading, setIsNBALoading] = useState<boolean>(false);
   const [nbaSearchQuery, setNbaSearchQuery] = useState<string>('');
-  const [selectedNBAConference, setSelectedNBAConference] = useState<string>('ALL');
-  const [selectedNBAFilter, setSelectedNBAFilter] = useState<NBAFilterType>('ALL');
+  const [selectedBasketLeague, setSelectedBasketLeague] = useState<string>('ALL');
 
   // Smart Search & Date Handlers (Universal Search like Flashscore/Sofascore)
   const handleSoccerSearchChange = useCallback(
@@ -675,46 +667,36 @@ export default function App() {
     }
   }, [searchQuery, currentDate, activeSport]);
 
-  // Dual View Mode: Simple (Principiante / Didáctico) vs Expert (Analista / Pro)
-  const [viewMode, setViewMode] = useState<'SIMPLE' | 'EXPERT'>(() => {
-    try {
-      const saved = localStorage.getItem('futbolstats_view_mode');
-      return saved === 'EXPERT' ? 'EXPERT' : 'SIMPLE';
-    } catch {
-      return 'SIMPLE';
-    }
-  });
-
-  const handleToggleViewMode = (mode: 'SIMPLE' | 'EXPERT') => {
-    setViewMode(mode);
-    try {
-      localStorage.setItem('futbolstats_view_mode', mode);
-    } catch {
-      // ignore
-    }
-  };
-
   // Beginner Didactic Guide, Glossary & Legal Modal state + Dedicated Weekly Audit Modal
   const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);
-  const [guideInitialTab, setGuideInitialTab] = useState<GuideModalTab>('GUIDE');
+  const [guideInitialTab, setGuideInitialTab] = useState<HelpTab>('GUIDE');
   const [isWeeklyAuditOpen, setIsWeeklyAuditOpen] = useState<boolean>(false);
-  const [isSavedSlipsOpen, setIsSavedSlipsOpen] = useState<boolean>(false);
 
-  const handleOpenGuideModal = useCallback((tab: GuideModalTab = 'GUIDE') => {
+  const [detailModalPayload, setDetailModalPayload] = useState<DetailMatchPayload | null>(null);
+
+  // El partido que estaba en el panel no debe quedar encima de los resultados.
+  const openWeeklyAudit = useCallback(() => {
+    setDetailModalPayload(null);
+    setIsWeeklyAuditOpen(true);
+  }, []);
+
+  // El recorrido señala la lista de partidos: hay que estar en ella.
+  const openTour = useCallback(() => {
+    setIsGuideOpen(false);
+    setDetailModalPayload(null);
+    setSoccerView('games');
+    setIsOnboardingTourOpen(true);
+  }, []);
+
+  const handleOpenGuideModal = useCallback((tab: HelpTab | 'AUDIT' = 'GUIDE') => {
     if (tab === 'AUDIT') {
-      setIsWeeklyAuditOpen(true);
+      openWeeklyAudit();
       return;
     }
     setGuideInitialTab(tab);
     setIsGuideOpen(true);
   }, []);
 
-  // Modals
-  const [isSimulatorOpen, setIsSimulatorOpen] = useState<boolean>(false);
-  const [selectedMatchForSimulator, setSelectedMatchForSimulator] = useState<MatchFixture | null>(null);
-
-  // Match Detail Modal (Substitutes infinite accordion with focused zero-scroll sheet)
-  const [detailModalPayload, setDetailModalPayload] = useState<DetailMatchPayload | null>(null);
 
   const handleOpenSoccerDetail = useCallback(async (fixture: MatchFixture, analysis: MatchAnalysis) => {
     const cleanInitial = sanitizeFixturePlayers(fixture);
@@ -790,22 +772,20 @@ export default function App() {
     }
   }, [handleOpenSoccerDetail, handleOpenNBADetail]);
 
-  const [refreshCooldown, setRefreshCooldown] = useState<number>(0);
 
-  // En computador el detalle de fútbol va en el panel derecho, salvo que se abra desde otra ventana.
+  // En computador el detalle va en el panel derecho, salvo que se abra desde otra ventana.
   const soccerDetail = detailModalPayload?.type === 'SOCCER' ? detailModalPayload : null;
-  const isSoccerOverlayOpen = Boolean(soccerDetail) && (!isWide || isWeeklyAuditOpen || activeSport !== 'SOCCER');
-  const isDetailOverlayOpen = detailModalPayload?.type === 'NBA' || isSoccerOverlayOpen;
+  const basketDetail = detailModalPayload?.type === 'NBA' ? detailModalPayload : null;
+  const isDetailOverlayOpen =
+    Boolean(detailModalPayload) && (!isWide || isWeeklyAuditOpen || activeSport !== detailModalPayload?.type);
 
   // Strict Background Scroll Lock whenever any Modal or Mobile Menu Drawer is open
   useEffect(() => {
     const isAnyModalOrMenuOpen =
       isMobileDrawerOpen ||
       isAdminModalOpen ||
-      isSimulatorOpen ||
       isDetailOverlayOpen ||
-      isGuideOpen ||
-      isSavedSlipsOpen;
+      isGuideOpen;
 
     if (isAnyModalOrMenuOpen) {
       document.body.style.overflow = 'hidden';
@@ -822,20 +802,9 @@ export default function App() {
   }, [
     isMobileDrawerOpen,
     isAdminModalOpen,
-    isSimulatorOpen,
     isDetailOverlayOpen,
-    isGuideOpen,
-    isSavedSlipsOpen
+    isGuideOpen
   ]);
-
-  // Cooldown timer to prevent user spamming the refresh button
-  useEffect(() => {
-    if (refreshCooldown <= 0) return;
-    const timer = setInterval(() => {
-      setRefreshCooldown((prev) => Math.max(0, prev - 1));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [refreshCooldown]);
 
   // Load active matches (Scheduled + In-Play)
   const loadMatches = useCallback(async (dateStr: string, forceRefresh = false) => {
@@ -904,10 +873,7 @@ export default function App() {
         'sportstats_evaluated_matches_ledger_v1',
         'sportstats_evaluated_matches_ledger_v2',
         'sportstats_evaluated_matches_ledger_v3',
-        'sportstats_evaluated_matches_ledger_v4',
-        'futbolstats_selected_wallpaper',
-        'futbolstats_wallpaper_opacity',
-        'futbolstats_wallpaper_blur'
+        'sportstats_evaluated_matches_ledger_v4'
       ].forEach((k) => localStorage.removeItem(k));
 
       Object.keys(localStorage).forEach((k) => {
@@ -1421,12 +1387,15 @@ export default function App() {
         }
       });
 
-      setNbaFixtures(res.fixtures);
+      if (!res.loadFailed) {
+        setNbaFixtures(res.fixtures);
+        setNbaLoadIssue({ failed: false, savedAt: res.savedAt });
+      }
       if (changedNbaIds.length > 0) {
         triggerLiveFlashEffect(changedNbaIds);
       }
 
-      // Keep open NBA modal synchronized in real time (score, quarters, liveSituation)
+      // Keep open NBA modal synchronized in real time (score, quarters)
       setDetailModalPayload((prev) => {
         if (!prev || prev.type !== 'NBA') return prev;
         const updatedNbaFix = res.fixtures.find((f) => f.id === prev.fixture.id);
@@ -1522,8 +1491,6 @@ export default function App() {
         );
       }
 
-      const a = analysesMap[f.id];
-
       // League filter (supports PRIME_CO with automatic fallback if 0 prime matches on a quiet day)
       if (selectedLeague === 'PRIME_CO') {
         const hasAnyPrimeToday = dayFixtures.some((item) => isColombianBookmakerPrimeLeague(item));
@@ -1531,43 +1498,8 @@ export default function App() {
           return false;
         }
       } else if (selectedLeague !== 'ALL') {
-        if (!matchesLeagueSelection(f, selectedLeague)) {
+        if (leagueKey(f) !== selectedLeague) {
           return false;
-        }
-      }
-
-      // Status filter (Live & Upcoming)
-      const isLiveState = ['IN_PLAY', 'PAUSED', 'HALFTIME', 'EXTRA_TIME', 'PENALTY_SHOOTOUT'].includes(f.status);
-      if (selectedFilter === 'LIVE_ONLY' && !isLiveState) {
-        return false;
-      }
-      if (selectedFilter === 'UPCOMING_ONLY' && !['SCHEDULED', 'TIMED'].includes(f.status)) {
-        return false;
-      }
-
-      // Pattern filter
-      if (a) {
-        if (selectedFilter === 'RECOMMENDED') {
-          const advice = getSoccerDidacticAdvice(f, a);
-          if (advice.signal !== 'GREEN') return false;
-        } else if (selectedFilter === 'CORNERS_SAFE') {
-          if (a.cornersMarket.recommendedProb < 68) return false;
-        } else if (selectedFilter === 'CARDS_SAFE') {
-          if (a.refereeCards.recommendedCardProb < 68) return false;
-        } else if (selectedFilter === 'DOUBLE_CHANCE') {
-          if (
-            a.goalsMarket.over15 < 70 &&
-            a.goalsMarket.doubleChance1X < 72 &&
-            a.goalsMarket.doubleChanceX2 < 72
-          ) {
-            return false;
-          }
-        } else if (selectedFilter === 'FAVORITES') {
-          if (a.dixonColes.pHomeWin < 52 && a.dixonColes.pAwayWin < 50) return false;
-        } else if (selectedFilter === 'HIGH_GOALS') {
-          if (a.goalsMarket.over25 < 52) return false;
-        } else if (selectedFilter === 'BALANCED') {
-          if (Math.abs(a.dixonColes.pHomeWin - a.dixonColes.pAwayWin) > 14) return false;
         }
       }
 
@@ -1577,7 +1509,7 @@ export default function App() {
 
       return true;
     });
-  }, [dayFixtures, analysesMap, selectedLeague, selectedFilter, searchQuery, showFavoritesOnly, favoriteFixtureIds]);
+  }, [dayFixtures, selectedLeague, searchQuery, showFavoritesOnly, favoriteFixtureIds]);
 
   // Cross-Day Search Matches (finds when a searched team plays across the other 4 days of the 5-day calendar)
   const crossDaySearchMatches = useMemo(() => {
@@ -1639,54 +1571,22 @@ export default function App() {
     return matches.slice(0, 15);
   }, [searchQuery, currentDate, multiDayFixturesMap]);
 
-  // Available competition groups for dropdown selector (derived from all day's fixtures)
-  const availableCompetitionGroups = useMemo(() => {
-    return groupFixturesByCompetition(dayFixtures);
-  }, [dayFixtures]);
+  // Torneos del día para el menú
+  const dayLeagues = useMemo(() => groupByLeague(dayFixtures), [dayFixtures]);
+  const activeLeagueLabel = dayLeagues.find((b) => b.key === selectedLeague)?.league.name || '';
 
-  const primeFixturesCount = useMemo(() => {
-    const count = dayFixtures.filter((f) => isColombianBookmakerPrimeLeague(f)).length;
-    return count > 0 ? count : dayFixtures.length;
-  }, [dayFixtures]);
-
-  // Human-readable title for currently active league or tournament filter
-  const activeLeagueLabel = useMemo(() => {
-    if (!selectedLeague || selectedLeague === 'ALL') return '';
-    if (selectedLeague === 'PRIME_CO') return 'Ligas Principales · Casas de Apuestas Colombia (Alta Precisión)';
-    if (selectedLeague === 'GROUP_INTL' || selectedLeague === 'INTL') return 'Torneos Internacionales';
-    if (selectedLeague.startsWith('INTL_')) {
-      return (
-        availableCompetitionGroups.find((group) => group.key === selectedLeague)?.name ||
-        STATIC_SOCCER_CATALOG.find((item) => item.key === selectedLeague)?.displayName ||
-        selectedLeague
-      );
-    }
-    if (selectedLeague.startsWith('LEAGUE_')) {
-      const target = selectedLeague.replace('LEAGUE_', '').trim();
-      for (const group of availableCompetitionGroups) {
-        const found = group.leagues.find(
-          (l) => String(l.id).trim() === target || l.name.toLowerCase() === target.toLowerCase()
-        );
-        if (found) return found.name;
-      }
-      return target;
-    }
-    if (selectedLeague.startsWith('COUNTRY_')) {
-      const countryKey = selectedLeague.replace('COUNTRY_', '').trim();
-      const group = availableCompetitionGroups.find(
-        (g) => g.key === countryKey || g.name.toUpperCase() === countryKey
-      );
-      if (group) return group.name;
-      return countryKey;
-    }
-    return selectedLeague;
-  }, [selectedLeague, availableCompetitionGroups]);
+  // Si el torneo elegido no juega el nuevo día, se quita el filtro.
+  useEffect(() => {
+    if (['ALL', 'PRIME_CO'].includes(selectedLeague) || dayLeagues.length === 0) return;
+    if (!dayLeagues.some((b) => b.key === selectedLeague)) setSelectedLeague('ALL');
+  }, [dayLeagues, selectedLeague]);
 
   const loadNBAMatches = useCallback(async (dateStr: string, forceRefresh = false) => {
     setIsNBALoading(true);
     try {
       const res = await fetchNBAFixtures(dateStr, { forceRefresh });
       setNbaFixtures(res.fixtures);
+      setNbaLoadIssue({ failed: Boolean(res.loadFailed), savedAt: res.savedAt });
     } catch (err) {
       console.error('Error al cargar partidos de NBA:', err);
     } finally {
@@ -1699,19 +1599,6 @@ export default function App() {
       loadNBAMatches(currentDate, false);
     }
   }, [activeSport, currentDate, loadNBAMatches]);
-
-  // Unified manual refresh handler: respects 30s cooldown and reads exclusively from shared server cache + live pulse
-  const handleManualRefresh = useCallback(() => {
-    if (refreshCooldown > 0) return;
-    setRefreshCooldown(30);
-    if (activeSport === 'NBA') {
-      loadNBAMatches(currentDate, false);
-    } else if (fixtures.length > 0) {
-      runLivePulseCheck();
-    } else {
-      loadMatches(currentDate, false);
-    }
-  }, [refreshCooldown, activeSport, currentDate, fixtures.length, loadNBAMatches, runLivePulseCheck, loadMatches]);
 
   // Compute NBA analyses map
   const nbaAnalysesMap: Record<string, NBAAnalysis> = useMemo(() => {
@@ -1734,154 +1621,21 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [fixtures, nbaFixtures, analysesMap, nbaAnalysesMap]);
 
-  // Available basketball leagues with counts
-  const availableBasketballLeagues = useMemo(() => {
-    const map = new Map<string, { key: string; name: string; icon: string; flag: string; count: number }>();
-    nbaFixtures.forEach((f) => {
-      const lName = f.league?.name || 'NBA';
-      const flag = lName.includes('NBA') && !lName.includes('W') ? '🇺🇸' : lName.includes('NCAA') ? '🎓' : lName.includes('WNBA') ? '🏀' : lName.includes('FIBA') ? '🌍' : '🏀';
-      const key = lName.includes('NBA') && !lName.includes('W') ? 'NBA' : lName.includes('NCAA') ? 'NCAA' : lName.includes('WNBA') ? 'WNBA' : lName.includes('FIBA') ? 'FIBA' : lName;
-      const existing = map.get(key);
-      if (existing) {
-        existing.count++;
-      } else {
-        map.set(key, { key, name: lName, icon: flag, flag, count: 1 });
-      }
-    });
-    return Array.from(map.values());
-  }, [nbaFixtures]);
-
-  const nbaEsteCount = useMemo(() => nbaFixtures.filter((f) => f.homeTeam.conference === 'Este' || f.awayTeam.conference === 'Este').length, [nbaFixtures]);
-  const nbaOesteCount = useMemo(() => nbaFixtures.filter((f) => f.homeTeam.conference === 'Oeste' || f.awayTeam.conference === 'Oeste').length, [nbaFixtures]);
+  const basketballMenu = useMemo(() => groupByBasketLeague(nbaFixtures), [nbaFixtures]);
 
   // Filtered NBA fixtures
   const filteredNBAFixtures = useMemo(() => {
     const q = nbaSearchQuery.toLowerCase().trim();
     return nbaFixtures.filter((f) => {
-      if (q) {
-        const h = f.homeTeam.name.toLowerCase();
-        const a = f.awayTeam.name.toLowerCase();
-        const hShort = f.homeTeam.shortName.toLowerCase();
-        const aShort = f.awayTeam.shortName.toLowerCase();
-        const cityH = f.homeTeam.city.toLowerCase();
-        const cityA = f.awayTeam.city.toLowerCase();
-        const starH = (f.homeTeam.keyPlayers?.[0]?.name || '').toLowerCase();
-        const starA = (f.awayTeam.keyPlayers?.[0]?.name || '').toLowerCase();
-        const lName = (f.league?.name || '').toLowerCase();
-        if (
-          !h.includes(q) &&
-          !a.includes(q) &&
-          !hShort.includes(q) &&
-          !aShort.includes(q) &&
-          !cityH.includes(q) &&
-          !cityA.includes(q) &&
-          !starH.includes(q) &&
-          !starA.includes(q) &&
-          !lName.includes(q)
-        ) {
-          return false;
-        }
-      }
-      if (selectedNBAConference !== 'ALL') {
-        if (selectedNBAConference === 'NBA') {
-          if (f.league && f.league.name !== 'NBA') return false;
-        } else if (selectedNBAConference === 'NCAA') {
-          if (!f.league || !f.league.name.includes('NCAA')) return false;
-        } else if (selectedNBAConference === 'WNBA') {
-          if (!f.league || !f.league.name.includes('WNBA')) return false;
-        } else if (selectedNBAConference === 'FIBA') {
-          if (!f.league || !f.league.name.includes('FIBA')) return false;
-        } else if (selectedNBAConference === 'Este' || selectedNBAConference === 'Oeste') {
-          if (f.homeTeam.conference !== selectedNBAConference && f.awayTeam.conference !== selectedNBAConference) {
-            return false;
-          }
-        }
-      }
-      if (selectedNBAFilter === 'LIVE' && f.status !== 'IN_PLAY') {
-        return false;
-      }
-      if (selectedNBAFilter === 'UPCOMING_ONLY' && f.status !== 'SCHEDULED') {
-        return false;
-      }
-      const analysis = nbaAnalysesMap[f.id];
-      if (analysis) {
-        if (selectedNBAFilter === 'RECOMMENDED') {
-          const advice = getNBADidacticAdvice(f, analysis);
-          if (advice.signal !== 'GREEN') return false;
-        }
-        if (selectedNBAFilter === 'FAVORITES' && analysis.pHomeWin < 60 && analysis.pAwayWin < 60) {
-          return false;
-        }
-        if (selectedNBAFilter === 'HIGH_POINTS' && analysis.projectedTotalPoints < 225) {
-          return false;
-        }
-        if (selectedNBAFilter === 'HIGH_3PM' && (!analysis.threePointersMarket || analysis.threePointersMarket.projectedTotal3PM < 26)) {
-          return false;
-        }
-      }
+      const searchable = [f.homeTeam.name, f.awayTeam.name, f.homeTeam.city, f.awayTeam.city, f.league?.name, basketLeague(f).name];
+      if (q && !searchable.some((text) => text?.toLowerCase().includes(q))) return false;
+      if (selectedBasketLeague !== 'ALL' && basketLeagueKey(f) !== selectedBasketLeague) return false;
       if (showFavoritesOnly && !favoriteFixtureIds.has(f.id)) {
         return false;
       }
       return true;
     });
-  }, [nbaFixtures, nbaSearchQuery, selectedNBAConference, selectedNBAFilter, nbaAnalysesMap, showFavoritesOnly, favoriteFixtureIds]);
-
-  // Fast Top Picks for Soccer (didactic GREEN signal or highest probability >= 68%)
-  const soccerTopPicks = useMemo(() => {
-    return filteredFixtures
-      .map((f) => {
-        const a = analysesMap[f.id];
-        const advice = a ? getSoccerDidacticAdvice(f, a) : null;
-        return { fixture: f, analysis: a, advice };
-      })
-      .filter((item) => item.advice && (item.advice.signal === 'GREEN' || (item.advice.topPick && item.advice.topPick.probability >= 68)))
-      .sort((a, b) => (b.advice?.topPick?.probability || 0) - (a.advice?.topPick?.probability || 0));
-  }, [filteredFixtures, analysesMap]);
-
-  // Live fixtures for Soccer
-  const soccerLiveFixtures = useMemo(() => {
-    return filteredFixtures.filter((f) =>
-      ['IN_PLAY', 'PAUSED', 'HALFTIME', 'EXTRA_TIME', 'PENALTY_SHOOTOUT'].includes(f.status)
-    );
-  }, [filteredFixtures]);
-
-  // Fast Top Picks for NBA (calibrado para baloncesto: >= 62% o señal GREEN / +EV verificado)
-  const nbaTopPicks = useMemo(() => {
-    const favoriteProb = (a: (typeof nbaAnalysesMap)[string] | undefined) =>
-      a ? Math.max(a.pHomeWin, a.pAwayWin) : 0;
-    const scored = filteredNBAFixtures
-      .map((f) => {
-        const a = nbaAnalysesMap[f.id];
-        const advice = a ? getNBADidacticAdvice(f, a) : null;
-        return { fixture: f, analysis: a, advice };
-      })
-      .filter((item) => item.analysis && item.advice);
-
-    const qualified = scored
-      .filter(
-        (item) =>
-          item.advice!.signal === 'GREEN' ||
-          favoriteProb(item.analysis) >= 62 ||
-          Boolean(item.analysis!.marketOdds?.valueBetDetected)
-      )
-      .sort((a, b) => {
-        const aGreen = a.advice?.signal === 'GREEN' ? 1 : 0;
-        const bGreen = b.advice?.signal === 'GREEN' ? 1 : 0;
-        if (aGreen !== bGreen) return bGreen - aGreen;
-        return favoriteProb(b.analysis) - favoriteProb(a.analysis);
-      });
-
-    if (qualified.length > 0) return qualified;
-    // Si hay jornada NBA pero ningún juego supera 62%, mostrar el #1 más sólido como Joya del Día
-    return [...scored]
-      .sort((a, b) => favoriteProb(b.analysis) - favoriteProb(a.analysis))
-      .slice(0, 1);
-  }, [filteredNBAFixtures, nbaAnalysesMap]);
-
-  // Live fixtures for NBA
-  const nbaLiveFixtures = useMemo(() => {
-    return filteredNBAFixtures.filter((f) => f.status === 'IN_PLAY');
-  }, [filteredNBAFixtures]);
+  }, [nbaFixtures, nbaSearchQuery, selectedBasketLeague, showFavoritesOnly, favoriteFixtureIds]);
 
   // Toggle selection for a single fixture (memoized with useCallback)
   const handleToggleSelect = useCallback((fixtureId: string) => {
@@ -1893,31 +1647,6 @@ export default function App() {
       }
     }
     setSelectedFixtureIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(fixtureId)) {
-        next.delete(fixtureId);
-      } else {
-        next.add(fixtureId);
-      }
-      return next;
-    });
-  }, []);
-
-  // Select all currently visible fixtures (Soccer or NBA)
-  const handleSelectAll = () => {
-    const currentList = activeSport === 'NBA' ? filteredNBAFixtures : filteredFixtures;
-    if (selectedFixtureIds.size === currentList.length && currentList.length > 0) {
-      setSelectedFixtureIds(new Set());
-    } else {
-      setSelectedFixtureIds(new Set(currentList.map((f) => f.id)));
-    }
-  };
-
-  // Set of fixture IDs currently expanded for full analytics (default: empty for compact scroll)
-  const [expandedCardIds, setExpandedCardIds] = useState<Set<string>>(new Set());
-
-  const handleToggleCardExpand = useCallback((fixtureId: string) => {
-    setExpandedCardIds((prev) => {
       const next = new Set(prev);
       if (next.has(fixtureId)) {
         next.delete(fixtureId);
@@ -1985,57 +1714,6 @@ export default function App() {
 
   const currentTotalVisible = activeSport === 'NBA' ? filteredNBAFixtures.length : filteredFixtures.length;
 
-  // Desktop Right-Hand Panel ("Showcase Match Spotlight + Tactical Wire") State & Onboarding
-  const [spotlightFixtureId, setSpotlightFixtureId] = useState<string | null>(null);
-  const [isSpotlightClosedByUser, setIsSpotlightClosedByUser] = useState<boolean>(false);
-  const [showSpotlightOnboarding, setShowSpotlightOnboarding] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('gmetrics_spotlight_onboarding_v1') !== 'seen';
-    } catch {
-      return true;
-    }
-  });
-
-  const handleDismissSpotlightOnboarding = useCallback(() => {
-    setShowSpotlightOnboarding(false);
-    try {
-      localStorage.setItem('gmetrics_spotlight_onboarding_v1', 'seen');
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const handleReopenSpotlightOnboarding = useCallback(() => {
-    setShowSpotlightOnboarding(true);
-  }, []);
-
-  const handleSelectNBASpotlight = useCallback((fixture: NBAMatchFixture) => {
-    setSpotlightFixtureId(fixture.id);
-    setIsSpotlightClosedByUser(false);
-  }, []);
-
-  const activeSpotlightPayload: SpotlightPayload | null = useMemo(() => {
-    if (isSpotlightClosedByUser) return null;
-    if (activeSport === 'SOCCER') return null;
-    const target =
-      (spotlightFixtureId && filteredNBAFixtures.find((f) => f.id === spotlightFixtureId)) ||
-      (spotlightFixtureId && nbaFixtures.find((f) => f.id === spotlightFixtureId)) ||
-      nbaLiveFixtures[0] ||
-      filteredNBAFixtures[0] ||
-      null;
-    if (!target) return null;
-    const analysis = nbaAnalysesMap[target.id] || calculateNBAAnalysis(target);
-    return { type: 'NBA', fixture: target, analysis };
-  }, [
-    isSpotlightClosedByUser,
-    activeSport,
-    spotlightFixtureId,
-    filteredNBAFixtures,
-    nbaFixtures,
-    nbaLiveFixtures,
-    nbaAnalysesMap
-  ]);
-
   const boardFixtures = soccerView === 'favorites' ? dayFixtures : filteredFixtures;
   const openSoccerMatch = (fixture: MatchFixture, analysis: MatchAnalysis, topic: TopicKey) => {
     setDetailTopic(topic);
@@ -2051,6 +1729,19 @@ export default function App() {
     return target ? { type: 'SOCCER' as const, fixture: target, analysis: analysesMap[target.id] || calculateMatchAnalysis(target) } : null;
   }, [soccerDetail, isWide, boardFixtures, analysesMap]);
 
+  const openBasketMatch = (fixture: NBAMatchFixture, analysis: NBAAnalysis, topic: BasketballTopic) => {
+    setBasketTopic(topic);
+    handleOpenNBADetail(fixture, analysis);
+  };
+
+  const basketPanel = useMemo((): BasketPayload | null => {
+    if (basketDetail || !isWide) return basketDetail;
+    const rank = (f: NBAMatchFixture) => (isLiveGame(f) ? 0 : isFinishedGame(f) ? 2 : 1);
+    const best = (f: NBAMatchFixture) => Math.max(nbaAnalysesMap[f.id]?.pHomeWin || 0, nbaAnalysesMap[f.id]?.pAwayWin || 0);
+    const target = [...filteredNBAFixtures].sort((a, b) => Number(isNBA(b)) - Number(isNBA(a)) || rank(a) - rank(b) || best(b) - best(a))[0];
+    return target ? { type: 'NBA', fixture: target, analysis: nbaAnalysesMap[target.id] || calculateNBAAnalysis(target) } : null;
+  }, [basketDetail, isWide, filteredNBAFixtures, nbaAnalysesMap]);
+
   const isProFor = (status?: string) =>
     Boolean(
       freeAccessMode ||
@@ -2063,21 +1754,34 @@ export default function App() {
 
   const selectView = (view: SoccerView) => {
     window.scrollTo({ top: 0 });
-    if (view === 'hits' && activeSport === 'NBA') {
-      setIsWeeklyAuditOpen(true);
-      return;
-    }
     setSoccerView(view);
     setShowFavoritesOnly(view === 'favorites');
     if (view === 'games' && mainTab === 'LIVE') handleSelectMainTab('ALL_LEAGUES');
   };
-  const selectMenuTab = (tab: 'TOP_PICKS' | 'ALL_LEAGUES' | 'LIVE') => {
+  const showLive = () => {
     setSoccerView('games');
     setShowFavoritesOnly(false);
-    handleSelectMainTab(tab);
+    handleSelectMainTab('LIVE');
   };
+  const showAllLeagues = () => {
+    setSelectedLeague('ALL');
+    setSelectedBasketLeague('ALL');
+  };
+  const sidePanel = activeSport === 'NBA' ? basketPanel : panelDetail;
+  const closeMobileDrawer = useCallback(() => setIsMobileDrawerOpen(false), []);
 
-  const renderSoccerDetail = (payload: Extract<DetailMatchPayload, { type: 'SOCCER' }>, onClose?: () => void) => (
+  const renderDetail = (payload: DetailMatchPayload, onClose?: () => void) => payload.type === 'NBA' ? (
+    <BasketMatchDetail
+      key={payload.fixture.id}
+      fixture={payload.fixture}
+      analysis={payload.analysis}
+      startTopic={basketTopic}
+      isPro={isProFor(payload.fixture.status)}
+      isFavorite={favoriteFixtureIds.has(payload.fixture.id)}
+      onToggleFavorite={handleToggleFavorite}
+      onClose={onClose}
+    />
+  ) : (
     <SoccerMatchDetail
       key={payload.fixture.id}
       fixture={payload.fixture}
@@ -2093,22 +1797,13 @@ export default function App() {
   return (
     <>
       {!isAppUnlocked ? (
-        <AccessLockScreen
-          fixtures={fixtures}
-          nbaFixtures={nbaFixtures}
+        <React.Suspense fallback={<div className="app-canvas min-h-screen" />}>
+          <Entrance
           onUnlock={(result) => {
             setAuthTransition('LOGIN');
             setTimeout(() => {
               setIsAppUnlocked(true);
               setActiveLicenseInfo(result);
-              try {
-                const hideTour = localStorage.getItem('gmetrics_hide_onboarding_tour') === 'true';
-                if (!hideTour) {
-                  setTimeout(() => setIsOnboardingTourOpen(true), 600);
-                }
-              } catch {
-                // no-op
-              }
               setTimeout(() => {
                 setAuthTransition(null);
               }, 400);
@@ -2117,63 +1812,48 @@ export default function App() {
           onOpenAdmin={() => setIsAdminModalOpen(true)}
           onOpenGuide={handleOpenGuideModal}
         />
+        </React.Suspense>
       ) : (
         <div
           className="min-h-screen app-canvas flex flex-col lg:flex-row pb-20 lg:pb-0 transition-colors duration-200"
         >
-          {/* Left Column: Gmail-Style Collapsible Sidebar (Desktop) & Slide-Over Drawer (Mobile) */}
-          <FintechSidebar
-            isDesktopCollapsed={isDesktopSidebarCollapsed}
-            onToggleDesktopCollapse={() => setIsDesktopSidebarCollapsed((prev) => !prev)}
-            isMobileDrawerOpen={isMobileDrawerOpen}
-            onCloseMobileDrawer={() => setIsMobileDrawerOpen(false)}
-            activeSport={activeSport}
+          <SideMenu
+            collapsed={isDesktopSidebarCollapsed}
+            onToggleCollapsed={() => setIsDesktopSidebarCollapsed((prev) => !prev)}
+            open={isMobileDrawerOpen}
+            onClose={closeMobileDrawer}
+            sport={activeSport}
             onSelectSport={handleSelectSport}
-            mainTab={mainTab}
-            onSelectMainTab={selectMenuTab}
-            liveMatchesCount={activeSport === 'SOCCER' ? soccerLiveFixtures.length : nbaLiveFixtures.length}
-            topPicksCount={activeSport === 'SOCCER' ? soccerTopPicks.length : nbaTopPicks.length}
-            allLeaguesCount={activeSport === 'SOCCER' ? filteredFixtures.length : filteredNBAFixtures.length}
-            currentDate={currentDate}
-            onDateChange={handleSmartDateChange}
+            view={soccerView}
+            onSelectView={(view) => {
+              if (view === 'games') showAllLeagues();
+              selectView(view);
+            }}
+            isLive={soccerView === 'games' && mainTab === 'LIVE'}
+            onSelectLive={() => {
+              showAllLeagues();
+              showLive();
+            }}
+            matchesCount={activeSport === 'SOCCER' ? dayFixtures.length : nbaFixtures.length}
+            liveCount={activeSport === 'SOCCER' ? dayFixtures.filter(isLiveMatch).length : nbaFixtures.filter(isLiveGame).length}
+            leagues={dayLeagues}
             selectedLeague={selectedLeague}
-            onLeagueChange={setSelectedLeague}
-            primeFixturesCount={primeFixturesCount}
-            totalFixturesCount={dayFixtures.length}
-            availableCompetitionGroups={availableCompetitionGroups}
-            selectedFilter={selectedFilter}
-            onFilterChange={setSelectedFilter}
-            selectedNBAConference={selectedNBAConference}
-            onNBAConferenceChange={setSelectedNBAConference}
-            totalNBAFixturesCount={nbaFixtures.length}
-            nbaEsteCount={nbaEsteCount}
-            nbaOesteCount={nbaOesteCount}
-            availableBasketballLeagues={availableBasketballLeagues}
-            selectedNBAFilter={selectedNBAFilter}
-            onNBAFilterChange={setSelectedNBAFilter}
-            nbaFixtures={nbaFixtures}
-            onOpenSoccerMatchFromMenu={(fixture) => {
-              const analysis = analysesMap[fixture.id] || calculateMatchAnalysis(fixture);
-              handleOpenSoccerDetail(fixture, analysis);
+            onSelectLeague={(key) => {
+              setSearchQuery('');
+              setSelectedLeague(key);
+              selectView('games');
             }}
-            onOpenNBAMatchFromMenu={(fixture) => {
-              const analysis = nbaAnalysesMap[fixture.id] || calculateNBAAnalysis(fixture);
-              handleOpenNBADetail(fixture, analysis);
-            }}
-            viewMode={viewMode}
-            onToggleViewMode={handleToggleViewMode}
-            isAdminVisible={
+            basketballLeagues={basketballMenu}
+            selectedBasketballLeague={selectedBasketLeague}
+            onSelectBasketballLeague={setSelectedBasketLeague}
+            isAdmin={
               localStorage.getItem('sportstats_admin_remember') === 'true' ||
-              Boolean(activeLicenseInfo?.clientName && activeLicenseInfo.clientName.toLowerCase().includes('propietario'))
+              Boolean(activeLicenseInfo?.clientName?.toLowerCase().includes('propietario'))
             }
-            onSecretAdminLogoClick={handleSecretAdminLogoClick}
-            onOpenAdminModal={() => setIsAdminModalOpen(true)}
-            onOpenDefaultSimulator={() => {
-              setSelectedMatchForSimulator(filteredFixtures[0] || null);
-              setIsSimulatorOpen(true);
-            }}
-            onOpenGuideModal={handleOpenGuideModal}
-            onLogoutSession={handleLogoutSession}
+            onLogoClick={handleSecretAdminLogoClick}
+            onOpenAdmin={() => setIsAdminModalOpen(true)}
+            onOpenGuide={() => handleOpenGuideModal('GUIDE')}
+            onLogout={handleLogoutSession}
           />
 
           {/* Right Column: Minimalist Top Bar + Clean Quantitative Feed */}
@@ -2183,76 +1863,26 @@ export default function App() {
 
             {/* 1. Minimalist Top Bar */}
             <MainAppHeader
-              activeSport={activeSport}
               freeAccessMode={freeAccessMode}
-              onSelectSport={handleSelectSport}
-              viewMode={viewMode}
-              onToggleViewMode={handleToggleViewMode}
-              paletteTextAccentClass={paletteConfig.textAccentClass}
               activeLicenseInfo={activeLicenseInfo}
-              onSecretAdminLogoClick={handleSecretAdminLogoClick}
-              onOpenAdminModal={() => setIsAdminModalOpen(true)}
-              onOpenGuideModal={handleOpenGuideModal}
-              onRefreshMatches={handleManualRefresh}
-              isLoading={activeSport === 'NBA' ? isNBALoading : isLoading}
-              refreshCooldown={refreshCooldown}
-              currentTotalVisible={currentTotalVisible}
+              visibleCount={currentTotalVisible}
               selectedCount={selectedFixtureIds.size}
               onClearSelection={() => setSelectedFixtureIds(new Set())}
               onDownloadExcel={handleDownloadExcel}
               onDownloadPDF={handleDownloadPDF}
-                onOpenDefaultSimulator={() => {
-                setSelectedMatchForSimulator(filteredFixtures[0] || null);
-                setIsSimulatorOpen(true);
-              }}
-              onLogoutSession={handleLogoutSession}
-              mainTab={mainTab}
-              onSelectMainTab={handleSelectMainTab}
-              topPicksCount={activeSport === 'SOCCER' ? soccerTopPicks.length : nbaTopPicks.length}
-              allLeaguesCount={activeSport === 'SOCCER' ? filteredFixtures.length : filteredNBAFixtures.length}
-              liveMatchesCount={activeSport === 'SOCCER' ? soccerLiveFixtures.length : nbaLiveFixtures.length}
+              onLogoClick={handleSecretAdminLogoClick}
+              onOpenAudit={() => handleOpenGuideModal('AUDIT')}
+              onOpenTour={openTour}
               searchQuery={activeSport === 'NBA' ? nbaSearchQuery : searchQuery}
               onSearchChange={activeSport === 'NBA' ? handleNbaSearchChange : handleSoccerSearchChange}
-              currentDate={currentDate}
-              onDateChange={handleSmartDateChange}
-              onOpenMobileDrawer={() => setIsMobileDrawerOpen(true)}
-              onOpenOnboardingTour={() => setIsOnboardingTourOpen(true)}
             />
 
             {/* 2. Responsive Dual-Column Desktop Workspace (Left: Match Feed Slides Left | Right: Spotlight + Tactical Wire Above Footer) */}
             <div className="flex-1 w-full max-w-[1480px] mx-auto px-3 sm:px-5 py-4 sm:py-6 flex flex-col xl:flex-row items-start justify-center gap-4 2xl:gap-5 transition-all duration-300">
               <div className="flex-1 min-w-0 w-full transition-all duration-300 ease-out">
-                {/* Floating Interactive Coachmark Banner on Match List for First-Time Users */}
-                {showSpotlightOnboarding && Boolean(activeSpotlightPayload) && (
-                  <div className="hidden xl:flex mb-3 px-3.5 py-2.5 rounded-xl bg-[#1f1d1a] text-[#dcd4c5] border border-[#e2b95f]/50 items-center justify-between gap-3 text-sm">
-                    <p>Haz clic en un partido para ver su detalle a la derecha.</p>
-                    <button
-                      type="button"
-                      onClick={handleDismissSpotlightOnboarding}
-                      className="shrink-0 px-3 py-1.5 rounded-lg bg-[#e2b95f] text-[#1c1916] font-bold cursor-pointer"
-                    >
-                      Entendido
-                    </button>
-                  </div>
-                )}
-
-                {activeSport === 'NBA' && isSpotlightClosedByUser && (
-                  <div className="hidden xl:flex justify-end mb-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setIsSpotlightClosedByUser(false)}
-                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-emerald-300 border border-emerald-400/40 text-xs font-bold shadow-sm transition-all cursor-pointer"
-                    >
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                      <span>Desplegar Panel Match Spotlight & Tactical Wire</span>
-                    </button>
-                  </div>
-                )}
-
                 {activeSport === 'SOCCER' ? (
                   <SoccerBoard
                     view={soccerView}
-                    onSelectView={selectView}
                     isLoading={isLoading}
                     fixtures={boardFixtures}
                     totalFixtures={dayFixtures.length}
@@ -2263,11 +1893,9 @@ export default function App() {
                         ? null
                         : selectedLeague === 'PRIME_CO' ? 'ligas principales' : activeLeagueLabel
                     }
-                    hasOtherFilters={selectedFilter !== 'ALL'}
                     onShowMainLeagues={() => setSelectedLeague('PRIME_CO')}
                     onClearFilters={() => {
                       setSearchQuery('');
-                      setSelectedFilter('ALL');
                       setSelectedLeague('ALL');
                     }}
                     searchQuery={searchQuery}
@@ -2277,7 +1905,6 @@ export default function App() {
                     onDateChange={handleSmartDateChange}
                     mainTab={mainTab}
                     onSelectMainTab={handleSelectMainTab}
-                    onSelectSport={handleSelectSport}
                     favoriteIds={favoriteFixtureIds}
                     selectedIds={selectedFixtureIds}
                     onToggleSelect={handleToggleSelect}
@@ -2287,71 +1914,48 @@ export default function App() {
                     updatedIds={recentlyUpdatedFixtureIds}
                     activeId={isWide ? panelDetail?.fixture.id || null : null}
                     onOpen={openSoccerMatch}
-                    onOpenAudit={() => setIsWeeklyAuditOpen(true)}
+                    onOpenAudit={openWeeklyAudit}
                   />
                 ) : (
-                  <NBAWorkspaceView
-                    isNBALoading={isNBALoading}
-                    nbaFixtures={nbaFixtures}
-                    filteredNBAFixtures={filteredNBAFixtures}
-                    nbaAnalysesMap={nbaAnalysesMap}
-                    nbaTopPicks={nbaTopPicks}
-                    nbaLiveFixtures={nbaLiveFixtures}
+                  <BasketBoard
+                    view={soccerView}
+                    isLoading={isNBALoading}
+                    loadIssue={nbaLoadIssue}
+                    onRetry={() => loadNBAMatches(currentDate, true)}
+                    fixtures={filteredNBAFixtures}
+                    totalFixtures={nbaFixtures.length}
+                    analysesMap={nbaAnalysesMap}
+                    leagueLabel={basketballMenu.find((b) => b.key === selectedBasketLeague)?.league.name || null}
+                    onClearFilters={() => {
+                      setNbaSearchQuery('');
+                      setSelectedBasketLeague('ALL');
+                    }}
+                    searchQuery={nbaSearchQuery}
+                    currentDate={currentDate}
+                    onDateChange={handleSmartDateChange}
                     mainTab={mainTab}
                     onSelectMainTab={handleSelectMainTab}
-                    selectedFixtureIds={selectedFixtureIds}
+                    selectedIds={selectedFixtureIds}
                     onToggleSelect={handleToggleSelect}
-                    onSelectAll={handleSelectAll}
-                    expandedCardIds={expandedCardIds}
-                    onToggleCardExpand={handleToggleCardExpand}
-                    favoriteFixtureIds={favoriteFixtureIds}
-                    onToggleFavorite={handleToggleFavorite}
-                    showFavoritesOnly={showFavoritesOnly}
-                    onToggleShowFavoritesOnly={() => setShowFavoritesOnly((prev) => !prev)}
-                    visibleMatchLimit={visibleMatchLimit}
-                    setVisibleMatchLimit={setVisibleMatchLimit}
-                    viewMode={viewMode}
-                    densityView={densityView}
-                    recentlyUpdatedFixtureIds={recentlyUpdatedFixtureIds}
-                    onOpenNBADetail={handleOpenNBADetail}
-                    onSelectNBASpotlight={handleSelectNBASpotlight}
-                    activeSpotlightFixtureId={activeSpotlightPayload?.fixture.id || null}
-                    isSpotlightOpen={Boolean(activeSpotlightPayload)}
-                    onClearNBAFilters={() => {
-                      setNbaSearchQuery('');
-                      setSelectedNBAConference('ALL');
-                      setSelectedNBAFilter('ALL');
-                    }}
+                    onClearSelection={() => setSelectedFixtureIds(new Set())}
+                    onDownloadExcel={handleDownloadExcel}
+                    onDownloadPDF={handleDownloadPDF}
+                    updatedIds={recentlyUpdatedFixtureIds}
+                    activeId={isWide ? basketPanel?.fixture.id || null : null}
+                    onOpen={openBasketMatch}
+                    onOpenAudit={openWeeklyAudit}
                   />
                 )}
               </div>
 
-              {/* Right Column on Desktop (xl+): Sticky Match Spotlight + Tactical Wire Panel (Never Overlaps Footer) */}
-              {activeSport === 'SOCCER' && isWide && panelDetail && soccerView !== 'hits' && (
-                <aside className="gx-panel w-[460px] 2xl:w-[520px] shrink-0">{renderSoccerDetail(panelDetail)}</aside>
-              )}
-              {activeSpotlightPayload && (
-                <div className="hidden xl:block xl:sticky xl:top-4 self-start shrink-0 transition-all duration-300">
-                  <MatchSpotlightPanel
-                    payload={activeSpotlightPayload}
-                    onClose={() => setIsSpotlightClosedByUser(true)}
-                    onOpenFullModal={(p) => {
-                      if (p.type === 'NBA') handleOpenNBADetail(p.fixture, p.analysis);
-                    }}
-                    showOnboardingTip={showSpotlightOnboarding}
-                    onDismissOnboardingTip={handleDismissSpotlightOnboarding}
-                    onReopenOnboardingTip={handleReopenSpotlightOnboarding}
-                  />
-                </div>
+              {/* Panel de detalle en computador */}
+              {isWide && sidePanel && soccerView !== 'hits' && (
+                <aside className="gx-panel w-[460px] 2xl:w-[520px] shrink-0">{renderDetail(sidePanel)}</aside>
               )}
             </div>
 
             {/* Two-Tier Institutional & Legal Shield Footer */}
-            <AppFooter
-              activeSport={activeSport}
-              onOpenGuideModal={handleOpenGuideModal}
-              onOpenFeedbackModal={() => setIsFeedbackModalOpen(true)}
-            />
+            <AppFooter onOpenHelp={handleOpenGuideModal} onOpenFeedback={() => setIsFeedbackModalOpen(true)} />
           </div>
 
           {/* Non-intrusive User Feedback & Rating Widget (Admin-Only Inbox) */}
@@ -2377,8 +1981,6 @@ export default function App() {
                   } catch {}
                   return activeLicenseInfo?.clientName;
                 })()}
-                isExpired={Boolean(activeLicenseInfo?.isExpired)}
-                daysRemaining={activeLicenseInfo?.daysRemaining}
                 onCodeRedeemed={(newExpires) => {
                   const devId = getOrCreateDeviceId();
                   const diff = newExpires - Date.now();
@@ -2408,7 +2010,7 @@ export default function App() {
           <MobileBottomNav
             view={soccerView}
             onView={selectView}
-            liveMatchesCount={activeSport === 'SOCCER' ? fixtures.filter(isLiveMatch).length : nbaLiveFixtures.length}
+            liveMatchesCount={activeSport === 'SOCCER' ? fixtures.filter(isLiveMatch).length : nbaFixtures.filter(isLiveGame).length}
             onOpenDrawer={() => setIsMobileDrawerOpen(true)}
           />
 
@@ -2437,73 +2039,33 @@ export default function App() {
       )}
 
       {/* Modal Independiente: Histórico Semanal / Auditoría Verificada (accesible con o sin sesión; debajo de MatchDetailModal) */}
-      <WeeklyAuditModal
-        isOpen={isWeeklyAuditOpen}
-        onClose={() => setIsWeeklyAuditOpen(false)}
-        onSelectAuditPick={handleSelectAuditPick}
-        loadingPickId={loadingAuditPickId}
-      />
-
-      {soccerDetail && isSoccerOverlayOpen && (
-        <SoccerDetailOverlay onClose={() => setDetailModalPayload(null)}>
-          {renderSoccerDetail(soccerDetail, () => setDetailModalPayload(null))}
-        </SoccerDetailOverlay>
+      {isWeeklyAuditOpen && (
+        <ResultsWindow onClose={() => setIsWeeklyAuditOpen(false)} onSelectPick={handleSelectAuditPick} loadingPickId={loadingAuditPickId} />
       )}
 
-      {/* Floating Modals & Parlay Builder Container */}
+      {detailModalPayload && isDetailOverlayOpen && (
+        <DetailOverlay onClose={() => setDetailModalPayload(null)}>
+          {renderDetail(detailModalPayload, () => setDetailModalPayload(null))}
+        </DetailOverlay>
+      )}
+
+      {/* Ventanas flotantes */}
       <AppModalsContainer
         isAdminModalOpen={isAdminModalOpen}
         onCloseAdminModal={() => setIsAdminModalOpen(false)}
-        onLogoutSession={handleLogoutSession}
-        onLicenseChanged={() => {
-          const active = getActiveStoredLicense();
-          const devId = getOrCreateDeviceId();
-          if (active) {
-            const check = verifyLicenseToken(active.key, devId);
-            setIsAppUnlocked(check.isValid);
-            setActiveLicenseInfo(check.isValid ? check : null);
-          } else {
-            setIsAppUnlocked(false);
-            setActiveLicenseInfo(null);
-          }
-        }}
-        fixtures={fixtures}
-        nbaFixtures={nbaFixtures}
-        isSimulatorOpen={isSimulatorOpen}
-        onCloseSimulator={() => setIsSimulatorOpen(false)}
-        selectedMatchForSimulator={selectedMatchForSimulator}
-        detailModalPayload={detailModalPayload?.type === 'NBA' ? detailModalPayload : null}
-        onCloseDetailModal={() => setDetailModalPayload(null)}
-        selectedFixtureIds={selectedFixtureIds}
-        onToggleSelect={handleToggleSelect}
         isGuideOpen={isGuideOpen}
         onCloseGuideModal={() => setIsGuideOpen(false)}
         guideInitialTab={guideInitialTab}
-        isSavedSlipsOpen={isSavedSlipsOpen}
-        onCloseSavedSlipsModal={() => setIsSavedSlipsOpen(false)}
-        onOpenSavedSlipsModal={() => setIsSavedSlipsOpen(true)}
         isOnboardingTourOpen={isOnboardingTourOpen}
         onCloseOnboardingTour={() => setIsOnboardingTourOpen(false)}
-        onOpenGuideModal={handleOpenGuideModal}
-        isPro={isProFor(detailModalPayload?.fixture.status)}
+        onOpenTour={isAppUnlocked ? openTour : undefined}
       />
 
-      {/* Animación Unificada G METRICS en Fondo Oscuro (#141311) para Inicio y Cierre de Sesión */}
       {authTransition && (
-        <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-[#141311] transition-opacity duration-300 select-none">
-          <div className="flex flex-col items-center justify-center text-center px-6 max-w-md w-full">
-            <img
-              src="/icon.png?v=4"
-              alt="G METRICS"
-              className="w-[72px] h-[72px] object-contain mb-3.5 drop-shadow-[0_0_18px_rgba(226,185,95,0.45)]"
-            />
-            <div className="gmetrics-dark-pulse">G METRICS</div>
-            <p className="mt-2.5 text-xs text-[#b0a798] font-medium tracking-wide">
-              {authTransition === 'LOGIN'
-                ? `Bienvenido${activeLicenseInfo?.clientName ? `, ${activeLicenseInfo.clientName.split(' ')[0]}` : ''} · Activando tu ventaja estadística...`
-                : 'Hasta pronto · Sesión cerrada de forma segura'}
-            </p>
-          </div>
+        <div className="gx gx-hello" role="status">
+          <img className="mark" src="/icon.png" alt="" />
+          <Brand />
+          <p>{authTransition === 'LOGOUT' ? 'Cerraste sesión' : `Hola${activeLicenseInfo?.clientName ? `, ${activeLicenseInfo.clientName.split(' ')[0]}` : ''}`}</p>
         </div>
       )}
     </>

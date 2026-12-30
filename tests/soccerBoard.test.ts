@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { extractFootballDataReferee, parseEspnMatchHistory, rewindTeamContext } from '../src/services/matchHistory';
 import { buildMatchPicks, finalDataOf, offInfo, teamColor } from '../src/services/soccerTopics';
 import { groupByLeague } from '../src/components/soccer/leagueLook';
-import { findNBARosterForTeam } from '../src/services/nbaRostersData';
 import { calculateMatchAnalysis } from '../src/services/mathEngine';
 import type { MatchFixture } from '../src/types';
 
@@ -78,13 +77,6 @@ test('la Premier va antes que las categorías menores y las copas de Asia', () =
   assert.equal(order[0], 'Copa Libertadores');
   assert.equal(order[1], 'Premier League');
   assert.equal(order.at(-1), 'AFC Champions League Elite');
-});
-
-test('Brooklyn Nets y Charlotte Hornets no se confunden', () => {
-  assert.equal(findNBARosterForTeam('Charlotte Hornets'), findNBARosterForTeam('hornets'));
-  assert.equal(findNBARosterForTeam('Brooklyn Nets'), findNBARosterForTeam('nets'));
-  assert.notEqual(findNBARosterForTeam('hornets'), findNBARosterForTeam('nets'));
-  assert.ok(findNBARosterForTeam('Portland Trail Blazers'));
 });
 
 const raw = (short: string, minutesAgo: number) => ({

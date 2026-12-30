@@ -15,7 +15,8 @@ for FILE in $STAGED_FILES; do
 done
 
 # Verificación de que no se staged llaves maestras en archivos del cliente frontend (src/)
-SUSPICIOUS_SECRETS=$(git diff --cached -S"SUPABASE_SERVICE_ROLE_KEY" --name-only src/)
+# (solo líneas agregadas: borrar una mención vieja no es un riesgo)
+SUSPICIOUS_SECRETS=$(git diff --cached -U0 --no-color src/ | awk '/^\+\+\+ /{file=substr($0,7);next} /^\+/&&/SUPABASE_SERVICE_ROLE_KEY/{print file}' | sort -u)
 if [ -n "$SUSPICIOUS_SECRETS" ]; then
   echo "❌ SEGURIDAD: Se detectó referencia a SUPABASE_SERVICE_ROLE_KEY en el cliente (src/):"
   echo "$SUSPICIOUS_SECRETS"

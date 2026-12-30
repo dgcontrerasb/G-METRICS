@@ -53,15 +53,15 @@ const signed = (n: number, digits = 1) => `${n > 0 ? '+' : ''}${n.toFixed(digits
 
 /** Verde o rojo solo cuando el intervalo entero queda a un lado del cero. */
 function estimateColor(e: MeanEstimate | null | undefined): string {
-  if (!e || e.low === null || e.high === null) return 'text-[#b0a798]';
-  return e.low > 0 ? 'text-[#94c096]' : e.high < 0 ? 'text-rose-400' : 'text-white';
+  if (!e || e.low === null || e.high === null) return 'text-[var(--gx-mut)]';
+  return e.low > 0 ? 'text-[var(--gx-ok)]' : e.high < 0 ? 'text-rose-400' : 'text-white';
 }
 
 const VERDICTS: Record<BacktestReport['verdict'], { title: string; tone: string }> = {
-  INSUFFICIENT: { title: 'Aún no hay muestra suficiente para comparar con el mercado', tone: 'border-[#38342e] text-white' },
-  MODEL_BETTER: { title: 'El modelo predice mejor que la cuota de cierre', tone: 'border-[#94c096]/40 text-[#94c096]' },
+  INSUFFICIENT: { title: 'Aún no hay muestra suficiente para comparar con el mercado', tone: 'border-[var(--gx-ln)] text-white' },
+  MODEL_BETTER: { title: 'El modelo predice mejor que la cuota de cierre', tone: 'border-[var(--gx-ok)]/40 text-[var(--gx-ok)]' },
   MARKET_BETTER: { title: 'La cuota de cierre predice mejor que el modelo', tone: 'border-rose-500/40 text-rose-300' },
-  NO_DIFFERENCE: { title: 'No hay diferencia demostrable entre el modelo y el mercado', tone: 'border-[#e2b95f]/40 text-[#e2b95f]' }
+  NO_DIFFERENCE: { title: 'No hay diferencia demostrable entre el modelo y el mercado', tone: 'border-[var(--gx-gold)]/40 text-[var(--gx-gold)]' }
 };
 
 const EstimateTile: React.FC<{ title: string; estimate: MeanEstimate | null; extra?: string; empty: string }> = ({
@@ -70,12 +70,12 @@ const EstimateTile: React.FC<{ title: string; estimate: MeanEstimate | null; ext
   extra,
   empty
 }) => (
-  <div className="bg-[#1f1d1a] border border-[#38342e] rounded-2xl p-4">
-    <div className="text-xs text-[#b0a798] font-semibold mb-1">{title}</div>
-    <div className={`text-2xl font-mono font-black tabular-nums ${estimateColor(estimate)}`}>
+  <div className="bg-[var(--gx-sf)] border border-[var(--gx-ln)] rounded-2xl p-4">
+    <div className="text-[13px] text-[var(--gx-mut)] font-semibold mb-1">{title}</div>
+    <div className={`text-2xl font-black tabular-nums ${estimateColor(estimate)}`}>
       {estimate ? `${signed(estimate.mean)}%` : '—'}
     </div>
-    <p className="text-[11px] text-[#b0a798] mt-1">
+    <p className="text-[13px] text-[var(--gx-mut)] mt-1">
       {estimate
         ? [
             estimate.low !== null && estimate.high !== null
@@ -92,10 +92,10 @@ const EstimateTile: React.FC<{ title: string; estimate: MeanEstimate | null; ext
 );
 
 const TONES: Record<Tone, { dot: string; text: string; border: string }> = {
-  good: { dot: 'bg-[#94c096]', text: 'text-[#94c096]', border: 'border-[#94c096]/40' },
+  good: { dot: 'bg-[var(--gx-okf)]', text: 'text-[var(--gx-ok)]', border: 'border-[var(--gx-ok)]/40' },
   bad: { dot: 'bg-rose-500', text: 'text-rose-300', border: 'border-rose-500/40' },
-  neutral: { dot: 'bg-[#e2b95f]', text: 'text-[#e2b95f]', border: 'border-[#e2b95f]/40' },
-  waiting: { dot: 'bg-[#b0a798]', text: 'text-[#b0a798]', border: 'border-[#38342e]' }
+  neutral: { dot: 'bg-[var(--gx-fill)]', text: 'text-[var(--gx-gold)]', border: 'border-[var(--gx-gold)]/40' },
+  waiting: { dot: 'bg-[var(--gx-mut)]', text: 'text-[var(--gx-mut)]', border: 'border-[var(--gx-ln)]' }
 };
 
 const pesos = (n: number) => `$${Math.abs(n).toLocaleString('es-CO')}`;
@@ -105,7 +105,7 @@ const PlainReport: React.FC<{ report: BacktestReport; onlyOldModel: boolean }> =
   const verdict = plainVerdict(report);
   const money = plainMoney(report);
   const honesty = plainHonesty(report.gap);
-  const card = 'bg-[#1f1d1a] border rounded-2xl p-4';
+  const card = 'bg-[var(--gx-sf)] border rounded-2xl p-4';
 
   return (
     <>
@@ -114,7 +114,7 @@ const PlainReport: React.FC<{ report: BacktestReport; onlyOldModel: boolean }> =
           <span className={`mt-1.5 w-4 h-4 rounded-full shrink-0 ${TONES[verdict.tone].dot}`} aria-hidden="true" />
           <div className="space-y-2">
             <h4 className="text-lg font-bold text-white leading-snug">{verdict.title}</h4>
-            <p className="text-sm text-[#dcd4c5]">{verdict.meaning}</p>
+            <p className="text-sm text-[var(--gx-ink)]">{verdict.meaning}</p>
             <p className="text-sm text-white">
               <strong>Qué hacer:</strong> {verdict.action}
             </p>
@@ -123,29 +123,29 @@ const PlainReport: React.FC<{ report: BacktestReport; onlyOldModel: boolean }> =
       </section>
 
       {onlyOldModel && (
-        <p className="text-sm text-[#dcd4c5] px-1">
+        <p className="text-sm text-[var(--gx-ink)] px-1">
           Estas notas son de la app <strong className="text-white">antes de las correcciones del 27 de diciembre</strong>. La
           versión corregida todavía no tiene partidos terminados para calificarla.
         </p>
       )}
 
       {money && (
-        <section className={`${card} border-[#38342e] space-y-1.5`}>
+        <section className={`${card} border-[var(--gx-ln)] space-y-1.5`}>
           <h4 className="text-sm font-bold text-white">Si hubieras apostado {pesos(money.stakePerPick)} a cada pronóstico</h4>
           <p className={`text-2xl font-black tabular-nums ${TONES[money.tone].text}`}>
             {money.result === 0 ? 'Habrías quedado igual' : `${money.result > 0 ? 'Ganarías' : 'Perderías'} ${pesos(money.result)}`}
           </p>
-          <p className="text-sm text-[#dcd4c5]">
+          <p className="text-sm text-[var(--gx-ink)]">
             Habrías apostado {pesos(money.staked)} en total, en {money.picks.toLocaleString('es-CO')} pronósticos.
             {!money.conclusive && ' Con estos datos, el resultado todavía puede ser cuestión de suerte.'}
           </p>
-          <p className="text-xs text-[#b0a798]">Es un ejemplo: nadie apostó este dinero.</p>
+          <p className="text-[13px] text-[var(--gx-mut)]">Es un ejemplo: nadie apostó este dinero.</p>
         </section>
       )}
 
-      <section className={`${card} border-[#38342e] space-y-1.5`}>
+      <section className={`${card} border-[var(--gx-ln)] space-y-1.5`}>
         <h4 className="text-sm font-bold text-white">¿La app cumple lo que dice?</h4>
-        <p className="text-sm text-[#dcd4c5]">
+        <p className="text-sm text-[var(--gx-ink)]">
           De cada 100 pronósticos, dijo que acertaría{' '}
           <strong className="text-white">{Math.round(report.overall.avgPredictedProb ?? 0)}</strong> y acertó{' '}
           <strong className="text-white">{Math.round(report.overall.hitRate ?? 0)}</strong>.
@@ -153,20 +153,20 @@ const PlainReport: React.FC<{ report: BacktestReport; onlyOldModel: boolean }> =
         <p className={`text-sm font-bold ${TONES[honesty.tone].text}`}>{honesty.status}</p>
       </section>
 
-      <section className={`${card} border-[#38342e]`}>
+      <section className={`${card} border-[var(--gx-ln)]`}>
         <h4 className="text-sm font-bold text-white">Por tipo de pronóstico</h4>
-        <p className="text-xs text-[#b0a798] mt-0.5">
+        <p className="text-[13px] text-[var(--gx-mut)] mt-0.5">
           Cuántos dijo que acertaría de cada 100 y cuántos acertó. Cumplir no significa ganar dinero: eso depende de la cuota.
         </p>
-        <ul className="mt-2 divide-y divide-[#38342e]/60">
+        <ul className="mt-2 divide-y divide-[var(--gx-ln)]/60">
           {plainMarkets(report).map((m) => (
             <li key={m.market} className="py-2.5 flex items-center gap-3">
               <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${TONES[m.tone].dot}`} aria-hidden="true" />
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-semibold text-white">{marketLabel(m.market)}</div>
-                <div className={`text-xs ${TONES[m.tone].text}`}>{m.status}</div>
+                <div className={`text-[13px] ${TONES[m.tone].text}`}>{m.status}</div>
               </div>
-              <div className="text-right text-sm text-[#dcd4c5] tabular-nums shrink-0">
+              <div className="text-right text-sm text-[var(--gx-ink)] tabular-nums shrink-0">
                 Dijo {m.promised}, acertó <strong className="text-white">{m.actual}</strong>
               </div>
             </li>
@@ -174,7 +174,7 @@ const PlainReport: React.FC<{ report: BacktestReport; onlyOldModel: boolean }> =
         </ul>
       </section>
 
-      <p className="text-xs text-[#b0a798] px-1">
+      <p className="text-[13px] text-[var(--gx-mut)] px-1">
         No tienes que hacer nada: se actualiza solo cada día. Con mirarlo una vez por semana es suficiente.
       </p>
     </>
@@ -210,12 +210,12 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
       });
       const json = (await res.json()) as BacktestingApiResponse;
       if (!res.ok || !json.success) {
-        setErrorMsg(json.error || 'No se pudo cargar el módulo de backtesting.');
+        setErrorMsg(json.error || 'No se pudieron cargar los resultados.');
       } else {
         setData(json);
       }
     } catch {
-      setErrorMsg('Error de red al consultar /api/admin/backtesting/summary.');
+      setErrorMsg('No hay conexión con el servidor.');
     } finally {
       setIsLoading(false);
     }
@@ -232,18 +232,18 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
       });
       const json = await res.json();
       if (!res.ok || !json?.success) {
-        setErrorMsg(json?.error || 'No se pudo ejecutar la liquidación automática.');
+        setErrorMsg(json?.error || 'No se pudieron revisar los partidos terminados.');
       } else {
         const extras: string[] = [];
         if (json.closing?.picksPriced > 0) extras.push(`${json.closing.picksPriced} con cuota de cierre`);
         if (json.purgedStalePending > 0) extras.push(`${json.purgedStalePending} pendientes >14d limpiados`);
         setSettleInfo(
-          `Liquidación completada: ${json.settled ?? 0} calificados de ${json.pendingChecked ?? 0} pendientes revisados${extras.length ? ` · ${extras.join(' · ')}` : ''}.`
+          `Listo: ${json.settled ?? 0} calificados de ${json.pendingChecked ?? 0} pendientes revisados${extras.length ? ` · ${extras.join(' · ')}` : ''}.`
         );
         await loadSummary(limit, statusFilter, version);
       }
     } catch {
-      setErrorMsg('Error de red al liquidar partidos terminados.');
+      setErrorMsg('No hay conexión con el servidor.');
     } finally {
       setIsSettling(false);
     }
@@ -290,15 +290,15 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
   const vsClose = report?.vsClose;
 
   return (
-    <div className="space-y-4">
+    <div className="gx-tech space-y-4">
       {/* Header & Controls */}
-      <div className="bg-[#1f1d1a] border border-[#38342e] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-[var(--gx-sf)] border border-[var(--gx-ln)] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-bold text-white flex items-center gap-2">
-            <Activity className="w-4 h-4 text-[#e2b95f]" />
+            <Activity className="w-4 h-4 text-[var(--gx-gold)]" />
             <span>¿Están funcionando los pronósticos?</span>
           </h3>
-          <p className="text-[11px] text-[#b0a798] mt-0.5">
+          <p className="text-[13px] text-[var(--gx-mut)] mt-0.5">
             Compara lo que dijo la app antes de cada partido con lo que pasó y con las cuotas de la casa.
           </p>
         </div>
@@ -308,7 +308,7 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
             <select
               value={version}
               onChange={(e) => setVersion(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl bg-[#141311] border border-[#38342e] text-xs font-mono text-white focus:outline-none focus:border-[#e2b95f]"
+              className="px-2.5 py-1.5 rounded-xl bg-[var(--gx-bg)] border border-[var(--gx-ln)] text-[13px] text-white focus:outline-none focus:border-[var(--gx-gold)]"
               aria-label="Versión del modelo"
             >
               <option value="all">Todas las versiones</option>
@@ -324,9 +324,9 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
             type="button"
             onClick={() => void loadSummary(limit, statusFilter, version)}
             disabled={isBusy}
-            className="px-3 py-1.5 rounded-xl bg-[#141311] hover:bg-[#2c2925] border border-[#38342e] text-xs font-semibold text-white flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            className="px-3 py-1.5 rounded-xl bg-[var(--gx-bg)] hover:bg-[var(--gx-ln)] border border-[var(--gx-ln)] text-[13px] font-semibold text-white flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#e2b95f] ${isLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 text-[var(--gx-gold)] ${isLoading ? 'animate-spin' : ''}`} />
             <span>Actualizar</span>
           </button>
         </div>
@@ -335,29 +335,29 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
       <ValueOddsPanel buildAdminHeaders={buildAdminHeaders} />
 
       {settleInfo && (
-        <div className="p-3 rounded-xl bg-[#94c096]/10 border border-[#94c096]/30 text-xs text-[#94c096]">
+        <div className="p-3 rounded-xl bg-[var(--gx-okf)]/10 border border-[var(--gx-ok)]/30 text-[13px] text-[var(--gx-ok)]">
           {settleInfo}
         </div>
       )}
 
       {errorMsg && (
-        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[13px] text-rose-300">
           {errorMsg}
         </div>
       )}
 
       {data?.migrationPending && (
-        <div className="p-3 rounded-xl bg-[#e2b95f]/10 border border-[#e2b95f]/30 text-xs text-[#e2b95f]">
+        <div className="p-3 rounded-xl bg-[var(--gx-fill)]/10 border border-[var(--gx-gold)]/30 text-[13px] text-[var(--gx-gold)]">
           Falta un paso para comparar con el cierre: ejecuta{' '}
-          <span className="font-mono text-white">sql/model_predictions_closing_odds.sql</span> en Supabase. Solo añade
+          <span className=" text-white">sql/model_predictions_closing_odds.sql</span> en Supabase. Solo añade
           columnas; hasta entonces verás únicamente la calibración.
         </div>
       )}
 
-      {isLoading && !data && <p className="py-10 text-center text-sm text-[#b0a798]">Cargando resultados...</p>}
+      {isLoading && !data && <p className="py-10 text-center text-sm text-[var(--gx-mut)]">Cargando resultados...</p>}
 
       {report && report.settled === 0 && (
-        <p className="bg-[#1f1d1a] border border-[#38342e] rounded-2xl p-4 text-sm text-[#dcd4c5]">
+        <p className="bg-[var(--gx-sf)] border border-[var(--gx-ln)] rounded-2xl p-4 text-sm text-[var(--gx-ink)]">
           Aún no hay pronósticos con el partido terminado. Vuelve en unos días.
         </p>
       )}
@@ -371,7 +371,7 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
           type="button"
           onClick={() => setShowDetail((v) => !v)}
           aria-expanded={showDetail}
-          className="w-full px-4 py-3 rounded-2xl bg-[#141311] hover:bg-[#2c2925] border border-[#38342e] text-sm font-semibold text-[#dcd4c5] flex items-center justify-between transition cursor-pointer"
+          className="w-full px-4 py-3 rounded-2xl bg-[var(--gx-bg)] hover:bg-[var(--gx-ln)] border border-[var(--gx-ln)] text-sm font-semibold text-[var(--gx-ink)] flex items-center justify-between transition cursor-pointer"
         >
           <span>{showDetail ? 'Ocultar detalle técnico' : 'Ver detalle técnico'}</span>
           <ChevronDown className={`w-4 h-4 transition-transform ${showDetail ? 'rotate-180' : ''}`} />
@@ -384,10 +384,10 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
             type="button"
             onClick={() => void handleSettleNow()}
             disabled={isBusy}
-            className="px-3 py-1.5 rounded-xl bg-[#94c096]/10 hover:bg-[#94c096]/20 border border-[#94c096]/30 text-xs font-semibold text-[#94c096] flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            className="px-3 py-1.5 rounded-xl bg-[var(--gx-okf)]/10 hover:bg-[var(--gx-okf)]/20 border border-[var(--gx-ok)]/30 text-[13px] font-semibold text-[var(--gx-ok)] flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
           >
             <CheckCircle2 className={`w-3.5 h-3.5 ${isSettling ? 'animate-pulse' : ''}`} />
-            <span>{isSettling ? 'Liquidando...' : 'Liquidar ahora'}</span>
+            <span>{isSettling ? 'Revisando…' : 'Revisar partidos terminados'}</span>
           </button>
 
           {data && !data.migrationPending && data.picksWithoutClosing > 0 && (
@@ -395,7 +395,7 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
               type="button"
               onClick={() => void handleFetchCloses()}
               disabled={isBusy}
-              className="px-3 py-1.5 rounded-xl bg-[#e2b95f]/10 hover:bg-[#e2b95f]/20 border border-[#e2b95f]/30 text-xs font-semibold text-[#e2b95f] flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+              className="px-3 py-1.5 rounded-xl bg-[var(--gx-fill)]/10 hover:bg-[var(--gx-fill)]/20 border border-[var(--gx-gold)]/30 text-[13px] font-semibold text-[var(--gx-gold)] flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
             >
               <History className={`w-3.5 h-3.5 ${isFetchingCloses ? 'animate-pulse' : ''}`} />
               <span>
@@ -403,7 +403,7 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
               </span>
             </button>
           )}
-          <span className="text-[11px] text-[#b0a798]">
+          <span className="text-[13px] text-[var(--gx-mut)]">
             {(data?.settledTotal ?? 0).toLocaleString('es-CO')} picks calificados,{' '}
             {(data?.pendingTotal ?? 0).toLocaleString('es-CO')} pendientes
           </span>
@@ -412,9 +412,9 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
 
       {showDetail && report && report.settled > 0 && (
         <>
-          <div className={`bg-[#1f1d1a] border rounded-2xl p-4 ${VERDICTS[report.verdict].tone}`}>
+          <div className={`bg-[var(--gx-sf)] border rounded-2xl p-4 ${VERDICTS[report.verdict].tone}`}>
             <div className="text-base font-bold">{VERDICTS[report.verdict].title}</div>
-            <p className="text-xs text-[#b0a798] mt-1">
+            <p className="text-[13px] text-[var(--gx-mut)] mt-1">
               {vsClose
                 ? `Error del modelo ${vsClose.modelBrier.toFixed(4)} y del mercado ${vsClose.marketBrier.toFixed(4)} (Brier, menor es mejor) en ${vsClose.picks} picks de ${vsClose.matches} partidos.`
                 : 'Ningún pick calificado tiene todavía cuota de cierre real.'}
@@ -441,42 +441,42 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
             />
           </div>
 
-          <div className="bg-[#1f1d1a] border border-[#38342e] rounded-2xl overflow-hidden">
-            <div className="px-4 py-2.5 border-b border-[#38342e]">
-              <span className="text-xs font-bold text-white">¿Acierta lo que promete?</span>
-              <p className="text-[11px] text-[#b0a798]">
+          <div className="bg-[var(--gx-sf)] border border-[var(--gx-ln)] rounded-2xl overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-[var(--gx-ln)]">
+              <span className="text-[13px] font-bold text-white">¿Acierta lo que promete?</span>
+              <p className="text-[13px] text-[var(--gx-mut)]">
                 Barra y primera cifra: aciertos reales. Marca dorada y segunda cifra: lo que predijo el modelo. {report.settled.toLocaleString('es-CO')}{' '}
                 picks de {report.matches.toLocaleString('es-CO')} partidos.
               </p>
             </div>
             <div className="p-4 space-y-2">
               {report.calibration.map((bin) => (
-                <div key={bin.from} className="flex items-center gap-3 text-[11px] font-mono tabular-nums">
-                  <span className="w-16 shrink-0 text-[#b0a798]">
+                <div key={bin.from} className="flex items-center gap-3 text-[13px] tabular-nums">
+                  <span className="w-16 shrink-0 text-[var(--gx-mut)]">
                     {bin.from}–{bin.to}%
                   </span>
-                  <div className="relative flex-1 h-3 rounded bg-[#141311]">
-                    <div className="h-full rounded bg-[#58a6ff]" style={{ width: `${bin.actual}%` }} />
-                    <div className="absolute -top-0.5 h-4 w-0.5 bg-[#e2b95f]" style={{ left: `${bin.predicted}%` }} />
+                  <div className="relative flex-1 h-3 rounded bg-[var(--gx-bg)]">
+                    <div className="h-full rounded bg-[var(--gx-info)]" style={{ width: `${bin.actual}%` }} />
+                    <div className="absolute -top-0.5 h-4 w-0.5 bg-[var(--gx-fill)]" style={{ left: `${bin.predicted}%` }} />
                   </div>
                   <span className="w-32 sm:w-40 shrink-0 text-right text-white">
-                    {bin.actual}% / {bin.predicted}% <span className="text-[#b0a798]">({bin.picks})</span>
+                    {bin.actual}% / {bin.predicted}% <span className="text-[var(--gx-mut)]">({bin.picks})</span>
                   </span>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="bg-[#1f1d1a] border border-[#38342e] rounded-2xl overflow-hidden">
-            <div className="px-4 py-2.5 border-b border-[#38342e]">
-              <span className="text-xs font-bold text-white">Resultado por mercado</span>
-              <p className="text-[11px] text-[#b0a798]">
+          <div className="bg-[var(--gx-sf)] border border-[var(--gx-ln)] rounded-2xl overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-[var(--gx-ln)]">
+              <span className="text-[13px] font-bold text-white">Resultado por mercado</span>
+              <p className="text-[13px] text-[var(--gx-mut)]">
                 Ambos anotan, córners y tarjetas no tienen cierre en ESPN: solo se mide si aciertan lo que prometen.
               </p>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="bg-[#141311] text-[#b0a798] text-[11px]">
+              <table className="w-full text-left border-collapse text-[13px]">
+                <thead className="bg-[var(--gx-bg)] text-[var(--gx-mut)] text-[13px]">
                   <tr>
                     <th className="px-3 py-2">Mercado</th>
                     <th className="px-3 py-2 text-right">Picks</th>
@@ -489,13 +489,13 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
                     <th className="px-3 py-2 text-right">Rentab. al cierre</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#38342e]/60 font-mono text-[11px] tabular-nums">
+                <tbody className="divide-y divide-[var(--gx-ln)]/60 text-[13px] tabular-nums">
                   {report.markets.map(({ market, summary, skillVsBaseRate, vsClose: close }) => (
-                    <tr key={market} className="hover:bg-[#141311]/60">
+                    <tr key={market} className="hover:bg-[var(--gx-bg)]/60">
                       <td className="px-3 py-1.5 text-white font-sans font-semibold whitespace-nowrap">{marketLabel(market)}</td>
-                      <td className="px-3 py-1.5 text-right text-[#b0a798]">{summary.sampleSize}</td>
+                      <td className="px-3 py-1.5 text-right text-[var(--gx-mut)]">{summary.sampleSize}</td>
                       <td className="px-3 py-1.5 text-right text-white">{summary.hitRate}%</td>
-                      <td className="px-3 py-1.5 text-right text-[#b0a798]">{summary.avgPredictedProb}%</td>
+                      <td className="px-3 py-1.5 text-right text-[var(--gx-mut)]">{summary.avgPredictedProb}%</td>
                       <td className="px-3 py-1.5 text-right text-white">{signed(summary.calibrationError ?? 0)} pp</td>
                       <td
                         className="px-3 py-1.5 text-right text-white"
@@ -507,7 +507,7 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
                       >
                         {summary.brierScore?.toFixed(4)}
                       </td>
-                      <td className="px-3 py-1.5 text-right text-[#b0a798]">{close?.picks ?? 0}</td>
+                      <td className="px-3 py-1.5 text-right text-[var(--gx-mut)]">{close?.picks ?? 0}</td>
                       <td className={`px-3 py-1.5 text-right ${estimateColor(close?.advantage)}`}>
                         {close ? `${close.modelBrier.toFixed(4)} / ${close.marketBrier.toFixed(4)}` : '—'}
                       </td>
@@ -529,7 +529,7 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
           </div>
 
           {report.excluded.duplicatedBtts + report.excluded.afterKickoff > 0 && (
-            <p className="text-[11px] text-[#b0a798] px-1">
+            <p className="text-[13px] text-[var(--gx-mut)] px-1">
               Fuera del cálculo: {report.excluded.duplicatedBtts} picks de «Ambos anotan» guardados con el lado contrario y{' '}
               {report.excluded.afterKickoff} registrados con el partido ya empezado.
             </p>
@@ -538,14 +538,14 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
       )}
 
       {showDetail && (
-      <div className="bg-[#1f1d1a] border border-[#38342e] rounded-2xl overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-[#38342e] flex items-center justify-between">
-          <span className="text-xs font-bold text-white">Últimos picks registrados</span>
+      <div className="bg-[var(--gx-sf)] border border-[var(--gx-ln)] rounded-2xl overflow-hidden">
+        <div className="px-4 py-2.5 border-b border-[var(--gx-ln)] flex items-center justify-between">
+          <span className="text-[13px] font-bold text-white">Últimos picks registrados</span>
           <div className="flex items-center gap-2">
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'settled' | 'pending' | 'all')}
-              className="px-2.5 py-1.5 rounded-xl bg-[#141311] border border-[#38342e] text-xs font-mono text-white focus:outline-none focus:border-[#e2b95f]"
+              className="px-2.5 py-1.5 rounded-xl bg-[var(--gx-bg)] border border-[var(--gx-ln)] text-[13px] text-white focus:outline-none focus:border-[var(--gx-gold)]"
               aria-label="Estado de predicciones"
             >
               <option value="settled">Calificados</option>
@@ -556,7 +556,7 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
             <select
               value={limit}
               onChange={(e) => setLimit(Number(e.target.value))}
-              className="px-2.5 py-1.5 rounded-xl bg-[#141311] border border-[#38342e] text-xs font-mono text-white focus:outline-none focus:border-[#e2b95f]"
+              className="px-2.5 py-1.5 rounded-xl bg-[var(--gx-bg)] border border-[var(--gx-ln)] text-[13px] text-white focus:outline-none focus:border-[var(--gx-gold)]"
               aria-label="Cantidad de picks"
             >
               <option value={50}>Últimos 50</option>
@@ -569,18 +569,18 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
 
         {isLoading ? (
           <div className="py-10 text-center">
-            <RefreshCw className="w-5 h-5 text-[#e2b95f] animate-spin mx-auto mb-2" />
-            <p className="text-xs text-[#b0a798]">Consultando model_predictions...</p>
+            <RefreshCw className="w-5 h-5 text-[var(--gx-gold)] animate-spin mx-auto mb-2" />
+            <p className="text-[13px] text-[var(--gx-mut)]">Cargando…</p>
           </div>
         ) : rows.length === 0 ? (
-          <div className="py-10 px-4 text-center text-xs text-[#b0a798]">
-            Aún no hay predicciones en <span className="font-mono text-white">model_predictions</span>.
-            Ejecuta <span className="font-mono text-[#e2b95f]">sql/model_predictions.sql</span> en Supabase y abre la cartelera pre-partido.
+          <div className="py-10 px-4 text-center text-[13px] text-[var(--gx-mut)]">
+            Aún no hay predicciones en <span className=" text-white">model_predictions</span>.
+            Ejecuta <span className=" text-[var(--gx-gold)]">sql/model_predictions.sql</span> en Supabase y abre la cartelera pre-partido.
           </div>
         ) : (
           <div className="overflow-x-auto max-h-80 overflow-y-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead className="bg-[#141311] text-[#b0a798] font-mono text-[10px] uppercase sticky top-0">
+            <table className="w-full text-left border-collapse text-[13px]">
+              <thead className="bg-[var(--gx-bg)] text-[var(--gx-mut)] text-[13px] sticky top-0">
                 <tr>
                   <th className="px-3 py-2">Partido</th>
                   <th className="px-3 py-2">Mercado</th>
@@ -590,28 +590,28 @@ export const AdminBacktestingTab: React.FC<AdminBacktestingTabProps> = ({ buildA
                   <th className="px-3 py-2 text-center">Resultado</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#38342e]/60 font-mono text-[11px]">
+              <tbody className="divide-y divide-[var(--gx-ln)]/60 text-[13px]">
                 {rows.map((r, idx) => (
-                  <tr key={`${r.match_id}_${r.market}_${idx}`} className="hover:bg-[#141311]/60">
-                    <td className="px-3 py-2 text-[#b0a798]">{r.match_id}</td>
+                  <tr key={`${r.match_id}_${r.market}_${idx}`} className="hover:bg-[var(--gx-bg)]/60">
+                    <td className="px-3 py-2 text-[var(--gx-mut)]">{r.match_id}</td>
                     <td className="px-3 py-2 text-white font-sans font-semibold whitespace-nowrap">{marketLabel(r.market)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-[#e2b95f]">
+                    <td className="px-3 py-2 text-right tabular-nums text-[var(--gx-gold)]">
                       {(Number(r.predicted_probability) * 100).toFixed(1)}%
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums text-white">
                       @{Number(r.odds_at_pick).toFixed(2)}
-                      {!r.odds_is_real && <span className="text-[#b0a798]"> justa</span>}
+                      {!r.odds_is_real && <span className="text-[var(--gx-mut)]"> justa</span>}
                     </td>
-                    <td className="px-3 py-2 text-right tabular-nums text-[#b0a798]">
+                    <td className="px-3 py-2 text-right tabular-nums text-[var(--gx-mut)]">
                       {r.close_source === 'espn_close' && r.odds_at_close ? `@${Number(r.odds_at_close).toFixed(2)}` : '—'}
                     </td>
                     <td className="px-3 py-2 text-center">
                       {r.actual_result === 1 ? (
-                        <span className="text-[#94c096] font-bold">Ganado</span>
+                        <span className="text-[var(--gx-ok)] font-bold">Ganado</span>
                       ) : r.actual_result === 0 ? (
                         <span className="text-rose-400 font-bold">Perdido</span>
                       ) : (
-                        <span className="text-[#b0a798]">Pendiente</span>
+                        <span className="text-[var(--gx-mut)]">Pendiente</span>
                       )}
                     </td>
                   </tr>

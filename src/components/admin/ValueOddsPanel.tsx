@@ -54,38 +54,38 @@ const PriceRow: React.FC<{ match: ValueMatch; pick: PriceComparison }> = ({ matc
   return (
     <li className="py-3 flex items-start gap-3">
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-1.5 text-xs text-[#dcd4c5]">
+        <div className="flex items-center gap-1.5 text-[13px] text-[var(--gx-ink)]">
           <Crest src={match.homeLogo} />
           <span className="truncate">{match.home} – {match.away}</span>
           <Crest src={match.awayLogo} />
         </div>
         <div className="text-sm font-semibold text-white mt-1">{selectionLabel(pick, match)}</div>
-        <div className="text-xs text-[#b0a798] mt-0.5">
+        <div className="text-[13px] text-[var(--gx-mut)] mt-0.5">
           {[match.league, kickoffLabel(match.kickoffAt)].filter(Boolean).join(' · ')}
         </div>
-        {pick.takenAt && <div className="text-xs text-[#b0a798]">Cuota vista a las {timeLabel(pick.takenAt)}</div>}
+        {pick.takenAt && <div className="text-[13px] text-[var(--gx-mut)]">Cuota vista a las {timeLabel(pick.takenAt)}</div>}
         {pick.book === 'Betplay' && match.betplayUrl && (
           <a
             href={match.betplayUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-block py-1 text-xs font-semibold text-[#e2b95f] underline"
+            className="inline-block py-1 text-[13px] font-semibold text-[var(--gx-gold)] underline"
           >
             Ver en Betplay
           </a>
         )}
         {pick.edgePct >= SUSPICIOUS_VALUE_PCT && (
-          <div className="text-xs text-rose-300 mt-1">
+          <div className="text-[13px] text-rose-300 mt-1">
             Diferencia muy grande: puede ser una cuota atrasada. Compruébala en la casa.
           </div>
         )}
       </div>
       <div className="text-right shrink-0 tabular-nums">
-        <div className="text-lg font-black text-[#e2b95f] leading-tight">{pick.odd.toFixed(2)}</div>
-        <div className="text-xs text-[#dcd4c5]">{pick.book}</div>
-        <div className="text-xs text-[#b0a798]">Justa: {pick.fairOdd.toFixed(2)}</div>
-        <div className="text-xs text-[#b0a798]">según {pick.referenceBook}</div>
-        <div className={`text-xs font-bold ${hasValue ? 'text-[#94c096]' : 'text-[#b0a798]'}`}>
+        <div className="text-lg font-black text-[var(--gx-gold)] leading-tight">{pick.odd.toFixed(2)}</div>
+        <div className="text-[13px] text-[var(--gx-ink)]">{pick.book}</div>
+        <div className="text-[13px] text-[var(--gx-mut)]">Justa: {pick.fairOdd.toFixed(2)}</div>
+        <div className="text-[13px] text-[var(--gx-mut)]">según {pick.referenceBook}</div>
+        <div className={`text-[13px] font-bold ${hasValue ? 'text-[var(--gx-ok)]' : 'text-[var(--gx-mut)]'}`}>
           {pick.edgePct >= 0 ? 'Paga' : 'Le falta'} {Math.abs(pick.edgePct).toFixed(1)}%{pick.edgePct >= 0 ? ' de más' : ''}
         </div>
       </div>
@@ -132,11 +132,11 @@ export const ValueOddsPanel: React.FC<ValueOddsPanelProps> = ({ buildAdminHeader
   );
 
   return (
-    <section className="bg-[#1f1d1a] border border-[#e2b95f]/40 rounded-2xl p-4">
+    <section className="bg-[var(--gx-sf)] border border-[var(--gx-gold)]/40 rounded-2xl p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h4 className="text-sm font-bold text-white">Cuotas con valor <span className="text-[#e2b95f]">(en prueba)</span></h4>
-          <p className="text-xs text-[#b0a798] mt-0.5">
+          <h4 className="text-sm font-bold text-white">Cuotas con valor <span className="text-[var(--gx-gold)]">(en prueba)</span></h4>
+          <p className="text-[13px] text-[var(--gx-mut)] mt-0.5">
             Hoy y los próximos dos días. Una casa paga al menos {MIN_VALUE_PCT}% más de lo justo, según otra casa de referencia.
           </p>
         </div>
@@ -145,21 +145,21 @@ export const ValueOddsPanel: React.FC<ValueOddsPanelProps> = ({ buildAdminHeader
           onClick={() => void load()}
           disabled={isLoading}
           aria-label="Actualizar cuotas"
-          className="p-2 rounded-xl bg-[#141311] hover:bg-[#2c2925] border border-[#38342e] transition cursor-pointer disabled:opacity-50"
+          className="p-2 rounded-xl bg-[var(--gx-bg)] hover:bg-[var(--gx-ln)] border border-[var(--gx-ln)] transition cursor-pointer disabled:opacity-50"
         >
-          <RefreshCw className={`w-4 h-4 text-[#e2b95f] ${isLoading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`w-4 h-4 text-[var(--gx-gold)] ${isLoading ? 'animate-spin' : ''}`} />
         </button>
       </div>
 
       {error && <p className="text-sm text-rose-300 mt-3">{error}</p>}
-      {isLoading && !report && <p className="text-sm text-[#b0a798] mt-3">Comparando cuotas...</p>}
+      {isLoading && !report && <p className="text-sm text-[var(--gx-mut)] mt-3">Comparando cuotas...</p>}
 
       {report && (
         <>
           {withValue.length > 0 ? (
-            <ul className="mt-2 divide-y divide-[#38342e]/60">{withValue.map(row)}</ul>
+            <ul className="mt-2 divide-y divide-[var(--gx-ln)]/60">{withValue.map(row)}</ul>
           ) : (
-            <p className="text-sm text-[#dcd4c5] mt-3">
+            <p className="text-sm text-[var(--gx-ink)] mt-3">
               {report.matchesWithBothBooks > 0
                 ? 'Ahora mismo ninguna cuota paga más de lo justo. Es lo normal: aparecen pocas.'
                 : 'Ningún partido tiene todavía cuotas de dos casas para comparar.'}
@@ -172,22 +172,22 @@ export const ValueOddsPanel: React.FC<ValueOddsPanelProps> = ({ buildAdminHeader
                 type="button"
                 onClick={() => setShowClosest((v) => !v)}
                 aria-expanded={showClosest}
-                className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-[#dcd4c5] cursor-pointer"
+                className="mt-3 flex items-center gap-1.5 text-[13px] font-semibold text-[var(--gx-ink)] cursor-pointer"
               >
                 <ChevronDown className={`w-4 h-4 transition-transform ${showClosest ? 'rotate-180' : ''}`} />
                 {showClosest ? 'Ocultar las que casi llegan' : 'Ver las que casi llegan'}
               </button>
-              {showClosest && <ul className="divide-y divide-[#38342e]/60">{closest.map(row)}</ul>}
+              {showClosest && <ul className="divide-y divide-[var(--gx-ln)]/60">{closest.map(row)}</ul>}
             </>
           )}
 
-          <p className="text-xs text-[#b0a798] mt-3">
+          <p className="text-[13px] text-[var(--gx-mut)] mt-3">
             {report.matchesChecked} partidos revisados, {report.matchesWithBothBooks} con cuotas de dos o más casas.
             {report.matchesFailed > 0 && ` ${report.matchesFailed} no respondieron: vuelve a actualizar.`} La cuota puede
             haber cambiado y no todas las casas operan en Colombia: compruébalo antes.
           </p>
-          <p className="text-xs text-[#b0a798] mt-1">{sourceStatus('Betplay', report.betplay, 2)}</p>
-          <p className="text-xs text-[#b0a798] mt-1">{sourceStatus('Casas de Europa', report.market, 1)}</p>
+          <p className="text-[13px] text-[var(--gx-mut)] mt-1">{sourceStatus('Betplay', report.betplay, 2)}</p>
+          <p className="text-[13px] text-[var(--gx-mut)] mt-1">{sourceStatus('Casas de Europa', report.market, 1)}</p>
         </>
       )}
     </section>

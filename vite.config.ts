@@ -15,52 +15,21 @@ export default defineConfig(() => {
           'push-worker.js',
           'favicon.png',
           'icon-512.png',
+          'icon-app-192.png',
+          'icon-app-512.png',
           'icon-maskable-512.png',
           'logo.png',
           'icon.png',
           'apple-touch-icon.png'
         ],
-        manifest: {
-          id: '/',
-          name: 'G METRICS | La ciencia detrás de cada victoria',
-          short_name: 'G METRICS',
-          description: 'Modelos probabilísticos avanzados y analítica deportiva de precisión. Deja el azar a un lado y toma decisiones con ventaja estadística.',
-          theme_color: '#0b0e14',
-          background_color: '#0b0e14',
-          display: 'standalone',
-          start_url: '/',
-          scope: '/',
-          icons: [
-            {
-              src: '/favicon.png',
-              sizes: '64x64',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/icon.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/icon-512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/icon-maskable-512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
+        // El manifiesto es public/manifest.json.
+        manifest: false,
         workbox: {
           importScripts: ['/push-worker.js'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,woff,woff2}', 'marca.webp', 'logo-360.webp'],
+          // La escena de la entrada pesa y solo la usa quien no ha iniciado sesión.
+          globIgnores: ['**/scene-*.js'],
           runtimeCaching: [
             {
               urlPattern: ({ url, sameOrigin }) =>

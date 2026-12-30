@@ -1,355 +1,78 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { RefreshCw, Trash2, Star } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { adminRequest, type AdminHeaders } from './adminApi';
 
-export interface AdminFeedbackRecord {
-  id: string;
-  u: string;
-  n: string;
-  r: number;
-  c: string;
-  m: string;
-  t: number;
-}
+interface Opinion { id: string; u: string; n: string; r: number; c: string; m: string; t: number }
 
-function formatFeedbackIdentity(u: string, n?: string): { name: string; username: string | null } {
-  let cleanUser = String(u || '').trim();
-  let cleanName = String(n || '').trim();
-
-  // Si vino con JSON stringified o fragmento JSON tipo '{"id":"1cd1da59...'
-  if (cleanUser.startsWith('{') || cleanUser.includes('"id":')) {
+/** Algunas opiniones viejas guardaron la cuenta entera como texto en vez del nombre. */
+const nameOf = ({ u, n }: Opinion): string => {
+  for (const raw of [n, u]) {
+    const text = String(raw || '').trim();
+    if (!text || text.toLowerCase() === 'usuario') continue;
+    if (!text.startsWith('{')) return text;
     try {
-      const parsed = JSON.parse(cleanUser);
-      cleanUser = parsed.username || parsed.email || 'usuario';
-      if (!cleanName || cleanName.startsWith('{')) {
-        cleanName = parsed.displayName || parsed.name || cleanUser;
-      }
+      const user = JSON.parse(text);
+      const name = user.displayName || user.name || user.username || user.email;
+      if (name) return name;
     } catch {
-      cleanUser = 'usuario';
+      // texto cortado: se prueba el siguiente
     }
   }
+  return 'Sin nombre';
+};
 
-  if (cleanName.startsWith('{') || cleanName.includes('"id":')) {
-    try {
-      const parsed = JSON.parse(cleanName);
-      cleanName = parsed.displayName || parsed.name || parsed.username || 'Usuario';
-    } catch {
-      cleanName = cleanUser !== 'usuario' ? cleanUser : 'Usuario Registrado';
-    }
-  }
+/** Opiniones que envían las personas desde la app. */
+export const AdminFeedbackTab: React.FC<{ headers: AdminHeaders }> = ({ headers }) => {
+  const [items, setItems] = useState<Opinion[] | null>(null);
+  const [stars, setStars] = useState(0);
+  const [error, setError] = useState('');
+  const [confirm, setConfirm] = useState('');
 
-  const isGenericUser = !cleanUser || cleanUser.toLowerCase() === 'usuario';
-  const isGenericName = !cleanName || cleanName.toLowerCase() === 'usuario';
+  const send = useCallback(async (method: 'GET' | 'DELETE', body?: object) => {
+    setError('');
+    setConfirm('');
+    const res = await adminRequest<{ items?: Opinion[] }>(headers, '/api/admin/feedback', body, method);
+    if (res.ok) setItems(res.data.items || []);
+    else setError(`No se pudo ${method === 'GET' ? 'cargar' : 'eliminar'}. ${'error' in res ? res.error : ''}`);
+  }, [headers]);
+  useEffect(() => void send('GET'), [send]);
 
-  if (isGenericName) {
-    cleanName = !isGenericUser ? cleanUser : 'Usuario Registrado';
-  }
-
-  const showUsername =
-    !isGenericUser &&
-    cleanUser.toLowerCase() !== cleanName.toLowerCase()
-      ? cleanUser
-      : null;
-
-  return { name: cleanName, username: showUsername };
-}
-
-export const AdminFeedbackTab: React.FC = () => {
-  const [items, setItems] = useState<AdminFeedbackRecord[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [selectedStarFilter, setSelectedStarFilter] = useState<'ALL' | number>('ALL');
-  const [confirmClearAll, setConfirmClearAll] = useState<boolean>(false);
-
-  const getAdminAuthHeaders = useCallback((withJson = false): Record<string, string> => {
-    const headers: Record<string, string> = {};
-    if (withJson) headers['Content-Type'] = 'application/json';
-    const pin =
-      sessionStorage.getItem('futbolstats_admin_pin') ||
-      localStorage.getItem('sportstats_admin_saved_pin') ||
-      '';
-    if (pin.trim()) headers['x-admin-pin'] = pin.trim();
-    const jwt = sessionStorage.getItem('sportstats_session_jwt');
-    if (jwt) headers['Authorization'] = `Bearer ${jwt}`;
-    return headers;
-  }, []);
-
-  const loadFeedback = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const res = await fetch('/api/admin/feedback', {
-        headers: getAdminAuthHeaders(false)
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && Array.isArray(data.items)) {
-          setItems(data.items);
-        }
-      }
-    } catch {
-      // ignore offline
-    } finally {
-      setIsLoading(false);
-    }
-  }, [getAdminAuthHeaders]);
-
-  useEffect(() => {
-    loadFeedback();
-  }, [loadFeedback]);
-
-  const handleDeleteItem = async (id: string) => {
-    try {
-      const pin =
-        sessionStorage.getItem('futbolstats_admin_pin') ||
-        localStorage.getItem('sportstats_admin_saved_pin') ||
-        '';
-      const res = await fetch('/api/admin/feedback', {
-        method: 'DELETE',
-        headers: getAdminAuthHeaders(true),
-        body: JSON.stringify({ pin, id })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && Array.isArray(data.items)) {
-          setItems(data.items);
-        }
-      }
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleClearAll = async () => {
-    setConfirmClearAll(false);
-    try {
-      const pin =
-        sessionStorage.getItem('futbolstats_admin_pin') ||
-        localStorage.getItem('sportstats_admin_saved_pin') ||
-        '';
-      const res = await fetch('/api/admin/feedback', {
-        method: 'DELETE',
-        headers: getAdminAuthHeaders(true),
-        body: JSON.stringify({ pin, clearAll: true })
-      });
-      if (res.ok) {
-        setItems([]);
-      }
-    } catch {
-      // ignore
-    }
-  };
-
-  const stats = useMemo(() => {
-    const total = items.length;
-    if (total === 0) {
-      return { total: 0, avg: '0.0', fiveStars: 0, fiveStarPct: 0 };
-    }
-    const sum = items.reduce((acc, it) => acc + (Number(it.r) || 5), 0);
-    const fiveStars = items.filter((it) => Number(it.r) === 5).length;
-    return {
-      total,
-      avg: (sum / total).toFixed(1),
-      fiveStars,
-      fiveStarPct: Math.round((fiveStars / total) * 100)
-    };
-  }, [items]);
-
-  const filteredItems = useMemo(() => {
-    if (selectedStarFilter === 'ALL') return items;
-    return items.filter((it) => Number(it.r) === selectedStarFilter);
-  }, [items, selectedStarFilter]);
+  const count = (n: number) => (items || []).filter((i) => Number(i.r) === n).length;
+  const total = items?.length || 0;
+  const average = total ? items!.reduce((sum, i) => sum + Number(i.r), 0) / total : 0;
+  const shown = (items || []).filter((i) => !stars || Number(i.r) === stars);
 
   return (
-    <div className="space-y-3 font-sans text-white">
-      {/* 1. Resumen KPI del Buzón Privado de Calificaciones */}
-      <div className="p-3.5 rounded-2xl bg-[#141311] border border-[#38342e] space-y-2.5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-[#e2b95f] border border-amber-500/30">
-                ⭐ Exclusivo Administrador
-              </span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#1f1d1a] text-[#b0a798] border border-[#38342e]">
-                ⚡ Persistente en BD (&lt;10 KB)
-              </span>
-            </div>
-            <h3 className="text-base sm:text-lg font-bold text-white mt-1">
-              Calificaciones y Buzón de Usuarios · G METRICS
-            </h3>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={loadFeedback}
-              className="px-2.5 py-1.5 rounded-xl bg-[#1f1d1a] hover:bg-[#2c2925] text-[#b0a798] hover:text-white border border-[#38342e] text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              <span>Actualizar</span>
-            </button>
-
-            {items.length > 0 && (
-              confirmClearAll ? (
-                <div className="flex items-center gap-1 bg-rose-500/10 border border-rose-500/30 rounded-xl px-2 py-1">
-                  <span className="text-[11px] text-rose-400 font-bold">¿Vaciar buzón?</span>
-                  <button
-                    type="button"
-                    onClick={handleClearAll}
-                    className="px-2 py-0.5 rounded bg-rose-600 text-white text-xs font-bold cursor-pointer"
-                  >
-                    Sí
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearAll(false)}
-                    className="px-2 py-0.5 rounded bg-[#1f1d1a] text-[#b0a798] hover:text-white border border-[#38342e] text-xs font-bold cursor-pointer"
-                  >
-                    ✕
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearAll(true)}
-                  className="px-2.5 py-1.5 rounded-xl bg-[#1f1d1a] hover:bg-rose-500/20 text-[#b0a798] hover:text-rose-400 border border-[#38342e] text-xs font-medium transition cursor-pointer flex items-center gap-1"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Limpiar</span>
-                </button>
-              )
-            )}
-          </div>
-        </div>
-
-        {/* 3 Tarjetas de Resumen */}
-        <div className="grid grid-cols-3 gap-2">
-          <div className="p-2.5 rounded-xl bg-[#1f1d1a] border border-[#38342e] text-xs">
-            <span className="text-[#b0a798] block text-[10px] uppercase font-semibold">Promedio Global</span>
-            <span className="text-base font-bold font-mono text-[#e2b95f] flex items-center gap-1 mt-0.5">
-              <span>{stats.avg}</span>
-              <Star className="w-3.5 h-3.5 text-[#e2b95f] fill-[#e2b95f]" />
-            </span>
-          </div>
-          <div className="p-2.5 rounded-xl bg-[#1f1d1a] border border-[#38342e] text-xs">
-            <span className="text-[#b0a798] block text-[10px] uppercase font-semibold">Total Reseñas</span>
-            <span className="text-base font-bold font-mono text-white mt-0.5 block">
-              {stats.total}
-            </span>
-          </div>
-          <div className="p-2.5 rounded-xl bg-[#1f1d1a] border border-[#38342e] text-xs">
-            <span className="text-[#94c096] block text-[10px] uppercase font-semibold">5 Estrellas</span>
-            <span className="text-base font-bold font-mono text-[#94c096] mt-0.5 block">
-              {stats.fiveStarPct}% ({stats.fiveStars})
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. Filtro por Estrellas */}
-      <div className="flex items-center gap-1 flex-wrap bg-[#141311] p-1 rounded-xl border border-[#38342e] text-xs">
-        <button
-          type="button"
-          onClick={() => setSelectedStarFilter('ALL')}
-          className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer ${
-            selectedStarFilter === 'ALL'
-              ? 'bg-[#1f1d1a] text-white border border-[#e2b95f]/50 shadow-2xs'
-              : 'text-[#b0a798] hover:text-white'
-          }`}
-        >
-          Todas ({items.length})
-        </button>
-        {[5, 4, 3, 2, 1].map((st) => {
-          const count = items.filter((i) => Number(i.r) === st).length;
-          return (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setSelectedStarFilter(st)}
-              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                selectedStarFilter === st
-                  ? 'bg-[#1f1d1a] text-[#e2b95f] border border-[#e2b95f]/50 shadow-2xs'
-                  : 'text-[#b0a798] hover:text-white'
-              }`}
-            >
-              {st} ⭐ ({count})
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 3. Lista de Comentarios y Calificaciones */}
-      {isLoading ? (
-        <div className="p-6 rounded-2xl bg-[#141311] border border-[#38342e] text-center text-xs text-[#b0a798]">
-          Cargando comentarios de usuarios...
-        </div>
-      ) : filteredItems.length === 0 ? (
-        <div className="p-6 rounded-2xl bg-[#141311] border border-[#38342e] text-center space-y-1">
-          <Star className="w-6 h-6 text-[#b0a798] mx-auto" />
-          <p className="text-xs font-bold text-white">
-            Aún no hay calificaciones registradas en esta vista.
-          </p>
-          <p className="text-[11px] text-[#b0a798]">
-            Cuando un usuario envíe su calificación desde la notificación o el botón &quot;⭐ Calificar&quot; del pie de página, aparecerá aquí.
-          </p>
-        </div>
+    <div className="gx-opin">
+      {error && <p className="gx-msg bad" role="alert">{error}</p>}
+      {!items ? !error && <p className="gx-blank">Cargando las opiniones…</p> : !total ? (
+        <p className="gx-blank">Todavía no hay opiniones. Aquí vas a ver las que envíen desde la app.</p>
       ) : (
-        <div className="space-y-2">
-          {filteredItems.map((item) => (
-            <div
-              key={item.id}
-              className="p-3 rounded-2xl bg-[#1f1d1a] border border-[#38342e] shadow-2xs flex items-start justify-between gap-3 text-xs"
-            >
-              <div className="space-y-1 flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  {(() => {
-                    const identity = formatFeedbackIdentity(item.u, item.n);
-                    return (
-                      <>
-                        <span className="font-bold text-white text-xs flex items-center gap-1">
-                          👤 {identity.name}
-                        </span>
-                        {identity.username && (
-                          <span className="font-mono text-[#e2b95f] bg-[#141311] border border-[#38342e] px-1.5 py-0.5 rounded-md text-[10px]">
-                            @{identity.username}
-                          </span>
-                        )}
-                      </>
-                    );
-                  })()}
-                  <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[#e2b95f] font-bold text-[11px]">
-                    {'⭐'.repeat(Math.min(5, Math.max(1, Number(item.r) || 5)))} ({item.r}/5)
-                  </span>
-                  <span className="px-2 py-0.5 rounded-md bg-[#141311] border border-[#38342e] text-[#b0a798] font-semibold text-[10px]">
-                    {item.c}
-                  </span>
-                  <span className="text-[10px] font-mono text-[#b0a798]">
-                    {new Date(item.t).toLocaleString('es-CO', {
-                      dateStyle: 'short',
-                      timeStyle: 'short'
-                    })}
-                  </span>
-                </div>
-
-                {item.m ? (
-                  <p className="text-xs text-white/90 leading-relaxed pt-0.5 break-words">
-                    &ldquo;{item.m}&rdquo;
-                  </p>
-                ) : (
-                  <p className="text-[11px] italic text-[#b0a798] pt-0.5">
-                    Calificación enviada sin comentario escrito.
-                  </p>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => handleDeleteItem(item.id)}
-                className="p-1.5 rounded-lg text-[#b0a798] hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer shrink-0"
-                title="Eliminar comentario"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
+        <>
+          <p className="big"><b className="gx-d">{average.toLocaleString('es-CO', { maximumFractionDigits: 1 })} de 5</b> en {total} {total === 1 ? 'opinión' : 'opiniones'}</p>
+          <div className="gx-chips" role="group" aria-label="Calificación">
+            <button type="button" aria-pressed={!stars} onClick={() => setStars(0)}>Todas</button>
+            {[5, 4, 3, 2, 1].map((n) => <button type="button" key={n} aria-pressed={stars === n} disabled={!count(n)} onClick={() => setStars(n)}>{n} ★ <b>{count(n)}</b></button>)}
+          </div>
+          {shown.map((i) => (
+            <article className="gx-box" key={i.id}>
+              <p className="top"><b>{nameOf(i)}</b><span aria-label={`${i.r} de 5`}>{'★'.repeat(i.r)}<i>{'★'.repeat(Math.max(0, 5 - i.r))}</i></span></p>
+              {i.m && <p>{i.m}</p>}
+              <p className="low">
+                <small>{i.c} · {new Date(i.t).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' })}</small>
+                {confirm === i.id
+                  ? <span><button type="button" className="gx-link" onClick={() => setConfirm('')}>Cancelar</button><button type="button" className="gx-link del" onClick={() => send('DELETE', { id: i.id })}>Sí, eliminar</button></span>
+                  : <button type="button" className="gx-link" onClick={() => setConfirm(i.id)}>Eliminar</button>}
+              </p>
+            </article>
           ))}
-        </div>
+          {confirm === 'all' ? (
+            <div className="sure" role="alert">
+              <p>¿Eliminar las {total} opiniones? No se puede deshacer.</p>
+              <button type="button" className="gx-btn alt" onClick={() => setConfirm('')}>Cancelar</button>
+              <button type="button" className="gx-btn del" onClick={() => send('DELETE', { clearAll: true })}>Eliminar todas</button>
+            </div>
+          ) : <button type="button" className="gx-link del" onClick={() => setConfirm('all')}>Eliminar todas las opiniones</button>}
+        </>
       )}
     </div>
   );

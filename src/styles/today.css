@@ -1,6 +1,5 @@
 /* "¿Qué hago hoy?" (panel privado). Usa los colores del diseño dorado. */
-.td { --td-ok: #94c096; max-width: 460px; margin: 0 auto; padding-bottom: 32px; font: 16px/1.45 "Hanken Grotesk", system-ui, sans-serif; color: var(--gx-ink); }
-[data-theme="light"] .td { --td-ok: #2f6b3a; }
+.td { --td-ok: var(--gx-ok); max-width: 460px; margin: 0 auto; padding-bottom: 32px; font: 16px/1.45 "Hanken Grotesk", system-ui, sans-serif; color: var(--gx-ink); }
 .td * { box-sizing: border-box; min-width: 0; }
 .td button { font: inherit; color: inherit; cursor: pointer; }
 .td button:disabled { cursor: default; }

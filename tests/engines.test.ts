@@ -1,20 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  applyParlayCorrelationAdjustment,
-  calculateMatchAnalysis,
-  classifyParlayMarket,
-  computeParlayJointProbability,
-  evaluateParlayStressAndFairOdds,
-  extractMatchBettingMarketSuggestions,
-  generateGMetricsAdminParlays,
-  generateGMetricsSingleValueBets
+  calculateMatchAnalysis
 } from '../src/services/mathEngine';
 import {
   calculateNBAAnalysis,
-  evaluateNBAMarketsLiveStatus,
-  extractNBABettingMarketSuggestions,
-  generateGMetricsNBABankerPicks,
   getNBAFavoritePrice
 } from '../src/services/nbaEngine';
 import {
@@ -31,8 +21,7 @@ import {
   outcomeProbabilities,
   reconcileScoreModel
 } from '../src/services/math/scoreMatrix';
-import { getNBADidacticAdvice } from '../src/services/didacticService';
-import type { MatchFixture, NBAMatchFixture, NBAPlayerProp } from '../src/types';
+import type { MatchFixture, NBAMatchFixture } from '../src/types';
 
 let nextId = 0;
 const near = (actual: number, expected: number, tolerance: number, message?: string) =>
@@ -68,20 +57,6 @@ function soccer(overrides: Partial<MatchFixture> = {}): MatchFixture {
   } as unknown as MatchFixture;
 }
 
-const player = (name: string, team: string, position: string, apg: number, rpg: number) =>
-  ({
-    id: name,
-    name,
-    team,
-    position,
-    seasonPpg: 24,
-    season3pm: 2.4,
-    seasonApg: apg,
-    seasonRpg: rpg,
-    projectedMinutes: 34,
-    usageRate: 28
-  }) as NBAPlayerProp;
-
 function nba(overrides: Partial<NBAMatchFixture> = {}): NBAMatchFixture {
   const team = (id: string, name: string, shortName: string, off: number, def: number, wins: number) => ({
     id,
@@ -106,21 +81,19 @@ function nba(overrides: Partial<NBAMatchFixture> = {}): NBAMatchFixture {
     time: '19:00',
     status: 'SCHEDULED',
     league: { id: 'nba', name: 'NBA', country: 'USA' },
-    homeTeam: {
-      ...team('h', 'Clippers Test', 'Clippers', 106, 117, 10),
-      keyPlayers: [player('Base Uno', 'Clippers Test', 'PG', 9.5, 3.1), player('Pívot Uno', 'Clippers Test', 'C', 1.8, 12.4)]
-    },
-    awayTeam: {
-      ...team('a', 'Philadelphia Test', 'PHI 76ers', 118, 108, 30),
-      keyPlayers: [player('Base Dos', 'Philadelphia Test', 'PG', 4.2, 4.6)]
-    },
+    homeTeam: team('h', 'Clippers Test', 'Clippers', 106, 117, 10),
+    awayTeam: team('a', 'Philadelphia Test', 'PHI 76ers', 118, 108, 30),
     arena: { name: 'Arena', city: 'X' },
-    h2h: { totalMatches: 0, homeWins: 0, awayWins: 0 },
     ...overrides
   } as unknown as NBAMatchFixture;
 }
 
 describe('precio de una selección', () => {
+  it('distingue «ambos anotan: sí» de «no»', () => {
+    assert.equal(isBttsNoLabel('Ambos Equipos Anotan: Sí'), false);
+    assert.equal(isBttsNoLabel('Ambos Equipos Anotan: No'), true);
+  });
+
   it('sin cuota real no hay EV ni stake', () => {
     assert.deepEqual(priceSelection(80), {
       fairMinOdd: 1.25,
@@ -171,37 +144,9 @@ describe('hándicap NBA', () => {
     assert.ok(pick.probability > 55);
   });
 
-  it('la cápsula del favorito visitante sale con signo menos', () => {
-    const fixture = nba();
-    const analysis = calculateNBAAnalysis(fixture);
-    assert.ok(analysis.pAwayWin > 60 && analysis.fairSpread > 0);
-    const spread = evaluateNBAMarketsLiveStatus(fixture, analysis).find((m) => m.id === 'NBA_SPREAD')!;
-    assert.match(spread.label, /PHI 76ers -\d/);
-  });
 });
 
-describe('jugadores y veredicto NBA', () => {
-  it('asistencias y rebotes dependen de la media de cada jugador', () => {
-    const [guard, center, other] = calculateNBAAnalysis(nba()).playerProps;
-    assert.ok(guard.astLine! > other.astLine!);
-    assert.ok(center.rebLine! > guard.rebLine!);
-    assert.notEqual(guard.overAstProb, other.overAstProb);
-  });
-
-  it('quien no tira triples no sale favorito para anotar uno', () => {
-    const fixture = nba();
-    fixture.homeTeam.keyPlayers = [{ ...player('Pívot Cero', 'Clippers Test', 'C', 2, 10), season3pm: 0 }];
-    assert.ok(calculateNBAAnalysis(fixture).playerProps[0].over3pmProb < 25);
-  });
-
-  it('sin media real no publica probabilidad', () => {
-    const fixture = nba();
-    fixture.homeTeam.keyPlayers = [player('Sin Datos', 'Clippers Test', 'PG', 0, 0)];
-    const prop = calculateNBAAnalysis(fixture).playerProps[0];
-    assert.equal(prop.overAstProb, undefined);
-    assert.equal(prop.overPraProb, undefined);
-  });
-
+describe('veredicto NBA', () => {
   it('un favorito caro no se anuncia como apuesta conveniente', () => {
     const fixture = nba({
       consensusOdds: { homeMoneyline: 4, awayMoneyline: 1.27, spread: '+8.5', total: 'o225.5' }
@@ -211,26 +156,12 @@ describe('jugadores y veredicto NBA', () => {
     assert.equal(price.hasRealOdds, true);
     assert.ok(price.valueEdgePct < 0);
     assert.equal(analysis.marketOdds?.bookmakerSpread, 8.5);
-    const advice = getNBADidacticAdvice(fixture, analysis);
-    assert.notEqual(advice.signal, 'GREEN');
-    assert.doesNotMatch(advice.badgeLabel, /conviene/i);
   });
 
   it('sin cuotas reales no detecta valor ni inventa EV', () => {
     const fixture = nba();
     const analysis = calculateNBAAnalysis(fixture);
     assert.equal(analysis.marketOdds?.valueBetDetected, false);
-    const suggestions = extractNBABettingMarketSuggestions(fixture, analysis);
-    assert.ok(suggestions.length > 0);
-    suggestions.forEach((s) => {
-      assert.equal(s.expectedValue, 0);
-      near(s.odds, 1 / s.impliedProb, 0.01);
-    });
-    generateGMetricsNBABankerPicks([fixture]).forEach((b) => {
-      assert.equal(b.hasRealOdds, false);
-      assert.equal(b.valueEdgePct, 0);
-      assert.equal(b.recommendedKellyStakePct, 0);
-    });
   });
 });
 
@@ -273,86 +204,3 @@ describe('fútbol: 1X2 y goles coherentes', () => {
   });
 });
 
-describe('correlación entre selecciones del mismo partido', () => {
-  const pick = (marketKey: string, selectionLabel: string, probability: number, fixtureId = 'f1') => ({
-    fixtureId,
-    marketKey,
-    selectionLabel,
-    probability,
-    homeTeamName: 'Norte',
-    awayTeamName: 'Sur'
-  });
-
-  it('clasifica bien los mercados que antes se confundían', () => {
-    assert.equal(classifyParlayMarket('BTTS', 'Ambos Equipos Anotan: Sí'), 'BTTS_YES');
-    assert.equal(classifyParlayMarket('BTTS', 'Ambos Equipos Anotan: No'), 'BTTS_NO');
-    assert.equal(classifyParlayMarket('btts_no', ''), 'BTTS_NO');
-    assert.equal(classifyParlayMarket('1x2_home', 'Gana Norte'), 'HOME_WIN');
-    assert.equal(classifyParlayMarket('DOUBLE_CHANCE', 'Gana o Empata Norte (1X)'), 'DOUBLE_CHANCE_HOME');
-    assert.equal(classifyParlayMarket('OVER_15', 'Más de 1.5 Goles'), 'OVER_GOALS');
-    assert.equal(classifyParlayMarket('X', 'Victoria de Sur', 'Norte', 'Sur'), 'DRAW');
-    assert.equal(classifyParlayMarket('Victoria de Sur', 'Victoria de Sur', 'Norte', 'Sur'), 'AWAY_WIN');
-    assert.equal(isBttsNoLabel('Ambos Equipos Anotan: Sí'), false);
-  });
-
-  it('lo que se refuerza sube, lo que se estorba baja y lo imposible es 0', () => {
-    const home = pick('HOME', 'Gana Norte', 55);
-    const over = pick('OVER_25', 'Más de 2.5 Goles', 55);
-    const under = pick('UNDER_25', 'Menos de 2.5 Goles', 45);
-    const btts = pick('BTTS_YES', 'Ambos Equipos Anotan: Sí', 55);
-    assert.ok(computeParlayJointProbability([home, over]) > 30.25);
-    assert.ok(computeParlayJointProbability([btts, over]) > 40);
-    assert.ok(computeParlayJointProbability([home, under]) < 24.75);
-    assert.equal(computeParlayJointProbability([home, pick('AWAY', 'Gana Sur', 25)]), 0);
-  });
-
-  it('no toca partidos distintos ni supera la selección más difícil', () => {
-    const picks = [pick('HOME', 'Gana Norte', 60), pick('OVER_25', 'Más de 2.5 Goles', 50, 'f2')];
-    assert.equal(applyParlayCorrelationAdjustment(picks, 30), 30);
-    const nested = [pick('HOME', 'Gana Norte', 60), pick('DOUBLE_CHANCE', 'Norte o Empate (1X)', 80)];
-    assert.equal(computeParlayJointProbability(nested), 60);
-  });
-});
-
-describe('parlays y sencillas de fútbol', () => {
-  const pool = () => Array.from({ length: 5 }, () => soccer({
-    homeTeam: { ...soccer().homeTeam, attackStrength: 1.9, defenseStrength: 0.65 },
-    awayTeam: { ...soccer().awayTeam, attackStrength: 0.75, defenseStrength: 1.35 }
-  }));
-
-  it('el consejo usa los números reales del boleto', () => {
-    const items = [70, 70, 80].map((probability, i) => ({ id: String(i), probability, odd: 1.4 }));
-    const { stressTest, jointProbability } = evaluateParlayStressAndFairOdds(items);
-    assert.equal(jointProbability, 39.2);
-    assert.equal(stressTest.expectedWinsPer100, 39);
-    assert.equal(stressTest.relativeProbabilityGainPct, 104);
-    assert.match(stressTest.gMetricsAdvice, /39\.2% a 80%/);
-    assert.doesNotMatch(stressTest.beginnerExplanation, /simulaciones/);
-  });
-
-  it('los parlays sugeridos no anuncian EV sin cuotas reales', () => {
-    const parlays = generateGMetricsAdminParlays(pool());
-    assert.ok(parlays.length > 0);
-    parlays.forEach((p) => {
-      assert.equal(p.expectedValueEdgePct, 0);
-      assert.equal(p.recommendedKellyStakePct, 0);
-      assert.equal(p.combinedEstimatedOdd, p.combinedFairMinOdd);
-      near(p.combinedFairMinOdd, 100 / p.jointProbability, 0.01);
-    });
-  });
-
-  it('las sencillas Banker sin cuota real llevan la cuota justa', () => {
-    const bankers = generateGMetricsSingleValueBets(pool()).filter((s) => s.betType === 'BANKER');
-    assert.ok(bankers.length > 0);
-    bankers.forEach((s) => {
-      assert.equal(s.hasRealOdds, false);
-      assert.equal(s.valueEdgePct, 0);
-      assert.equal(s.recommendedKellyStakePct, 0);
-      near(s.estimatedBookieOdd, 100 / s.probability, 0.01);
-    });
-  });
-
-  it('las patas de parlay usan cuota justa cuando no hay real', () => {
-    extractMatchBettingMarketSuggestions(pool()[0]).forEach((s) => near(s.odds, 1 / s.impliedProb, 0.01));
-  });
-});

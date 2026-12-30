@@ -1,5 +1,4 @@
 import React from 'react';
-import { Lock, Sparkles } from 'lucide-react';
 import { verifyLicenseToken } from '../services/licenseService';
 
 export function checkIsProClient(): boolean {
@@ -70,30 +69,10 @@ export const ProGate: React.FC<ProGateProps> = ({
   };
 
   return (
-    <div className={`relative overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center ${className}`}>
-      {/* Capa de bloqueo y botón de activación - Cero filtración en DOM */}
-      <div className="flex flex-col items-center justify-center max-w-sm mx-auto">
-        <div className="w-11 h-11 rounded-xl bg-[var(--accent-cyber-subtle)] border border-[var(--accent-cyber-border)] text-[#94c096] flex items-center justify-center mb-3">
-          <Lock className="w-5 h-5 stroke-[2]" />
-        </div>
-        
-        <h4 className="text-[var(--text-primary)] font-extrabold text-sm tracking-tight mb-1">
-          {featureName} Exclusivo VIP
-        </h4>
-        
-        <p className="text-[var(--text-muted)] text-xs mb-4 leading-relaxed">
-          Los análisis matemáticos avanzados y cuotas de valor se desbloquean en tu prueba gratuita o activando tu Plan VIP ($0 sobrecostos).
-        </p>
-
-        <button
-          type="button"
-          onClick={handleOpen}
-          className="on-accent inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs shadow-sm active:scale-95 transition-all cursor-pointer"
-        >
-          <Sparkles className="w-4 h-4" />
-          Desbloquear Acceso VIP
-        </button>
-      </div>
+    <div className={`gx gx-lock ${className}`}>
+      <h3>{featureName}</h3>
+      <p>Esta parte se abre con un acceso activo.</p>
+      <button type="button" className="gx-btn" onClick={handleOpen}>Activar mi acceso</button>
     </div>
   );
 };

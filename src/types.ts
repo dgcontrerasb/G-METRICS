@@ -388,43 +388,6 @@ export interface CacheMetadata {
 
 export type ActiveSport = 'SOCCER' | 'NBA';
 
-export interface NBAPlayerProp {
-  id: string;
-  name: string;
-  team: string;
-  position: 'PG' | 'SG' | 'SF' | 'PF' | 'C';
-  avatar?: string;
-  seasonPpg: number; // Puntos por partido
-  season3pm: number; // Triples anotados por partido
-  seasonApg: number; // Asistencias por partido
-  seasonRpg: number; // Rebotes por partido
-  projectedMinutes: number;
-  usageRate: number; // e.g. 31.5%
-  // Proyección de Puntos
-  projectedPoints: number;
-  pointsLine: number;
-  overPointsProb: number;
-  underPointsProb: number;
-  // Proyección de Triples (Cálculo Poisson exacto)
-  projected3pm: number;
-  threePointersLine: number;
-  over3pmProb: number;
-  under3pmProb: number;
-  // Proyección de Asistencias, Rebotes y Combo PRA
-  astLine?: number;
-  overAstProb?: number;
-  rebLine?: number;
-  overRebProb?: number;
-  praLine?: number;
-  overPraProb?: number;
-  // Datos en vivo o finales si el partido está en juego o finalizado
-  liveCurrentPoints?: number;
-  liveCurrent3pm?: number;
-  liveCurrentAst?: number;
-  liveCurrentReb?: number;
-  liveCurrentPra?: number;
-}
-
 export interface NBAQuarterScore {
   home: number;
   away: number;
@@ -465,20 +428,11 @@ export interface NBATeamInfo {
   netRating: number;
   threePointAttemptRate: number;
   threePointPct: number;
-  keyPlayers: NBAPlayerProp[];
   restDays: number;
-}
-
-export interface NBALivePlaySituation {
-  id: string;
-  text: string;
-  typeLabel: string;
-  actionKind: 'SCORE_2PT' | 'SCORE_3PT' | 'SCORE_FT' | 'TURNOVER' | 'REBOUND' | 'POSSESSION';
-  teamSide: 'HOME' | 'AWAY';
-  playerName?: string;
-  playerPosition?: string;
-  statSummary?: string;
-  pointsAdded?: number;
+  /** Nombre corto para mostrar, como lo da ESPN: «Celtics». */
+  nickname?: string;
+  color?: string;
+  alternateColor?: string;
 }
 
 export interface NBAMatchFixture {
@@ -506,7 +460,6 @@ export interface NBAMatchFixture {
     q4: NBAQuarterScore;
     ot?: NBAQuarterScore;
   };
-  liveSituation?: NBALivePlaySituation;
   homeTeam: NBATeamInfo;
   awayTeam: NBATeamInfo;
   arena: {
@@ -523,11 +476,6 @@ export interface NBAMatchFixture {
   };
   /** Triples anotados según el boxscore de ESPN. */
   actualThrees?: { home: number; away: number };
-  h2h: {
-    totalMatches: number;
-    homeWins: number;
-    awayWins: number;
-  };
   espnEventId?: string;
   homeEspnId?: string;
   awayEspnId?: string;
@@ -551,12 +499,6 @@ export interface NBAMatchFixture {
     overOdds?: number;
     underOdds?: number;
   };
-  officialInjuries?: Array<{
-    athleteName: string;
-    teamName: string;
-    status: string; // 'Out', 'Day-To-Day', 'Questionable', 'Doubtful'
-    description?: string;
-  }>;
   preMatchLocked?: boolean;
   preMatchSnapshot?: {
     capturedAt: number;
@@ -567,41 +509,6 @@ export interface NBAMatchFixture {
     consensusOdds?: NBAMatchFixture['consensusOdds'];
     externalOdds?: NBAMatchFixture['externalOdds'];
   };
-}
-
-export interface NBAH2HMatch {
-  id: string;
-  date: string;
-  homeTeamName: string;
-  awayTeamName: string;
-  homeShortName: string;
-  awayShortName: string;
-  homeLogo: string;
-  awayLogo: string;
-  homeScore: number;
-  awayScore: number;
-  winner: 'HOME' | 'AWAY';
-  winnerName: string;
-  winnerShortName: string;
-  totalPoints: number;
-  margin: number;
-  overUnderResult: 'OVER' | 'UNDER';
-  venueName?: string;
-}
-
-export interface NBAH2HAnalysis {
-  totalMatches: number;
-  homeWins: number;
-  awayWins: number;
-  homeWinPct: number;
-  awayWinPct: number;
-  avgTotalPoints: number;
-  overCount: number;
-  underCount: number;
-  referenceLine: number;
-  highestScoringMatch: { score: string; total: number; date: string };
-  maxMarginMatch: { margin: number; winnerShortName: string; score: string };
-  recentMatches: NBAH2HMatch[];
 }
 
 export interface NBAAnalysis {
@@ -631,16 +538,9 @@ export interface NBAAnalysis {
     threePointLine: number; // e.g. 26.5
     over3PMProb: number;
     under3PMProb: number;
-    topShooterName: string;
-    topShooter3PM: number;
   };
   // Desglose de Cuartos y Mitades
   quarterProjections: NBAQuarterProjection[];
-  // Props de Jugadores (Puntos y Triples con Poisson)
-  playerProps: NBAPlayerProp[];
-  // Explicación técnica y táctica
-  paceDifferentialExplanation: string;
-  keyMatchup: string;
   // Cuotas de mercado y Valor (+EV)
   marketOdds?: {
     bookmakerHomeOdds: number;
@@ -664,143 +564,7 @@ export interface NBAAnalysis {
   };
 }
 
-export interface ParlayPick {
-  id: string; // unique `${fixtureId}_${marketKey}`
-  fixtureId: string;
-  sport: 'SOCCER' | 'NBA';
-  matchTitle: string;
-  homeTeamName: string;
-  awayTeamName: string;
-  matchDate: string;
-  matchTime: string;
-  marketKey: string;
-  selectionLabel: string;
-  referenceOdd: number; // Algorithmic international reference odd
-  userOdd: number; // Editable by user to calibrate with their specific bookmaker
-  probability: number; // 0-100 percentage
-  isEV?: boolean;
-}
-
-export interface GMetricsParlayLeg {
-  fixtureId: string;
-  matchTitle: string;
-  homeTeamName: string;
-  awayTeamName: string;
-  leagueName: string;
-  matchDate: string;
-  matchTime: string;
-  estimatedEndTimestamp: number;
-  marketKey: string;
-  selectionLabel: string;
-  categoryLabel: string;
-  probability: number;
-  fairMinOdd: number;
-  estimatedBookieOdd: number;
-  whySelected: string;
-  consensus?: any;
-}
-
-export interface GMetricsSingleBetSuggestion {
-  id: string;
-  fixtureId: string;
-  sport: 'SOCCER' | 'NBA';
-  matchTitle: string;
-  homeTeamName: string;
-  awayTeamName: string;
-  leagueName: string;
-  matchDate: string;
-  matchTime: string;
-  marketKey: string;
-  selectionLabel: string;
-  categoryLabel: string;
-  betType: 'HIGH_VALUE' | 'BANKER'; // 'HIGH_VALUE' (Cuota Alta 1.80-2.80 +EV) o 'BANKER' (Base Segura 1.35-1.75, Prob 72-86%)
-  probability: number;
-  fairMinOdd: number;
-  estimatedBookieOdd: number;
-  /** Hay cuota real de bookmaker. Sin ella no existe EV ni stake. */
-  hasRealOdds?: boolean;
-  valueEdgePct: number;
-  recommendedKellyStakePct: number;
-  reasoning: string;
-  tacticalFactor: string;
-  rank?: number;
-  qualityScore?: number;
-  espnEventId?: string;
-  weekKey?: string;
-  status?: 'PENDING' | 'WON' | 'LOST' | 'VOID';
-  actualResult?: string;
-  settledAt?: number;
-  createdAt?: number;
-}
-
 // =========================================================================
 // SISTEMA CUANTITATIVO DE APUESTAS Y PARLAYS INTELIGENTES (COLOMBIAN BOOKS)
 // =========================================================================
-
-export enum BetMarketCategory {
-  ONE_X_TWO = '1X2',
-  '1X2' = '1X2',
-  DOUBLE_CHANCE = 'DOUBLE_CHANCE',
-  TOTAL_GOALS = 'TOTAL_GOALS',
-  BTTS = 'BTTS',
-  TOTAL_CORNERS_MATCH = 'TOTAL_CORNERS_MATCH',
-  DRAW_NO_BET = 'DRAW_NO_BET',
-  TOTAL_CARDS = 'TOTAL_CARDS',
-  PLAYER_SHOTS_ON_TARGET = 'PLAYER_SHOTS_ON_TARGET',
-  HALF_WITH_MOST_GOALS = 'HALF_WITH_MOST_GOALS',
-  NBA_TOTAL_POINTS = 'NBA_TOTAL_POINTS',
-  NBA_MONEYLINE = 'NBA_MONEYLINE',
-  NBA_SPREAD = 'NBA_SPREAD',
-  NBA_PLAYER_POINTS = 'NBA_PLAYER_POINTS',
-  NBA_PLAYER_THREES = 'NBA_PLAYER_THREES'
-}
-
-export type BetMarketCategoryType =
-  | '1X2'
-  | 'DOUBLE_CHANCE'
-  | 'TOTAL_GOALS'
-  | 'BTTS'
-  | 'TOTAL_CORNERS_MATCH'
-  | 'DRAW_NO_BET'
-  | 'TOTAL_CARDS'
-  | 'PLAYER_SHOTS_ON_TARGET'
-  | 'HALF_WITH_MOST_GOALS'
-  | 'NBA_TOTAL_POINTS'
-  | 'NBA_MONEYLINE'
-  | 'NBA_SPREAD'
-  | 'NBA_PLAYER_POINTS'
-  | 'NBA_PLAYER_THREES';
-
-export interface BettingMarketSuggestion {
-  fixtureId: string;
-  matchName: string;
-  leagueName: string;
-  category: BetMarketCategory | BetMarketCategoryType;
-  label: string; // ej: "Ambos Marcan: Sí", "Local o Empate"
-  odds: number; // cuota decimal, ej: 1.65
-  impliedProb: number; // probabilidad calculada del modelo (0 - 1)
-  expectedValue: number; // EV calculado (+EV)
-  availableInColombianBooks: boolean;
-  sport?: 'SOCCER' | 'NBA';
-  espnEventId?: string;
-  legStatus?: 'PENDING' | 'WON' | 'LOST' | 'VOID';
-  actualResult?: string;
-}
-
-export interface SmartParlaySlip {
-  id: string;
-  date: string;
-  profile: 'CONSERVATIVE' | 'BALANCED' | 'HIGH_ODDS';
-  legs: BettingMarketSuggestion[];
-  totalOdds: number;
-  status: 'PENDING' | 'WON' | 'LOST' | 'VOID';
-  evaluationDate?: string;
-  engineVersion?: string;
-  weekKey?: string;
-  effectiveOdds?: number;
-  createdAt?: number;
-}
-
-
-
 

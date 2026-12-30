@@ -7,7 +7,7 @@ const FLAGS: Record<string, string> = {
   SAUDI_ARABIA: 'ksa', CHILE: 'chi', ECUADOR: 'ecu', URUGUAY: 'uru', PERU: 'per', PARAGUAY: 'par'
 };
 
-export function countryFlagUrl(league: MatchFixture['league']): string | undefined {
+export function countryFlagUrl(league: Pick<MatchFixture['league'], 'name' | 'country'>): string | undefined {
   const code = FLAGS[identifyCompetitionCategory(league.name, league.country).key];
   return code ? `https://a.espncdn.com/i/teamlogos/countries/500/${code}.png` : undefined;
 }
@@ -23,12 +23,16 @@ export interface LeagueBlock {
   fixtures: MatchFixture[];
 }
 
+/** Identifica el torneo de un partido; el menú y el filtro usan la misma clave. */
+export const leagueKey = (f: MatchFixture): string =>
+  `${identifyCompetitionCategory(f.league.name, f.league.country, f.homeTeam.name, f.awayTeam.name).key}|${f.league.name}`;
+
 /** Un bloque por torneo: UEFA/CONMEBOL y selecciones, países principales, copas de Asia/África y el resto. */
 export function groupByLeague(fixtures: MatchFixture[]): LeagueBlock[] {
   const blocks = new Map<string, LeagueBlock & { priority: number; division: number }>();
   for (const f of fixtures) {
     const cat = identifyCompetitionCategory(f.league.name, f.league.country, f.homeTeam.name, f.awayTeam.name);
-    const key = `${cat.key}|${f.league.name}`;
+    const key = leagueKey(f);
     const block = blocks.get(key);
     if (block) block.fixtures.push(f);
     else {

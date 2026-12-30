@@ -17,15 +17,15 @@ const ITEMS: [SoccerView, string, React.ReactNode][] = [
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ view, onView, liveMatchesCount, onOpenDrawer }) => (
   <nav className="gx gx-nav" aria-label="Navegación principal">
     {ITEMS.map(([key, name, icon]) => (
-      <button type="button" key={key} aria-pressed={view === key} onClick={() => onView(key)}>
+      <button type="button" key={key} data-tour={key} aria-pressed={view === key} onClick={() => onView(key)}>
         <svg viewBox="0 0 24 24" aria-hidden="true">{icon}</svg>
         {name}
         {key === 'games' && liveMatchesCount > 0 && <i title="Partidos en vivo">{liveMatchesCount}</i>}
       </button>
     ))}
-    <button type="button" data-tour="tour-mobile-menu" onClick={onOpenDrawer}>
+    <button type="button" data-tour="menu" onClick={onOpenDrawer}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
-      Ligas y menú
+      Menú
     </button>
   </nav>
 );

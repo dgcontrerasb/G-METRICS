@@ -1390,23 +1390,28 @@ export const knownMatchDetail = (espnEventId?: string): MatchDetailData | undefi
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Detalle del partido en ESPN. Reintenta los fallos pasajeros; devuelve null si aun así no hay respuesta. */
-export async function fetchMatchDetail(espnEventId: string): Promise<MatchDetailData | null> {
+/** Pide a nuestro servidor y reintenta los fallos pasajeros; null si aun así no hay respuesta. */
+export async function fetchWithRetry<T>(url: string): Promise<T | null> {
   for (const wait of [0, 1500, 4000]) {
     if (wait) await pause(wait);
     try {
-      const res = await fetch(`/api/match-center?espnId=${encodeURIComponent(espnEventId)}`, { credentials: 'include' });
+      const res = await fetch(url, { credentials: 'include' });
       const json = res.ok ? await res.json() : null;
-      if (json?.success) {
-        const detail = { center: json.center, history: json.history };
-        matchDetailMemory.set(espnEventId, detail);
-        return detail;
-      }
+      if (json?.success) return json;
     } catch {
-      // Se reintenta abajo.
+      // Se reintenta en la siguiente vuelta.
     }
   }
-  return matchDetailMemory.get(espnEventId) || null;
+  return null;
+}
+
+/** Detalle del partido en ESPN; si falla, lo último que se vio de él. */
+export async function fetchMatchDetail(espnEventId: string): Promise<MatchDetailData | null> {
+  const reply = await fetchWithRetry<MatchDetailData>(`/api/match-center?espnId=${encodeURIComponent(espnEventId)}`);
+  if (!reply) return matchDetailMemory.get(espnEventId) || null;
+  const detail = { center: reply.center, history: reply.history };
+  matchDetailMemory.set(espnEventId, detail);
+  return detail;
 }
 
 const seasonMemory = new Map<string, SeasonRow[]>();

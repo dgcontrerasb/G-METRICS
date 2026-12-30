@@ -1,30 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { WifiOff } from 'lucide-react';
 
 export const OfflineIndicator: React.FC = () => {
-  const [isOnline, setIsOnline] = useState(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
+  const [online, setOnline] = useState(() => navigator.onLine);
 
   useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
     return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
     };
   }, []);
 
-  if (isOnline) return null;
-
+  if (online) return null;
   return (
-    <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600/95 backdrop-blur-md border border-amber-400/40 px-3.5 py-2 text-xs font-semibold text-white shadow-xl shadow-amber-950/50 animate-in fade-in slide-in-from-bottom-2">
-      <WifiOff className="w-4 h-4 text-amber-200 animate-pulse" />
-      <span>Modo Sin Conexión — Usando pronósticos en memoria local</span>
+    <div className="gx gx-toast low" role="status">
+      <p>Sin conexión a internet<small>Ves los últimos datos guardados.</small></p>
     </div>
   );
 };

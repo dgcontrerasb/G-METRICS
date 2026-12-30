@@ -1,19 +1,11 @@
 import type { MatchClosingUpdate } from './closingOdds';
-import { priceSelection } from './math/pickPricing';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { SmartParlaySlip, GMetricsSingleBetSuggestion } from '../types';
-import { getIsoWeekKey, normalizeMatchId } from './parlaySinglesLedger';
 import {
-  hashUserPin,
-  verifyUserPin,
-  isHashedPin,
-  timingSafeCompare,
   createSessionJwt,
   sanitizeText,
-  sanitizePhone,
 } from './securityShield';
 
 let supabaseClient: SupabaseClient | null = null;
@@ -364,478 +356,15 @@ export function normalizeUsername(input: string): string {
 
 export interface LoginResult {
   success: boolean;
-  code?: 'USER_NOT_FOUND' | 'INVALID_PIN' | 'PENDING_APPROVAL' | 'SUSPENDED' | 'EXPIRED' | 'DEVICE_LOCKED' | 'SERVER_ERROR' | 'UNAUTHORIZED' | 'REQUIRES_PIN_SETUP';
+  code?: 'USER_NOT_FOUND' | 'SUSPENDED' | 'EXPIRED' | 'DEVICE_LOCKED' | 'SERVER_ERROR' | 'UNAUTHORIZED';
   message: string;
   user?: AppUser;
   sessionToken?: string;
   boundDeviceName?: string | null;
   whatsappContact?: string;
   isPro?: boolean;
-  requiresPinSetup?: boolean;
-  suggestedUsername?: string;
   email?: string;
   displayName?: string;
-}
-
-export async function loginAppUser(
-  rawUsername: string,
-  rawPin: string,
-  deviceId: string,
-  deviceName?: string,
-  freeAccessMode = false
-): Promise<LoginResult> {
-  const rawClean = String(rawUsername || '').toLowerCase().trim();
-  const isOwnerEmail =
-    rawClean === 'dgcontreras@gmail.com' ||
-    rawClean === 'dgcontrerasb@gmail.com' ||
-    rawClean.startsWith('dgcontreras') ||
-    rawClean === 'admin' ||
-    rawClean === 'propietario' ||
-    rawClean === 'geovanny';
-  const isOwnerAdmin = isOwnerEmail || rawClean === 'admin';
-  const username = isOwnerAdmin ? 'admin' : normalizeUsername(rawUsername);
-  const pin = String(rawPin || '').trim();
-  const cleanDevice = sanitizeText(String(deviceId || ''), 48).toUpperCase();
-  const friendlyDevName = sanitizeText(String(deviceName || 'Dispositivo Web / Móvil'), 80) || 'Dispositivo Web / Móvil';
-
-  if (!isOwnerAdmin && (!username || username.length < 3)) {
-    return {
-      success: false,
-      code: 'USER_NOT_FOUND',
-      message: 'El nombre de usuario debe tener entre 3 y 20 caracteres (solo letras y números).'
-    };
-  }
-
-  if (!pin) {
-    return {
-      success: false,
-      code: 'INVALID_PIN',
-      message: 'Por favor ingresa tu PIN de acceso.'
-    };
-  }
-
-  const client = getSupabaseClient();
-  const nowMs = Date.now();
-
-  // Acceso de Administrador Propietario restringido exclusivamente a Google OAuth
-  if (isOwnerAdmin) {
-    return {
-      success: false,
-      code: 'UNAUTHORIZED',
-      message: 'El acceso de Administrador ahora es exclusivo mediante "Continuar con Google".'
-    };
-  }
-
-  if (client) {
-    try {
-      const { data, error } = await client
-        .from('sportstats_users')
-        .select('*')
-        .eq('username', username)
-        .maybeSingle();
-
-      if (error) {
-        console.warn('[Supabase User Login] Error:', error.message);
-      }
-
-      if (data) {
-        if (!verifyUserPin(pin, data.pin_hash)) {
-          return {
-            success: false,
-            code: 'INVALID_PIN',
-            message: 'El PIN ingresado no es correcto para este usuario.'
-          };
-        }
-
-        // Migración transparente a hash scrypt con sal si el PIN estaba en texto plano
-        if (!isHashedPin(data.pin_hash)) {
-          const upgradedHash = hashUserPin(pin);
-          await client
-            .from('sportstats_users')
-            .update({ pin_hash: upgradedHash })
-            .eq('id', data.id);
-        }
-
-        const isAdmin = data.role === 'admin';
-        const isExpired = !isAdmin && Boolean(data.expires_at && Number(data.expires_at) < nowMs);
-        const isPromoActive = Boolean(freeAccessMode && !isAdmin);
-        const isPro = isAdmin || isPromoActive || !isExpired;
-
-        let resolvedPlanLabel = data.plan_label;
-        if (isPromoActive && isExpired) {
-          resolvedPlanLabel = 'Acceso Libre Promocional';
-        } else if (!resolvedPlanLabel) {
-          resolvedPlanLabel = isPro ? 'Pase Activo' : 'Plan Vencido';
-        }
-
-        if (!isAdmin) {
-          const deletedSet = getDeletedUsernamesSet();
-          if (
-            deletedSet.has(username) ||
-            data.status === 'deleted' ||
-            data.plan_type === 'DELETED' ||
-            data.notes === '[DELETED]'
-          ) {
-            return {
-              success: false,
-              code: 'USER_NOT_FOUND',
-              message: 'Esta cuenta ha sido eliminada por el administrador.'
-            };
-          }
-
-          // Purga automática por inactividad > 30 días (respeta periodo de gracia y VIP pagado vigente)
-          const graceEpochMs = await getInactivityGraceEpochMs();
-          if (isUserInactiveExpired(data, nowMs, graceEpochMs, freeAccessMode)) {
-            await purgeInactiveUserById(data.id, data.username);
-            return {
-              success: false,
-              code: 'USER_NOT_FOUND',
-              message: 'Tu cuenta fue eliminada automáticamente por más de 30 días sin conexión. Por favor regístrate nuevamente.'
-            };
-          }
-
-          if (data.status === 'pending') {
-            return {
-              success: false,
-              code: 'PENDING_APPROVAL',
-              message: 'Tu cuenta está pendiente de activación por el administrador.'
-            };
-          }
-
-          if (data.status === 'suspended') {
-            return {
-              success: false,
-              code: 'SUSPENDED',
-              message: 'Tu cuenta ha sido suspendida. Contacta al administrador.'
-            };
-          }
-        }
-
-        if (!data.bound_device_id) {
-          await client
-            .from('sportstats_users')
-            .update({
-              bound_device_id: cleanDevice,
-              bound_device_name: friendlyDevName,
-              bound_device_updated_at: new Date().toISOString(),
-              last_active_at: nowMs
-            })
-            .eq('id', data.id);
-
-          data.bound_device_id = cleanDevice;
-          data.bound_device_name = friendlyDevName;
-        } else if (data.bound_device_id !== cleanDevice && !isAdmin) {
-          return {
-            success: false,
-            code: 'DEVICE_LOCKED',
-            boundDeviceName: data.bound_device_name || 'Dispositivo Principal',
-            message: `Esta cuenta ya está vinculada a otro dispositivo (${data.bound_device_name || 'dispositivo principal'}). Para cambiar de equipo solicita la desvinculación a tu administrador.`
-          };
-        } else {
-          await client
-            .from('sportstats_users')
-            .update({
-              last_active_at: nowMs,
-              bound_device_name: friendlyDevName
-            })
-            .eq('id', data.id);
-        }
-
-        const daysRemaining = data.expires_at ? Math.max(0, Math.ceil((data.expires_at - nowMs) / (24 * 60 * 60 * 1000))) : null;
-
-        const resolvedUser: AppUser = {
-          id: data.id,
-          username: data.username,
-          email: data.email || null,
-          displayName: data.display_name || undefined,
-          pin: '[PROTECTED]',
-          role: data.role || 'client',
-          status: (isExpired && !isPromoActive) ? 'expired' : (data.status || 'active'),
-          planType: (isPromoActive && isExpired) ? 'FREE_PROMO' : (data.plan_type || '30D'),
-          planLabel: resolvedPlanLabel,
-          createdAt: Number(data.created_at || nowMs),
-          expiresAt: data.expires_at ? Number(data.expires_at) : null,
-          boundDeviceId: data.bound_device_id,
-          boundDeviceName: data.bound_device_name,
-          boundDeviceUpdatedAt: data.bound_device_updated_at,
-          lastActiveAt: nowMs,
-          whatsappNumber: data.whatsapp_number,
-          notes: data.notes,
-          daysRemaining: isPromoActive ? null : daysRemaining,
-          isExpired: !isPro,
-          isPro,
-          authProvider: (data.auth_provider as any) || 'pin',
-          feedbackBonusClaimed: Boolean(data.feedback_bonus_claimed)
-        };
-
-        const sessionToken = createSessionJwt({
-          userId: resolvedUser.id,
-          username: resolvedUser.username,
-          role: resolvedUser.role,
-          deviceId: cleanDevice,
-          ttlDays: 30,
-        });
-
-        return {
-          success: true,
-          isPro,
-          message: isPro ? 'Autenticación exitosa' : 'Tu plan de acceso ha vencido. Puedes ver marcadores básicos o activar tu plan VIP.',
-          sessionToken,
-          user: resolvedUser
-        };
-      }
-    } catch (err) {
-      console.error('[Supabase User Login Excepción]:', err);
-    }
-  }
-
-  // Fallback en base de datos local del servidor
-  const localUsers = getLocalUsersDb();
-  const localUser = localUsers.find((u) => u.username === username);
-  if (localUser) {
-    if (!verifyUserPin(pin, localUser.pin)) {
-      return {
-        success: false,
-        code: 'INVALID_PIN',
-        message: 'El PIN ingresado no es correcto para este usuario.'
-      };
-    }
-
-    // Actualizar automáticamente a hash scrypt si estaba en texto plano
-    if (!isHashedPin(localUser.pin)) {
-      localUser.pin = hashUserPin(pin);
-      saveLocalUsersDb(localUsers);
-    }
-
-    const isAdmin = localUser.role === 'admin';
-    if (!isAdmin) {
-      if (localUser.status === 'pending') {
-        return {
-          success: false,
-          code: 'PENDING_APPROVAL',
-          message: 'Tu cuenta está pendiente de activación por el administrador.'
-        };
-      }
-      if (localUser.status === 'suspended') {
-        return {
-          success: false,
-          code: 'SUSPENDED',
-          message: 'Tu cuenta ha sido suspendida. Contacta al administrador.'
-        };
-      }
-      if (localUser.expiresAt && localUser.expiresAt < nowMs) {
-        return {
-          success: false,
-          code: 'EXPIRED',
-          message: 'Tu plan de acceso ha vencido. Contacta al administrador para renovar.'
-        };
-      }
-    }
-
-    if (!localUser.boundDeviceId) {
-      localUser.boundDeviceId = cleanDevice;
-      localUser.boundDeviceName = friendlyDevName;
-      localUser.boundDeviceUpdatedAt = new Date().toISOString();
-      localUser.lastActiveAt = nowMs;
-      saveLocalUsersDb(localUsers);
-    } else if (localUser.boundDeviceId !== cleanDevice && !isAdmin) {
-      return {
-        success: false,
-        code: 'DEVICE_LOCKED',
-        boundDeviceName: localUser.boundDeviceName || 'Dispositivo Principal',
-        message: `Esta cuenta ya está vinculada a otro dispositivo (${localUser.boundDeviceName || 'dispositivo principal'}). Para cambiar de equipo solicita la desvinculación a tu administrador.`
-      };
-    } else {
-      localUser.lastActiveAt = nowMs;
-      localUser.boundDeviceName = friendlyDevName;
-      saveLocalUsersDb(localUsers);
-    }
-
-    const daysRemaining = localUser.expiresAt
-      ? Math.max(0, Math.ceil((localUser.expiresAt - nowMs) / (24 * 60 * 60 * 1000)))
-      : null;
-
-    const sessionToken = createSessionJwt({
-      userId: localUser.id,
-      username: localUser.username,
-      role: localUser.role,
-      deviceId: cleanDevice,
-      ttlDays: 30,
-    });
-
-    return {
-      success: true,
-      message: 'Autenticación exitosa',
-      sessionToken,
-      user: {
-        ...localUser,
-        pin: '[PROTECTED]',
-        daysRemaining,
-        isExpired: localUser.expiresAt ? localUser.expiresAt < nowMs : false
-      }
-    };
-  }
-
-  return {
-    success: false,
-    code: 'USER_NOT_FOUND',
-    message: 'El usuario no existe o las credenciales no son válidas.'
-  };
-}
-
-export async function registerAppUserRequest(
-  rawUsername: string,
-  rawPin: string,
-  displayName?: string,
-  whatsapp?: string,
-  deviceId?: string,
-  deviceName?: string
-): Promise<{ success: boolean; code?: string; message: string; username?: string }> {
-  const username = normalizeUsername(rawUsername);
-  const pin = String(rawPin || '').trim();
-  const cleanDeviceId = deviceId ? sanitizeText(String(deviceId), 48).toUpperCase() : null;
-  const friendlyDevName = sanitizeText(String(deviceName || 'Dispositivo Web / Móvil'), 80) || 'Dispositivo Web / Móvil';
-
-  if (!username || username.length < 3) {
-    return {
-      success: false,
-      code: 'INVALID_USERNAME',
-      message: 'El nombre de usuario debe tener entre 3 y 20 caracteres (solo letras de a-z y números).'
-    };
-  }
-
-  if (!pin || pin.length < 4) {
-    return {
-      success: false,
-      code: 'INVALID_PIN',
-      message: 'El PIN debe tener al menos 4 dígitos.'
-    };
-  }
-
-  const client = getSupabaseClient();
-  const nowMs = Date.now();
-  const cleanDisplayName = displayName ? sanitizeText(displayName, 60) : undefined;
-  const cleanWhatsapp = whatsapp ? sanitizePhone(whatsapp) : undefined;
-  const hashedPin = hashUserPin(pin);
-
-  // 1. Guardar siempre en el respaldo local del servidor para garantizar 0 fallos de conexión
-  const localUsers = getLocalUsersDb();
-
-  // Prevención de creación masiva/infinita desde un mismo dispositivo
-  if (cleanDeviceId) {
-    const pendingOnDevice = localUsers.find(
-      (u) => u.boundDeviceId === cleanDeviceId && u.status === 'pending' && u.username !== username
-    );
-    if (pendingOnDevice) {
-      return {
-        success: false,
-        code: 'DEVICE_PENDING_EXISTS',
-        message: `Ya tienes una solicitud pendiente (@${pendingOnDevice.username}) registrada desde este dispositivo. Espera a que el administrador la active o ingresa con tus credenciales.`
-      };
-    }
-  }
-
-  const existingLocal = localUsers.find((u) => u.username === username);
-  if (existingLocal && existingLocal.status === 'active') {
-    return {
-      success: false,
-      code: 'USER_EXISTS',
-      message: 'Este nombre de usuario ya está activo y registrado. Elige otro o inicia sesión.'
-    };
-  }
-
-  const newRecord: AppUser = existingLocal || {
-    id: crypto.randomUUID ? crypto.randomUUID() : `USR-${Date.now().toString(36).toUpperCase()}`,
-    username,
-    displayName: cleanDisplayName,
-    pin: hashedPin,
-    role: 'client',
-    status: 'pending',
-    planType: 'PENDING',
-    planLabel: 'Pendiente de Activación',
-    createdAt: nowMs,
-    expiresAt: null,
-    boundDeviceId: cleanDeviceId,
-    boundDeviceName: friendlyDevName,
-    whatsappNumber: cleanWhatsapp || null,
-    daysRemaining: 0,
-    isExpired: false
-  };
-
-  if (existingLocal) {
-    existingLocal.pin = hashedPin;
-    if (cleanDisplayName) existingLocal.displayName = cleanDisplayName;
-    if (cleanWhatsapp) existingLocal.whatsappNumber = cleanWhatsapp;
-    if (cleanDeviceId) {
-      existingLocal.boundDeviceId = cleanDeviceId;
-      existingLocal.boundDeviceName = friendlyDevName;
-    }
-  } else {
-    localUsers.unshift(newRecord);
-  }
-  saveLocalUsersDb(localUsers);
-
-  // 2. Sincronizar con Supabase si está configurado
-  if (client) {
-    try {
-      const { data: existing } = await client
-        .from('sportstats_users')
-        .select('id, username, status')
-        .eq('username', username)
-        .maybeSingle();
-
-      if (existing) {
-        if (existing.status === 'active') {
-          return {
-            success: false,
-            code: 'USER_EXISTS',
-            message: 'Este nombre de usuario ya está registrado. Elige otro o inicia sesión.'
-          };
-        }
-        // Si estaba en pending, actualizar sus datos de solicitud con PIN hasheado
-        await client
-          .from('sportstats_users')
-          .update({
-            pin_hash: hashedPin,
-            display_name: cleanDisplayName || null,
-            whatsapp_number: cleanWhatsapp || null
-          })
-          .eq('id', existing.id);
-
-        return {
-          success: true,
-          message: 'Solicitud actualizada con éxito. Contacta al administrador para activar tu acceso.',
-          username
-        };
-      }
-
-      const { error } = await client.from('sportstats_users').insert({
-        username,
-        display_name: cleanDisplayName || null,
-        pin_hash: hashedPin,
-        role: 'client',
-        status: 'pending',
-        plan_type: 'PENDING',
-        plan_label: 'Pendiente de Activación',
-        created_at: nowMs,
-        expires_at: null,
-        bound_device_id: null,
-        whatsapp_number: cleanWhatsapp || null
-      });
-
-      if (error) {
-        console.warn('[Supabase Register Fallback Local]:', error.message);
-      }
-    } catch (err) {
-      console.warn('[Supabase Register Excepción Fallback Local]:', err);
-    }
-  }
-
-  return {
-    success: true,
-    message: 'Solicitud creada con éxito. Contacta al administrador para activar tu acceso.',
-    username
-  };
 }
 
 const DELETED_USERS_FILE = IS_VERCEL
@@ -905,6 +434,8 @@ function isValidUuid(str: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str.trim());
 }
 
+const USERS_BATCH = 1000;
+
 export async function adminListAppUsers(): Promise<AppUser[]> {
   const client = getSupabaseClient();
   const nowMs = Date.now();
@@ -932,55 +463,57 @@ export async function adminListAppUsers(): Promise<AppUser[]> {
   }
 
   if (client) {
-    try {
+    // La base entrega como mucho 1.000 filas por consulta: se piden por tandas.
+    for (let from = 0; ; from += USERS_BATCH) {
       const { data, error } = await client
         .from('sportstats_users')
         .select('*')
         .neq('status', 'deleted')
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .order('id')
+        .range(from, from + USERS_BATCH - 1);
+      if (error) throw new Error(`[adminListAppUsers] ${error.message}`);
 
-      if (!error && Array.isArray(data)) {
-        for (const row of data) {
-          const uname = String(row.username || '').toLowerCase().trim();
-          if (
-            !uname ||
-            deletedSet.has(uname) ||
-            row.status === 'deleted' ||
-            row.plan_type === 'DELETED' ||
-            row.notes === '[DELETED]'
-          ) {
-            continue;
-          }
-
-          const isPending = row.status === 'pending';
-          const daysRemaining = isPending ? 0 : row.expires_at ? Math.max(0, Math.ceil((row.expires_at - nowMs) / (24 * 60 * 60 * 1000))) : null;
-          const isExpired = isPending ? false : row.expires_at ? row.expires_at < nowMs : false;
-
-          const item: AppUser = {
-            id: row.id,
-            username: uname,
-            displayName: row.display_name || undefined,
-            pin: '[PROTECTED]',
-            role: row.role || 'client',
-            status: row.status || 'active',
-            planType: isPending ? 'PENDING' : (row.plan_type || '30D'),
-            planLabel: isPending ? 'Pendiente de Activación' : (row.plan_label || 'Pase Mensual'),
-            createdAt: Number(row.created_at || nowMs),
-            expiresAt: isPending ? null : (row.expires_at ? Number(row.expires_at) : null),
-            boundDeviceId: row.bound_device_id,
-            boundDeviceName: row.bound_device_name,
-            boundDeviceUpdatedAt: row.bound_device_updated_at,
-            lastActiveAt: row.last_active_at ? Number(row.last_active_at) : null,
-            whatsappNumber: row.whatsapp_number,
-            notes: row.notes,
-            daysRemaining,
-            isExpired
-          };
-          mergedMap.set(uname, item);
+      for (const row of data) {
+        const uname = String(row.username || '').toLowerCase().trim();
+        if (
+          !uname ||
+          deletedSet.has(uname) ||
+          row.status === 'deleted' ||
+          row.plan_type === 'DELETED' ||
+          row.notes === '[DELETED]'
+        ) {
+          continue;
         }
+
+        const isPending = row.status === 'pending';
+        const daysRemaining = isPending ? 0 : row.expires_at ? Math.max(0, Math.ceil((row.expires_at - nowMs) / (24 * 60 * 60 * 1000))) : null;
+        const isExpired = isPending ? false : row.expires_at ? row.expires_at < nowMs : false;
+
+        const item: AppUser = {
+          id: row.id,
+          username: uname,
+          displayName: row.display_name || undefined,
+          email: row.email || undefined,
+          pin: '[PROTECTED]',
+          role: row.role || 'client',
+          status: row.status || 'active',
+          planType: isPending ? 'PENDING' : (row.plan_type || '30D'),
+          planLabel: isPending ? 'Pendiente de Activación' : (row.plan_label || 'Pase Mensual'),
+          createdAt: Number(row.created_at || nowMs),
+          expiresAt: isPending ? null : (row.expires_at ? Number(row.expires_at) : null),
+          boundDeviceId: row.bound_device_id,
+          boundDeviceName: row.bound_device_name,
+          boundDeviceUpdatedAt: row.bound_device_updated_at,
+          lastActiveAt: row.last_active_at ? Number(row.last_active_at) : null,
+          whatsappNumber: row.whatsapp_number,
+          notes: row.notes,
+          daysRemaining,
+          isExpired
+        };
+        mergedMap.set(uname, item);
       }
-    } catch (err) {
-      console.error('[adminListAppUsers Error]:', err);
+      if (data.length < USERS_BATCH) break;
     }
   }
 
@@ -1147,91 +680,6 @@ export async function adminToggleAppUserStatus(
   }
 
   return updatedLocal;
-}
-
-// Crear o actualizar usuario manualmente por el admin
-export async function adminUpsertAppUser(user: Partial<AppUser>): Promise<boolean> {
-  if (!user.username) return false;
-  const cleanUser = normalizeUsername(user.username);
-  if (!cleanUser) return false;
-
-  // Si el usuario estaba en la lista de eliminados y el admin lo vuelve a crear explícitamente, restaurarlo
-  const deletedSet = getDeletedUsernamesSet();
-  if (deletedSet.has(cleanUser)) {
-    deletedSet.delete(cleanUser);
-    saveDeletedUsernamesSet(deletedSet);
-  }
-
-  const nowMs = Date.now();
-  const defaultExpiry = nowMs + 30 * 24 * 60 * 60 * 1000;
-
-  const localUsers = getLocalUsersDb();
-  const existingIdx = localUsers.findIndex((u) => u.username === cleanUser);
-
-  // Conservar el hash de PIN previo si no se envió un PIN nuevo explícito
-  const incomingPin = user.pin && user.pin !== '[PROTECTED]' ? String(user.pin).trim() : '';
-  const resolvedPinHash = incomingPin
-    ? hashUserPin(incomingPin)
-    : existingIdx >= 0
-    ? localUsers[existingIdx].pin
-    : hashUserPin('1234');
-
-  const localRecord: AppUser = {
-    id: existingIdx >= 0 ? localUsers[existingIdx].id : (crypto.randomUUID ? crypto.randomUUID() : `USR-${Date.now().toString(36).toUpperCase()}`),
-    username: cleanUser,
-    displayName: user.displayName ? sanitizeText(user.displayName, 60) : (existingIdx >= 0 ? localUsers[existingIdx].displayName : undefined),
-    pin: resolvedPinHash,
-    role: user.role === 'admin' ? 'admin' : 'client',
-    status: user.status || 'active',
-    planType: sanitizeText(user.planType || '30D', 16),
-    planLabel: sanitizeText(user.planLabel || 'Pase Mensual (30 Días)', 48),
-    createdAt: user.createdAt || (existingIdx >= 0 ? localUsers[existingIdx].createdAt : nowMs),
-    expiresAt: user.expiresAt !== undefined ? user.expiresAt : defaultExpiry,
-    boundDeviceId: user.boundDeviceId !== undefined ? user.boundDeviceId : (existingIdx >= 0 ? localUsers[existingIdx].boundDeviceId : null),
-    boundDeviceName: user.boundDeviceName !== undefined ? user.boundDeviceName : (existingIdx >= 0 ? localUsers[existingIdx].boundDeviceName : null),
-    whatsappNumber: user.whatsappNumber ? sanitizePhone(user.whatsappNumber) : (existingIdx >= 0 ? localUsers[existingIdx].whatsappNumber : null),
-    notes: user.notes ? sanitizeText(user.notes, 200) : (existingIdx >= 0 ? localUsers[existingIdx].notes : null)
-  };
-
-  if (existingIdx >= 0) {
-    localUsers[existingIdx] = localRecord;
-  } else {
-    localUsers.unshift(localRecord);
-  }
-  saveLocalUsersDb(localUsers);
-
-  const client = getSupabaseClient();
-  if (client) {
-    try {
-      const payloadToUpsert: Record<string, unknown> = {
-        username: cleanUser,
-        display_name: localRecord.displayName || null,
-        role: localRecord.role,
-        status: localRecord.status,
-        plan_type: localRecord.planType,
-        plan_label: localRecord.planLabel,
-        created_at: localRecord.createdAt,
-        expires_at: localRecord.expiresAt,
-        bound_device_id: localRecord.boundDeviceId || null,
-        bound_device_name: localRecord.boundDeviceName || null,
-        whatsapp_number: localRecord.whatsappNumber || null,
-        notes: localRecord.notes || null
-      };
-      // Si hay nuevo PIN o el usuario no existía, guardar pin_hash
-      if (incomingPin || existingIdx < 0) {
-        payloadToUpsert.pin_hash = resolvedPinHash;
-      }
-
-      await client.from('sportstats_users').upsert(
-        payloadToUpsert,
-        { onConflict: 'username' }
-      );
-    } catch {
-      // fallback already saved in localUsers
-    }
-  }
-
-  return true;
 }
 
 // Elimina permanentemente un usuario por ID y/o username
@@ -1816,6 +1264,9 @@ export async function verifyOAuthIdentityToken(
   return { verified: false, error: 'No se pudo certificar la autenticidad del token con ningún proveedor' };
 }
 
+/** La única cuenta que administra la app. */
+const OWNER_EMAIL = 'dgcontrerasb@gmail.com';
+
 export async function loginOrRegisterGoogleUser(
   rawEmail: string,
   rawDisplayName: string,
@@ -1825,9 +1276,7 @@ export async function loginOrRegisterGoogleUser(
   accessToken?: string,
   providerToken?: string,
   clientSubnetHash?: string,
-  freeAccessMode = false,
-  customUsername?: string,
-  customPin?: string
+  freeAccessMode = false
 ): Promise<LoginResult> {
   const email = String(rawEmail || '').toLowerCase().trim();
   if (!email || !email.includes('@')) {
@@ -1876,17 +1325,13 @@ export async function loginOrRegisterGoogleUser(
   const friendlyDevName = sanitizeText(String(deviceName || 'Dispositivo Web / Móvil'), 80);
   const nowMs = Date.now();
 
-  const isOwnerAdmin =
-    email === 'dgcontrerasb@gmail.com' ||
-    email === 'dgcontreras@gmail.com' ||
-    email.startsWith('dgcontreras');
-
-  if (isOwnerAdmin) {
+  if (email === OWNER_EMAIL) {
     const sessionToken = createSessionJwt({
       userId: 'admin-owner',
       username: 'admin',
       role: 'admin',
       deviceId: cleanDevice,
+      authProvider: 'google',
       ttlDays: 30,
     });
 
@@ -1974,15 +1419,6 @@ export async function loginOrRegisterGoogleUser(
 
     if (existingUser) {
 
-      // Si el usuario proporcionó un PIN personalizado durante este registro/vincular, actualizar su hash
-      if (customPin && customPin.trim().length >= 4) {
-        const newPinHash = hashUserPin(customPin.trim());
-        await client.from('sportstats_users').update({
-          pin_hash: newPinHash
-        }).eq('id', existingUser.id);
-        existingUser.pin_hash = newPinHash;
-      }
-
       // En entorno local o dispositivo de pruebas del administrador: auto-vincular sin bloquear
       const isLocalOrDev = process.env.NODE_ENV !== 'production' || !process.env.VERCEL;
       const isAdminTestDevice = isLocalOrDev || cleanDevice.startsWith('DEV-');
@@ -2029,7 +1465,7 @@ export async function loginOrRegisterGoogleUser(
       const sessionToken = createSessionJwt({
         userId: existingUser.id,
         username: existingUser.username,
-        role: existingUser.role || 'client',
+        role: 'client',
         deviceId: cleanDevice,
         authProvider: 'google',
         ttlDays: 30
@@ -2048,7 +1484,7 @@ export async function loginOrRegisterGoogleUser(
           email: existingUser.email,
           displayName: existingUser.display_name || rawDisplayName,
           pin: '[PROTECTED]',
-          role: existingUser.role || 'client',
+          role: 'client',
           status: isExpired ? 'expired' : (existingUser.status || 'active'),
           planType: isPromoActive && !hasExplicitActiveVip ? 'FREE_PROMO' : (existingUser.plan_type || 'GOOGLE_TRIAL'),
           planLabel: resolvedPlanLabel,
@@ -2130,37 +1566,11 @@ export async function loginOrRegisterGoogleUser(
       generatedUsername = `user${Math.floor(100 + Math.random() * 900)}`;
     }
 
-    let chosenUsername = generatedUsername;
-    if (customUsername && customUsername.trim().length >= 3) {
-      const cleanCustom = customUsername.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20);
-      if (cleanCustom.length >= 3) {
-        try {
-          const { data: userWithSameName } = await client
-            .from('sportstats_users')
-            .select('id')
-            .eq('username', cleanCustom)
-            .maybeSingle();
-          if (!userWithSameName) {
-            chosenUsername = cleanCustom;
-          } else {
-            chosenUsername = `${cleanCustom.slice(0, 16)}${Math.floor(10 + Math.random() * 89)}`;
-          }
-        } catch {
-          chosenUsername = cleanCustom;
-        }
-      }
-    }
-
-    let chosenPinHash = 'GOOGLE_OAUTH';
-    if (customPin && customPin.trim().length >= 4) {
-      chosenPinHash = hashUserPin(customPin.trim());
-    }
-
     const newUserData: Record<string, any> = {
-      username: chosenUsername,
+      username: generatedUsername,
       email,
-      display_name: rawDisplayName || chosenUsername,
-      pin_hash: chosenPinHash,
+      display_name: rawDisplayName || generatedUsername,
+      pin_hash: 'GOOGLE_OAUTH',
       role: 'client',
       status: isPro ? 'active' : 'expired',
       plan_type: planType,
@@ -2874,450 +2284,6 @@ export async function purgeOldPickLedgerRows(maxDays = 35): Promise<number> {
 // =========================================================================
 // HISTORIAL PERSISTENTE DE PARLAYS Y APUESTAS SENCILLAS ($0 USD · 35 días)
 // =========================================================================
-const PARLAY_KV_FALLBACK_KEY = '__gmetrics_smart_parlays_v3__';
-const SINGLES_KV_FALLBACK_KEY = '__gmetrics_singles_history_v1__';
-
-function isMissingTableError(err: any): boolean {
-  if (!err) return false;
-  const code = String(err.code || '');
-  const msg = String(err.message || '');
-  return code === '42P01' || code === 'PGRST205' || /does not exist|could not find the table/i.test(msg);
-}
-
-function getCutoffDateStr(maxDays: number): string {
-  const ts = Date.now() - Math.max(0, maxDays) * 86400_000;
-  return new Date(ts - 5 * 3600_000).toISOString().slice(0, 10);
-}
-
-function isNonSeedSlip(s: any): s is SmartParlaySlip {
-  return Boolean(
-    s &&
-      s.id &&
-      !String(s.id).includes('seed') &&
-      !s.legs?.some((l: any) => String(l?.fixtureId || '').startsWith('seed_'))
-  );
-}
-
-function mapParlayRowToSlip(row: any): SmartParlaySlip {
-  return {
-    id: String(row.id),
-    date: String(row.bet_date),
-    weekKey: String(row.week_key || getIsoWeekKey(String(row.bet_date))),
-    profile: row.profile,
-    legs: Array.isArray(row.legs) ? row.legs : [],
-    totalOdds: Number(row.total_odds || 1),
-    effectiveOdds: row.effective_odds !== null && row.effective_odds !== undefined ? Number(row.effective_odds) : Number(row.total_odds || 1),
-    status: row.status || 'PENDING',
-    evaluationDate: row.settled_at ? new Date(Number(row.settled_at)).toISOString() : undefined,
-    engineVersion: row.engine_version || undefined,
-    createdAt: Number(row.created_at || Date.now())
-  };
-}
-
-function mapSlipToParlayRow(s: SmartParlaySlip) {
-  const settledAt =
-    s.status !== 'PENDING'
-      ? (s.evaluationDate ? Date.parse(s.evaluationDate) || Date.now() : Date.now())
-      : null;
-  return {
-    id: s.id,
-    bet_date: s.date,
-    week_key: s.weekKey || getIsoWeekKey(s.date),
-    profile: s.profile,
-    total_odds: Number(s.totalOdds || 1),
-    effective_odds: Number(s.effectiveOdds ?? s.totalOdds ?? 1),
-    legs: s.legs || [],
-    status: s.status || 'PENDING',
-    engine_version: s.engineVersion || null,
-    created_at: s.createdAt || Date.now(),
-    settled_at: settledAt
-  };
-}
-
-function mapSingleRowToItem(row: any): GMetricsSingleBetSuggestion {
-  return {
-    id: String(row.id),
-    fixtureId: String(row.fixture_id),
-    espnEventId: row.espn_event_id ? String(row.espn_event_id) : undefined,
-    sport: row.sport === 'NBA' ? 'NBA' : 'SOCCER',
-    matchTitle: String(row.match_title),
-    homeTeamName: String(row.home_team || ''),
-    awayTeamName: String(row.away_team || ''),
-    leagueName: String(row.league || ''),
-    matchDate: String(row.bet_date),
-    matchTime: '',
-    weekKey: String(row.week_key || getIsoWeekKey(String(row.bet_date))),
-    marketKey: String(row.market_key),
-    selectionLabel: String(row.selection_label),
-    categoryLabel: String(row.category_label || ''),
-    betType: row.bet_type === 'HIGH_VALUE' ? 'HIGH_VALUE' : 'BANKER',
-    probability: Number(row.probability || 0),
-    fairMinOdd: Number(row.fair_odd || 1.3),
-    estimatedBookieOdd: Number(row.estimated_odd || 1.4),
-    valueEdgePct: Number(row.value_edge_pct || 0),
-    // La base no guarda si la cuota era real; solo HIGH_VALUE la exigió siempre
-    hasRealOdds: row.bet_type === 'HIGH_VALUE',
-    recommendedKellyStakePct:
-      row.bet_type === 'HIGH_VALUE'
-        ? priceSelection(Number(row.probability || 0), Number(row.estimated_odd)).kellyStakePct
-        : 0,
-    reasoning: '',
-    tacticalFactor: '',
-    status: row.status || 'PENDING',
-    actualResult: row.actual_result || undefined,
-    settledAt: row.settled_at ? Number(row.settled_at) : undefined,
-    createdAt: Number(row.created_at || Date.now())
-  };
-}
-
-export function buildCanonicalSingleId(s: GMetricsSingleBetSuggestion): string {
-  const dateStr = String(s.matchDate || '').slice(0, 10) || new Date(Date.now() - 5 * 3600_000).toISOString().slice(0, 10);
-  const normId = normalizeMatchId(s.espnEventId || s.fixtureId) || String(s.fixtureId || '0');
-  const mKey = String(s.marketKey || 'PICK').replace(/[^a-zA-Z0-9_-]/g, '');
-  return `single_${dateStr}_${normId}_${mKey}`;
-}
-
-export async function loadParlayHistory(
-  maxDays = 35
-): Promise<{ slips: SmartParlaySlip[]; storageMode: 'table' | 'kv_fallback' }> {
-  const client = getSupabaseClient();
-  const cutoff = getCutoffDateStr(maxDays);
-
-  if (client) {
-    try {
-      const { data, error } = await client
-        .from('gmetrics_parlay_history')
-        .select('*')
-        .gte('bet_date', cutoff)
-        .order('bet_date', { ascending: false })
-        .order('created_at', { ascending: false })
-        .limit(300);
-
-      if (!error && Array.isArray(data)) {
-        const tableSlips = data.map(mapParlayRowToSlip).filter(isNonSeedSlip);
-        if (tableSlips.length > 0) {
-          return { slips: tableSlips, storageMode: 'table' };
-        }
-        // Migración transparente única si la tabla está vacía pero existían boletos previos en KV
-        const kvOld = await getSupabaseKvCache<{ slips?: SmartParlaySlip[] }>(PARLAY_KV_FALLBACK_KEY);
-        const kvSlips = (kvOld?.data?.slips || []).filter((s) => isNonSeedSlip(s) && s.date >= cutoff);
-        if (kvSlips.length > 0) {
-          await client
-            .from('gmetrics_parlay_history')
-            .upsert(kvSlips.map(mapSlipToParlayRow), { onConflict: 'id', ignoreDuplicates: true });
-          return { slips: kvSlips, storageMode: 'table' };
-        }
-        return { slips: [], storageMode: 'table' };
-      }
-      if (error && !isMissingTableError(error)) {
-        console.warn('[ParlayHistory] query error:', error.message);
-      }
-    } catch (err) {
-      console.warn('[ParlayHistory] load exception:', err);
-    }
-  }
-
-  const kv = await getSupabaseKvCache<{ slips?: SmartParlaySlip[] }>(PARLAY_KV_FALLBACK_KEY);
-  const slips = (kv?.data?.slips || [])
-    .filter((s) => isNonSeedSlip(s) && s.date >= cutoff)
-    .map((s) => ({ ...s, weekKey: s.weekKey || getIsoWeekKey(s.date) }));
-  return { slips, storageMode: 'kv_fallback' };
-}
-
-export async function upsertParlayHistory(
-  slips: SmartParlaySlip[],
-  replacePendingDate?: string
-): Promise<boolean> {
-  const cleanSlips = (slips || []).filter(isNonSeedSlip);
-  const client = getSupabaseClient();
-
-  if (client) {
-    try {
-      if (replacePendingDate) {
-        const { error: delErr } = await client
-          .from('gmetrics_parlay_history')
-          .delete()
-          .eq('bet_date', replacePendingDate)
-          .eq('status', 'PENDING');
-        if (delErr && isMissingTableError(delErr)) {
-          throw new Error('MISSING_TABLE');
-        }
-      }
-
-      if (cleanSlips.length > 0) {
-        // Proteger boletos ya liquidados (nunca sobreescribir WON/LOST/VOID con PENDING)
-        const ids = cleanSlips.map((s) => s.id);
-        const { data: existingRows, error: selErr } = await client
-          .from('gmetrics_parlay_history')
-          .select('id,status')
-          .in('id', ids);
-        if (selErr && isMissingTableError(selErr)) {
-          throw new Error('MISSING_TABLE');
-        }
-        const settledIds = new Set(
-          (existingRows || [])
-            .filter((r: any) => r.status && r.status !== 'PENDING')
-            .map((r: any) => String(r.id))
-        );
-        const toWrite = cleanSlips.filter((s) => !(s.status === 'PENDING' && settledIds.has(s.id)));
-        if (toWrite.length > 0) {
-          const { error: upErr } = await client
-            .from('gmetrics_parlay_history')
-            .upsert(toWrite.map(mapSlipToParlayRow), { onConflict: 'id' });
-          if (upErr) {
-            if (isMissingTableError(upErr)) throw new Error('MISSING_TABLE');
-            console.warn('[ParlayHistory] upsert error:', upErr.message);
-            return false;
-          }
-        }
-      }
-      return true;
-    } catch (err: any) {
-      if (err?.message !== 'MISSING_TABLE') {
-        console.warn('[ParlayHistory] upsert exception:', err);
-      }
-    }
-  }
-
-  // KV fallback (protegido contra purga de 3 días)
-  const kv = await getSupabaseKvCache<{ updatedAt?: number; slips?: SmartParlaySlip[] }>(PARLAY_KV_FALLBACK_KEY);
-  let pool = (kv?.data?.slips || []).filter(isNonSeedSlip);
-  if (replacePendingDate) {
-    pool = pool.filter((s) => !(s.date === replacePendingDate && s.status === 'PENDING'));
-  }
-  const map = new Map<string, SmartParlaySlip>();
-  pool.forEach((s) => map.set(s.id, s));
-  cleanSlips.forEach((s) => {
-    const prev = map.get(s.id);
-    if (prev && prev.status !== 'PENDING' && s.status === 'PENDING') return;
-    map.set(s.id, { ...s, weekKey: s.weekKey || getIsoWeekKey(s.date) });
-  });
-  const merged = Array.from(map.values())
-    .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0))
-    .slice(0, 200);
-  return setSupabaseKvCache(PARLAY_KV_FALLBACK_KEY, { updatedAt: Date.now(), slips: merged });
-}
-
-export async function loadSinglesHistory(
-  maxDays = 35
-): Promise<{ singles: GMetricsSingleBetSuggestion[]; storageMode: 'table' | 'kv_fallback' }> {
-  const client = getSupabaseClient();
-  const cutoff = getCutoffDateStr(maxDays);
-
-  if (client) {
-    try {
-      const { data, error } = await client
-        .from('gmetrics_singles_history')
-        .select('*')
-        .gte('bet_date', cutoff)
-        .order('bet_date', { ascending: false })
-        .order('created_at', { ascending: false })
-        .limit(800);
-
-      if (!error && Array.isArray(data)) {
-        return { singles: data.map(mapSingleRowToItem), storageMode: 'table' };
-      }
-      if (error && !isMissingTableError(error)) {
-        console.warn('[SinglesHistory] query error:', error.message);
-      }
-    } catch (err) {
-      console.warn('[SinglesHistory] load exception:', err);
-    }
-  }
-
-  const kv = await getSupabaseKvCache<{ singles?: GMetricsSingleBetSuggestion[] }>(SINGLES_KV_FALLBACK_KEY);
-  const singles = (kv?.data?.singles || [])
-    .filter((s) => s && s.matchDate >= cutoff)
-    .map((s) => ({ ...s, weekKey: s.weekKey || getIsoWeekKey(s.matchDate) }));
-  return { singles, storageMode: 'kv_fallback' };
-}
-
-export async function sealSinglesHistory(singles: GMetricsSingleBetSuggestion[]): Promise<number> {
-  if (!singles || singles.length === 0) return 0;
-  const now = Date.now();
-  const normalized = singles.map((s) => {
-    const id = buildCanonicalSingleId(s);
-    const betDate = String(s.matchDate || '').slice(0, 10) || new Date(now - 5 * 3600_000).toISOString().slice(0, 10);
-    return {
-      ...s,
-      id,
-      matchDate: betDate,
-      weekKey: s.weekKey || getIsoWeekKey(betDate),
-      status: 'PENDING' as const,
-      createdAt: s.createdAt || now
-    };
-  });
-
-  const client = getSupabaseClient();
-  if (client) {
-    try {
-      const rows = normalized.map((s) => ({
-        id: s.id,
-        bet_date: s.matchDate,
-        week_key: s.weekKey,
-        fixture_id: String(s.fixtureId),
-        espn_event_id: s.espnEventId ? String(s.espnEventId) : null,
-        sport: s.sport || 'SOCCER',
-        league: s.leagueName || '',
-        match_title: s.matchTitle,
-        home_team: s.homeTeamName || '',
-        away_team: s.awayTeamName || '',
-        bet_type: s.betType,
-        market_key: s.marketKey,
-        selection_label: s.selectionLabel,
-        category_label: s.categoryLabel || '',
-        probability: Number(s.probability),
-        fair_odd: Number(s.fairMinOdd),
-        estimated_odd: Number(s.estimatedBookieOdd),
-        value_edge_pct: Number(s.valueEdgePct),
-        status: 'PENDING',
-        actual_result: null,
-        created_at: s.createdAt,
-        settled_at: null
-      }));
-      const { error } = await client
-        .from('gmetrics_singles_history')
-        .upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
-      if (!error) return rows.length;
-      if (!isMissingTableError(error)) {
-        console.warn('[SinglesHistory] seal error:', error.message);
-        return 0;
-      }
-    } catch (err) {
-      console.warn('[SinglesHistory] seal exception:', err);
-    }
-  }
-
-  // KV fallback insert-only
-  const kv = await getSupabaseKvCache<{ updatedAt?: number; singles?: GMetricsSingleBetSuggestion[] }>(SINGLES_KV_FALLBACK_KEY);
-  const existing = kv?.data?.singles || [];
-  const map = new Map<string, GMetricsSingleBetSuggestion>();
-  existing.forEach((item) => map.set(item.id, item));
-  let added = 0;
-  normalized.forEach((item) => {
-    if (!map.has(item.id)) {
-      map.set(item.id, item);
-      added++;
-    }
-  });
-  if (added > 0) {
-    const merged = Array.from(map.values())
-      .sort((a, b) => b.matchDate.localeCompare(a.matchDate) || (b.createdAt || 0) - (a.createdAt || 0))
-      .slice(0, 800);
-    await setSupabaseKvCache(SINGLES_KV_FALLBACK_KEY, { updatedAt: now, singles: merged });
-  }
-  return added;
-}
-
-export async function updateSinglesSettlement(
-  updates: Array<{ id: string; status: 'WON' | 'LOST' | 'VOID'; actualResult: string; settledAt: number }>
-): Promise<number> {
-  if (!updates || updates.length === 0) return 0;
-  const client = getSupabaseClient();
-  let updatedCount = 0;
-
-  if (client) {
-    try {
-      let useFallback = false;
-      for (const u of updates) {
-        const { error } = await client
-          .from('gmetrics_singles_history')
-          .update({
-            status: u.status,
-            actual_result: u.actualResult,
-            settled_at: u.settledAt
-          })
-          .eq('id', u.id)
-          .eq('status', 'PENDING');
-        if (error) {
-          if (isMissingTableError(error)) {
-            useFallback = true;
-            break;
-          }
-        } else {
-          updatedCount++;
-        }
-      }
-      if (!useFallback) return updatedCount;
-    } catch {
-      // fall through to KV
-    }
-  }
-
-  const kv = await getSupabaseKvCache<{ updatedAt?: number; singles?: GMetricsSingleBetSuggestion[] }>(SINGLES_KV_FALLBACK_KEY);
-  const pool = kv?.data?.singles || [];
-  if (pool.length === 0) return 0;
-  const updMap = new Map(updates.map((u) => [u.id, u]));
-  const next = pool.map((s) => {
-    const u = updMap.get(s.id);
-    if (u && (!s.status || s.status === 'PENDING')) {
-      updatedCount++;
-      return { ...s, status: u.status, actualResult: u.actualResult, settledAt: u.settledAt };
-    }
-    return s;
-  });
-  if (updatedCount > 0) {
-    await setSupabaseKvCache(SINGLES_KV_FALLBACK_KEY, { updatedAt: Date.now(), singles: next });
-  }
-  return updatedCount;
-}
-
-export async function purgeOldParlaysAndSingles(
-  maxDays = 35
-): Promise<{ purgedParlays: number; purgedSingles: number }> {
-  const client = getSupabaseClient();
-  const cutoff = getCutoffDateStr(maxDays);
-  let purgedParlays = 0;
-  let purgedSingles = 0;
-
-  if (client) {
-    try {
-      const pQuery = client.from('gmetrics_parlay_history').delete({ count: 'exact' });
-      const pRes = maxDays <= 0 ? await pQuery.gte('created_at', 0) : await pQuery.lt('bet_date', cutoff);
-      if (!pRes.error) purgedParlays = pRes.count || 0;
-    } catch {
-      // ignore
-    }
-
-    try {
-      const sQuery = client.from('gmetrics_singles_history').delete({ count: 'exact' });
-      const sRes = maxDays <= 0 ? await sQuery.gte('created_at', 0) : await sQuery.lt('bet_date', cutoff);
-      if (!sRes.error) purgedSingles = sRes.count || 0;
-    } catch {
-      // ignore
-    }
-  }
-
-  // Sincronizar también limpieza en KV fallback
-  try {
-    const kvP = await getSupabaseKvCache<{ slips?: SmartParlaySlip[] }>(PARLAY_KV_FALLBACK_KEY);
-    if (kvP?.data?.slips) {
-      const kept = maxDays <= 0 ? [] : kvP.data.slips.filter((s) => s.date >= cutoff);
-      if (kept.length !== kvP.data.slips.length) {
-        purgedParlays = Math.max(purgedParlays, kvP.data.slips.length - kept.length);
-        await setSupabaseKvCache(PARLAY_KV_FALLBACK_KEY, { updatedAt: Date.now(), slips: kept });
-      }
-    }
-  } catch {
-    // ignore
-  }
-
-  try {
-    const kvS = await getSupabaseKvCache<{ singles?: GMetricsSingleBetSuggestion[] }>(SINGLES_KV_FALLBACK_KEY);
-    if (kvS?.data?.singles) {
-      const kept = maxDays <= 0 ? [] : kvS.data.singles.filter((s) => s.matchDate >= cutoff);
-      if (kept.length !== kvS.data.singles.length) {
-        purgedSingles = Math.max(purgedSingles, kvS.data.singles.length - kept.length);
-        await setSupabaseKvCache(SINGLES_KV_FALLBACK_KEY, { updatedAt: Date.now(), singles: kept });
-      }
-    }
-  } catch {
-    // ignore
-  }
-
-  return { purgedParlays, purgedSingles };
-}
-
 // =========================================================================
 // MODEL PREDICTIONS (Backtesting: Brier Score & CLV · RLS service_role only)
 // =========================================================================

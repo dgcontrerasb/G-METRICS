@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  getNBALineupData,
   getSoccerLineupData,
   getSoccerMatchEvents,
   resolveTeamStarPlayerName
@@ -53,16 +52,5 @@ describe('nunca se inventan jugadores', () => {
 
   it('la estrella de un equipo desconocido queda vacía', () => {
     assert.equal(resolveTeamStarPlayerName('Equipo Desconocido Uno'), '');
-  });
-
-  it('un equipo de baloncesto fuera de la NBA no recibe suplentes prestados', () => {
-    const data = getNBALineupData({
-      id: 'b1',
-      status: 'IN_PLAY',
-      homeTeam: team('Universidad Uno'),
-      awayTeam: team('Universidad Dos')
-    } as any);
-    assert.equal(data.status, 'UNAVAILABLE');
-    assert.equal(data.homeStarters.length + data.homeBench.length + data.awayBench.length, 0);
   });
 });
