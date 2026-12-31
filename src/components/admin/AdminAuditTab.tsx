@@ -41,7 +41,7 @@ export const AdminAuditTab: React.FC = () => {
 
   return (
     <div className="gx-hits">
-      <p className="intro">Últimos 5 días, solo con pronósticos guardados antes de cada partido. Aquí entran también los de prueba; en Cumplidos las demás personas ven solo el principal.</p>
+      <p className="intro">Últimos 5 días, contando hoy, solo con pronósticos guardados antes de cada partido. Aquí entran también los de prueba; en Cumplidos las demás personas ven solo el principal.</p>
       <div className="gx-chips" role="group" aria-label="Partidos">
         {SEGMENTS.map(([id, label]) => <button type="button" key={id} aria-pressed={segment === id} onClick={() => { setSegment(id); setShown(PAGE); }}>{label}</button>)}
       </div>

@@ -3294,10 +3294,16 @@ app.get('/api/cron/settle-model-predictions', async (req, res) => {
   }
 });
 
+/** De los demás torneos solo viajan los que tienen pronóstico guardado: son muchos partidos y el resto no se cuenta. */
+async function auditBasketball(events: any[]): Promise<any[]> {
+  const list = await attachForecasts(events, basketballEntry);
+  return list.filter((ev) => ev.forecast || ev._sportstatsLeague?.name === 'NBA');
+}
+
 app.get('/api/audit-finished', dataRateLimitMiddleware, async (_req, res) => {
   res.setHeader('Cache-Control', 'public, s-maxage=1800, stale-while-revalidate=3600');
   const yesterdayStr = getColombiaDateStr(-1);
-  const auditCacheKey = `audit_finished_dia_vencido_v8_${yesterdayStr}`;
+  const auditCacheKey = `audit_finished_dia_vencido_v9_${yesterdayStr}`;
   const cachedAudit = getCacheItem<{ fixtures: any[]; nbaEvents: any[] }>(auditCacheKey);
 
   // Caché de 30 minutos para partidos de días vencidos (son resultados finales inmutables)
@@ -3313,7 +3319,7 @@ app.get('/api/audit-finished', dataRateLimitMiddleware, async (_req, res) => {
       success: true,
       source: 'audit_cache_dia_vencido',
       fixtures: await attachForecasts(cachedAudit.data.fixtures, soccerEntry),
-      nbaEvents: await attachForecasts(cachedAudit.data.nbaEvents || [], basketballEntry)
+      nbaEvents: await auditBasketball(cachedAudit.data.nbaEvents || [])
     });
   }
 
@@ -3441,38 +3447,19 @@ app.get('/api/audit-finished', dataRateLimitMiddleware, async (_req, res) => {
         }
         };
 
-        // B. Baloncesto NBA (Scoreboard finalizado oficial de ESPN a $0 costo)
+        // B. Baloncesto: los mismos torneos a los que se les guarda pronóstico, no solo la NBA
         const fetchNBADay = async () => {
-        try {
-          const nbaSnapMap = await loadNBAPreMatchSnapshotsForDate(espnDate);
-          const nbaRes = await fetch(
-            `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${espnDate}`,
-            {
-              headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) BasketStats/2.0'
-              }
+          try {
+            const events = await loadBasketballDay(dStr)
+              .then((day) => day.events)
+              .catch(() => getCacheItem<any[]>(`nba_sb_v3_${espnDate}`)?.data || []);
+            for (const bev of events) {
+              if (wasNotPlayed(bev) || (bev?.status?.type?.state !== 'post' && bev?.status?.type?.completed !== true)) continue;
+              nbaFinishedEvents.push({ ...bev, _auditDateStr: dStr });
             }
-          );
-          if (nbaRes.ok) {
-            const nbaData = await nbaRes.json();
-            const bEvents = Array.isArray(nbaData?.events) ? nbaData.events : [];
-            for (const bev of bEvents) {
-              const bState = String(bev?.status?.type?.state || '').toLowerCase();
-              const bDesc = String(bev?.status?.type?.description || '').toLowerCase();
-              if (bState === 'post' || bev?.status?.type?.completed === true || bDesc.includes('final')) {
-                bev._sportstatsLeague = { name: 'NBA', country: 'Estados Unidos' };
-                bev._auditDateStr = dStr;
-                const snap = nbaSnapMap[String(bev?.id || '')];
-                if (snap) {
-                  bev._preMatchSnapshot = snap;
-                }
-                nbaFinishedEvents.push(bev);
-              }
-            }
+          } catch {
+            // ignore NBA date error
           }
-        } catch {
-          // ignore NBA date error
-        }
         };
 
         await Promise.all([fetchSoccerDay(), fetchNBADay()]);
@@ -3523,7 +3510,7 @@ app.get('/api/audit-finished', dataRateLimitMiddleware, async (_req, res) => {
       success: true,
       source: 'espn_prime_and_secondary_finished_dia_vencido',
       fixtures: await attachForecasts(auditPayload.fixtures, soccerEntry),
-      nbaEvents: await attachForecasts(auditPayload.nbaEvents, basketballEntry)
+      nbaEvents: await auditBasketball(auditPayload.nbaEvents)
     });
   } catch (err: unknown) {
     return res.json({

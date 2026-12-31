@@ -11136,10 +11136,14 @@ app.get("/api/cron/settle-model-predictions", async (req, res) => {
     return res.status(500).json({ success: false, error: "Error al liquidar predicciones del modelo" });
   }
 });
+async function auditBasketball(events) {
+  const list4 = await attachForecasts(events, basketballEntry);
+  return list4.filter((ev) => ev.forecast || ev._sportstatsLeague?.name === "NBA");
+}
 app.get("/api/audit-finished", dataRateLimitMiddleware, async (_req, res) => {
   res.setHeader("Cache-Control", "public, s-maxage=1800, stale-while-revalidate=3600");
   const yesterdayStr = getColombiaDateStr(-1);
-  const auditCacheKey = `audit_finished_dia_vencido_v8_${yesterdayStr}`;
+  const auditCacheKey = `audit_finished_dia_vencido_v9_${yesterdayStr}`;
   const cachedAudit = getCacheItem(auditCacheKey);
   if (cachedAudit && cachedAudit.data && Array.isArray(cachedAudit.data.fixtures) && cachedAudit.data.fixtures.length > 0 && Date.now() - cachedAudit.timestamp < 30 * 60 * 1e3) {
     settlePickLedgerWithFinished(cachedAudit.data.fixtures, cachedAudit.data.nbaEvents || []).catch(() => {
@@ -11148,7 +11152,7 @@ app.get("/api/audit-finished", dataRateLimitMiddleware, async (_req, res) => {
       success: true,
       source: "audit_cache_dia_vencido",
       fixtures: await attachForecasts(cachedAudit.data.fixtures, soccerEntry),
-      nbaEvents: await attachForecasts(cachedAudit.data.nbaEvents || [], basketballEntry)
+      nbaEvents: await auditBasketball(cachedAudit.data.nbaEvents || [])
     });
   }
   try {
@@ -11261,31 +11265,10 @@ app.get("/api/audit-finished", dataRateLimitMiddleware, async (_req, res) => {
         };
         const fetchNBADay = async () => {
           try {
-            const nbaSnapMap = await loadNBAPreMatchSnapshotsForDate(espnDate);
-            const nbaRes = await fetch(
-              `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${espnDate}`,
-              {
-                headers: {
-                  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) BasketStats/2.0"
-                }
-              }
-            );
-            if (nbaRes.ok) {
-              const nbaData = await nbaRes.json();
-              const bEvents = Array.isArray(nbaData?.events) ? nbaData.events : [];
-              for (const bev of bEvents) {
-                const bState = String(bev?.status?.type?.state || "").toLowerCase();
-                const bDesc = String(bev?.status?.type?.description || "").toLowerCase();
-                if (bState === "post" || bev?.status?.type?.completed === true || bDesc.includes("final")) {
-                  bev._sportstatsLeague = { name: "NBA", country: "Estados Unidos" };
-                  bev._auditDateStr = dStr;
-                  const snap = nbaSnapMap[String(bev?.id || "")];
-                  if (snap) {
-                    bev._preMatchSnapshot = snap;
-                  }
-                  nbaFinishedEvents.push(bev);
-                }
-              }
+            const events = await loadBasketballDay(dStr).then((day) => day.events).catch(() => getCacheItem(`nba_sb_v3_${espnDate}`)?.data || []);
+            for (const bev of events) {
+              if (wasNotPlayed(bev) || bev?.status?.type?.state !== "post" && bev?.status?.type?.completed !== true) continue;
+              nbaFinishedEvents.push({ ...bev, _auditDateStr: dStr });
             }
           } catch {
           }
@@ -11333,7 +11316,7 @@ app.get("/api/audit-finished", dataRateLimitMiddleware, async (_req, res) => {
       success: true,
       source: "espn_prime_and_secondary_finished_dia_vencido",
       fixtures: await attachForecasts(auditPayload.fixtures, soccerEntry),
-      nbaEvents: await attachForecasts(auditPayload.nbaEvents, basketballEntry)
+      nbaEvents: await auditBasketball(auditPayload.nbaEvents)
     });
   } catch (err) {
     return res.json({

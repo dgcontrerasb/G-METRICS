@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mapApiSportsFixture } from '../src/services/apiService';
 import { basketballForecast, buildBasketballPicks } from '../src/services/basketballTopics';
 import { basketballEntry, createForecastStore, soccerEntry, type ForecastRows, type SavedForecast } from '../src/services/forecastStore';
-import { soccerResults } from '../src/services/historicalAuditService';
+import { mergeDays, soccerResults } from '../src/services/historicalAuditService';
 import { calculateMatchAnalysis } from '../src/services/mathEngine';
 import { calculateNBAAnalysis } from '../src/services/nbaEngine';
 import { buildMatchPicks, soccerForecast, type SoccerForecast } from '../src/services/soccerTopics';
@@ -104,4 +104,10 @@ test('en baloncesto, sin puntos por cuarto oficiales no se marca el cuarto', () 
 
 test('un partido de baloncesto en juego no se guarda', () => {
   assert.equal(basketballEntry({ id: '9', date: new Date(Date.now() + HOUR).toISOString(), status: { type: { state: 'in' } } }).kickoff, 0);
+});
+
+test('los últimos días incluyen hoy, sin repetir partidos ni pasarse de la fecha', () => {
+  const past = [{ id: 'a', date: '2026-12-25' }, { id: 'b', date: '2026-12-29' }];
+  const today = [{ id: 'b', date: '2026-12-29' }, { id: 'c', date: '2026-12-30' }];
+  assert.deepEqual(mergeDays(past, today, '2026-12-26').map((x) => x.id), ['b', 'c']);
 });

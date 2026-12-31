@@ -62,7 +62,7 @@ export const ResultsWindow: React.FC<{
   const { won, total } = tally(ofSport.map((p) => p.hit));
 
   return (
-    <Window title="Resultados de los últimos 5 días" note="Cuenta solo el pronóstico principal, guardado antes de cada partido." onClose={onClose} className="gx-results">
+    <Window title="Resultados de los últimos 5 días" note="Desde hoy hacia atrás. Cuenta solo el pronóstico principal, guardado antes de cada partido." onClose={onClose} className="gx-results">
       {!all ? (
         <p className="gx-blank">Revisando los partidos de estos días… Si tarda mucho, revisa tu conexión y vuelve a abrir esta ventana.</p>
       ) : !all.length ? (

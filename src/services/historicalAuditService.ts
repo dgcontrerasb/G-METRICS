@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { MatchFixture, NBAMatchFixture } from '../types';
-import { fetchCompletedAuditBundle } from './apiService';
+import { fetchCompletedAuditBundle, fetchFinishedToday, getColombiaDateString } from './apiService';
 import { BASKETBALL_TOPICS, buildBasketballPicks, gameTeamName, isFinishedGame, topicPick } from './basketballTopics';
 import { isColombianBookmakerPrimeLeague } from './leagueCategorizer';
 import { calculateMatchAnalysis } from './mathEngine';
-import { convertESPNEventToNBAMatch } from './nbaApiService';
+import { convertESPNEventToNBAMatch, fetchNBAFixtures } from './nbaApiService';
 import { calculateNBAAnalysis } from './nbaEngine';
 import { buildMatchPicks, isFinishedMatch, teamName, type TopicPick } from './soccerTopics';
 
-/** Resultado de los pronósticos guardados antes de cada partido, en los últimos días. */
+/** Resultado de los pronósticos guardados antes de cada partido, en los últimos 5 días, contando hoy. */
 
 export interface AuditPickItem {
   id: string;
@@ -32,7 +32,8 @@ export interface AuditPickItem {
 
 type AuditMatch = { type: 'SOCCER'; fixture: MatchFixture } | { type: 'NBA'; fixture: NBAMatchFixture };
 
-const KEEP_MS = 20 * 60 * 1000;
+/** Poco tiempo: los partidos de hoy van terminando. */
+const KEEP_MS = 3 * 60 * 1000;
 let saved: { at: number; picks: AuditPickItem[] } | null = null;
 let loading: Promise<AuditPickItem[]> | null = null;
 const matches = new Map<string, AuditMatch>();
@@ -68,12 +69,23 @@ export function basketballResults(f: NBAMatchFixture): AuditPickItem[] {
   }, { ...data.win, topic: 'Ganador' }, trials);
 }
 
+/** Junta los días anteriores con hoy, sin repetir partidos y solo desde la fecha indicada. */
+export function mergeDays<T extends { id: string; date: string }>(past: T[], today: T[], since: string): T[] {
+  return [...new Map([...past, ...today].map((f) => [f.id, f])).values()].filter((f) => f.date >= since);
+}
+
 async function load(): Promise<AuditPickItem[]> {
-  const { soccerFixtures, nbaEvents } = await fetchCompletedAuditBundle();
-  const soccer = soccerFixtures.filter((f) => f.forecast);
-  const games = nbaEvents
+  const [{ soccerFixtures, nbaEvents }, soccerToday, gamesToday] = await Promise.all([
+    fetchCompletedAuditBundle(),
+    fetchFinishedToday(),
+    fetchNBAFixtures(getColombiaDateString(0)).then((r) => r.fixtures, () => [])
+  ]);
+  const since = getColombiaDateString(-4);
+  const soccer = mergeDays(soccerFixtures, soccerToday, since).filter((f) => f.forecast);
+  const pastGames = nbaEvents
     .map((ev) => convertESPNEventToNBAMatch(ev, ev._auditDateStr || String(ev.date).slice(0, 10)))
-    .filter((f): f is NBAMatchFixture => Boolean(f?.forecast));
+    .filter((f): f is NBAMatchFixture => Boolean(f));
+  const games = mergeDays(pastGames, gamesToday, since).filter((f) => f.forecast && isFinishedGame(f));
   soccer.forEach((fixture) => matches.set(`S:${fixture.id}`, { type: 'SOCCER', fixture }));
   games.forEach((fixture) => matches.set(`B:${fixture.id}`, { type: 'NBA', fixture }));
   const picks = [...soccer.flatMap(soccerResults), ...games.flatMap(basketballResults)];
