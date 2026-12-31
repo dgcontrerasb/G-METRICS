@@ -6,7 +6,7 @@ import { basketballEntry, createForecastStore, soccerEntry, type ForecastRows, t
 import { mergeDays, soccerResults } from '../src/services/historicalAuditService';
 import { calculateMatchAnalysis } from '../src/services/mathEngine';
 import { calculateNBAAnalysis } from '../src/services/nbaEngine';
-import { buildMatchPicks, soccerForecast, type SoccerForecast } from '../src/services/soccerTopics';
+import { buildMatchPicks, EASY_KIND, optionKind, soccerForecast, type SoccerForecast } from '../src/services/soccerTopics';
 import type { NBAMatchFixture } from '../src/types';
 
 const HOUR = 3_600_000;
@@ -110,4 +110,9 @@ test('los últimos días incluyen hoy, sin repetir partidos ni pasarse de la fec
   const past = [{ id: 'a', date: '2026-12-25' }, { id: 'b', date: '2026-12-29' }];
   const today = [{ id: 'b', date: '2026-12-29' }, { id: 'c', date: '2026-12-30' }];
   assert.deepEqual(mergeDays(past, today, '2026-12-26').map((x) => x.id), ['b', 'c']);
+});
+
+test('el gol en el segundo tiempo va aparte de los demás pronósticos de goles', () => {
+  assert.equal(optionKind(['half_2h_goal', null, 82]), EASY_KIND);
+  assert.equal(optionKind(['goals_over', 1.5, 70]), 'Goles');
 });

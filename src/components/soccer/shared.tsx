@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { getColombiaDateString } from '../../services/apiService';
-import { teamColor } from '../../services/soccerTopics';
+import { EASY_KIND, teamColor } from '../../services/soccerTopics';
 import type { MatchFixture } from '../../types';
 import { countryFlagUrl } from './leagueLook';
 
@@ -118,6 +118,19 @@ export const HitBar: React.FC<{ name: string; hits: Hits }> = ({ name, hits }) =
       <p><span>{name}</span><span>{won} de {total}</span></p>
       <div className="gx-bar"><i style={{ width: `${(won / total) * 100}%` }} /><i className="end" style={{ flex: 1 }} /></div>
     </div>
+  );
+};
+
+/** Dice cuántos aciertos vienen del pronóstico más fácil y cómo queda la cuenta sin él. */
+export const EasyNote: React.FC<{ picks: { kind: string; hit: boolean | null }[] }> = ({ picks }) => {
+  const easy = tally(picks.filter((p) => p.kind === EASY_KIND).map((p) => p.hit));
+  const rest = tally(picks.filter((p) => p.kind !== EASY_KIND).map((p) => p.hit));
+  if (!easy.total) return null;
+  return (
+    <p className="gx-easy">
+      <b>{easy.won} de {easy.total}</b> son de «{EASY_KIND}». Pasa en la mayoría de los partidos, así que es más fácil de acertar que quién gana.
+      {rest.total > 0 && <> Sin contarlo: <b>{rest.won} de {rest.total}</b>.</>}
+    </p>
   );
 };
 

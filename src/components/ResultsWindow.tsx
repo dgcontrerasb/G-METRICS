@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useSavedResults, type AuditPickItem } from '../services/historicalAuditService';
-import { Crest, HitBar, Mark, matchCount, NO_HITS, pct, tally } from './soccer/shared';
+import { Crest, EasyNote, HitBar, Mark, matchCount, NO_HITS, pct, tally } from './soccer/shared';
 import { Window } from './Window';
 
 type Sport = 'ALL' | 'SOCCER' | 'NBA';
@@ -78,6 +78,7 @@ export const ResultsWindow: React.FC<{
             <div className="sum">
               <p><b className="gx-d">{won} de {total}</b> aciertos, el {pct((won / total) * 100)}</p>
               <div className="gx-bar"><i style={{ width: `${(won / total) * 100}%` }} /><i className="end" style={{ flex: 1 }} /></div>
+              <EasyNote picks={ofSport.map((p) => ({ kind: p.market, hit: p.hit }))} />
               <button type="button" className="gx-link" aria-expanded={byType} onClick={() => setByType(!byType)}>{byType ? 'Ocultar los tipos de pronóstico' : 'Ver por tipo de pronóstico'}</button>
               {byType && types.map(([name, hits]) => <HitBar key={name} name={name} hits={hits} />)}
             </div>

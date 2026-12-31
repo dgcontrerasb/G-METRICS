@@ -184,6 +184,9 @@ function optionText([key, line]: SavedOption, f: MatchFixture): { label: string;
   return { label: `${short} ${UNITS[unit]}`, short };
 }
 
+/** Se cumple en la mayoría de los partidos: se muestra aparte para no inflar los aciertos de goles. */
+export const EASY_KIND = 'Gol en el segundo tiempo';
+
 /** De qué trata un pronóstico, para agrupar los aciertos. */
 export const optionKind = ([key]: SavedOption): string =>
   key.startsWith('dc_') ? 'Doble oportunidad'
@@ -191,7 +194,8 @@ export const optionKind = ([key]: SavedOption): string =>
     : key.startsWith('corners') ? 'Córners'
     : key.startsWith('cards') ? 'Tarjetas'
     : key === 'home_shots_over' ? 'Remates al arco'
-    : key.startsWith('goals') || key === 'half_2h_goal' ? 'Goles' : 'Ganador';
+    : key === 'half_2h_goal' ? EASY_KIND
+    : key.startsWith('goals') ? 'Goles' : 'Ganador';
 
 /** true o false según el resultado real; null mientras no se pueda comprobar. */
 function settleOption([key, line]: SavedOption, f: MatchFixture, final: LedgerFinalData | null): boolean | null {

@@ -126,6 +126,8 @@
 .gx-check { display: grid; place-items: center; width: 26px; height: 26px; margin: auto; border: 2px solid var(--gx-gold); border-radius: 6px; }
 .gx-check.on { background: var(--gx-metal); border-color: var(--gx-fill); }
 .gx-check svg { width: 15px; fill: none; stroke: #221803; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+.gx-easy { margin: 10px 0; padding: 0 2px; color: var(--gx-mut); font-size: 14px; }
+.gx .gx-easy b, .gx-results .sum .gx-easy b { font-size: inherit; color: var(--gx-ink); }
 .gx-note { padding: 6px 4px 24px; color: var(--gx-mut); font-size: 13px; }
 .gx-blank { padding: 42px 16px; text-align: center; }
 .gx-blank p { color: var(--gx-mut); margin: 6px 0 14px; }

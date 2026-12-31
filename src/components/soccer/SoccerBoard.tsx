@@ -7,7 +7,7 @@ import {
   type TopicKey, type TopicPick
 } from '../../services/soccerTopics';
 import { groupByLeague } from './leagueLook';
-import { Crest, DayHits, DayPicker, ExportBar, FeaturedCard, HitBar, LeagueSection, Mark, matchCount, NO_HITS, pct, tally } from './shared';
+import { Crest, DayHits, DayPicker, EasyNote, ExportBar, FeaturedCard, HitBar, LeagueSection, Mark, matchCount, NO_HITS, pct, tally } from './shared';
 
 export type SoccerView = 'games' | 'hits' | 'favorites';
 export type MainTab = 'TOP_PICKS' | 'ALL_LEAGUES' | 'LIVE';
@@ -95,7 +95,7 @@ const MatchRow: React.FC<{
 const COUNT_NOTE = 'Los aciertos se cuentan solo con el pronóstico recomendado que guardamos antes de cada partido. Los cancelados o aplazados no cuentan.';
 
 const HitsView: React.FC<{ onOpenAudit: () => void }> = ({ onOpenAudit }) => {
-  const [list, setList] = useState<{ f: MatchFixture; hits: Record<TopicKey, boolean | null> }[] | null>(null);
+  const [list, setList] = useState<{ f: MatchFixture; kind: string; hits: Record<TopicKey, boolean | null> }[] | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -107,9 +107,10 @@ const HitsView: React.FC<{ onOpenAudit: () => void }> = ({ onOpenAudit }) => {
       const seen = new Set<string>();
       setList(
         days.flat().filter((f) => f.forecast && isFinishedMatch(f) && !seen.has(f.id) && seen.add(f.id)).map((f) => {
-          const { picks } = buildMatchPicks(f, calculateMatchAnalysis(f))!;
+          const { picks, recKind } = buildMatchPicks(f, calculateMatchAnalysis(f))!;
           return {
             f,
+            kind: recKind,
             hits: Object.fromEntries(TOPICS.map((t) => [t.key, picks[t.key].hit])) as Record<TopicKey, boolean | null>
           };
         })
@@ -129,6 +130,7 @@ const HitsView: React.FC<{ onOpenAudit: () => void }> = ({ onOpenAudit }) => {
             <span className="gx-d">{rec.won} de {rec.total}</span>
             <span>aciertos entre ayer y hoy</span>
           </div>
+          <EasyNote picks={list.map((x) => ({ kind: x.kind, hit: x.hits.rec }))} />
           <div className="gx-box" style={{ margin: '14px 0' }}>
             <h3>Recomendados por torneo</h3>
             {groupByLeague(list.map((x) => x.f)).map((b) => (
