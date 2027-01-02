@@ -1,6 +1,7 @@
-import type { BestMarketPick, MatchAnalysis, MatchFixture } from '../types';
+import type { MatchAnalysis, MatchFixture } from '../types';
 import { formatCompactTeamName } from './leagueCategorizer';
 import { settleLedgerPick, type LedgerFinalData } from './pickLedger';
+import { recommend, soccerChances, type ForecastSource } from './soccerModel';
 
 /** Los pronósticos de un partido, agrupados por tema y en palabras sencillas, con su resultado real. */
 
@@ -35,12 +36,19 @@ export interface Topic {
 }
 
 export interface MatchPicks {
-  picks: Record<TopicKey, TopicPick>;
+  /** `rec` es null cuando ningún pronóstico del partido es claro. */
+  picks: Record<Exclude<TopicKey, 'rec'>, TopicPick> & { rec: TopicPick | null };
   topics: Record<Exclude<TopicKey, 'rec'>, Topic>;
   list: (TopicPick & { topic: string })[];
   /** De qué trata el recomendado: «Goles», «Ganador»… */
   recKind: string;
   expectedGoals: number;
+  /** Con qué frecuencia se da el recomendado en la liga, de 0 a 100. Solo en el cálculo nuevo. */
+  normal?: number;
+  /** De dónde salen los números; undefined en los guardados con el cálculo anterior. */
+  source?: ForecastSource;
+  /** Marcador más probable y su probabilidad. */
+  score?: [home: number, away: number, prob: number];
   /** Cuándo se guardó; undefined si todavía puede cambiar. */
   savedAt?: number;
 }
@@ -77,13 +85,20 @@ interface SavedTopic {
   expected?: number;
   /** Probabilidad de 0, 1, 2… goles. */
   bars?: number[];
+  /** true: no hay datos de estos equipos y es solo el promedio. */
+  average?: boolean;
 }
 
 /** Los pronósticos de un partido tal como quedaron antes de empezar. */
 export interface SoccerForecast {
   /** Cuándo se guardó. Sin guardar todavía: undefined. */
   at?: number;
-  rec: SavedOption;
+  /** 2: cálculo con datos reales de cada equipo, desde enero de 2027. Sin número: el anterior. */
+  v?: 2;
+  source?: ForecastSource;
+  normal?: number;
+  score?: [home: number, away: number, prob: number];
+  rec: SavedOption | null;
   win: SavedTopic;
   goals: SavedTopic;
   corners: SavedTopic;
@@ -92,73 +107,39 @@ export interface SoccerForecast {
 }
 
 const option = (key: string, line: number | null, prob: number): SavedOption => [key, line, Math.round(prob * 10) / 10];
-const lineOf = (text: string): { over: boolean; line: number } => ({
-  over: !/menos|under/i.test(text),
-  line: parseFloat(text.match(/(\d+(?:\.\d+)?)/)?.[1] || '')
-});
-
-function recommendedOption(p: BestMarketPick, homeFav: boolean): SavedOption {
-  const { over, line } = lineOf(p.label);
-  const save = (key: string, value: number | null = null) => option(key, value, p.probability);
-  switch (p.id) {
-    case 'goals_over15': return save('goals_over', 1.5);
-    case 'goals_under35': return save('goals_under', 3.5);
-    case 'shots_on_target': return save('home_shots_over', 3.5);
-    case 'btts_pick': return save(/:\s*no/i.test(p.label) ? 'btts_no' : 'btts_yes');
-    case 'corners_best': return save(over ? 'corners_over' : 'corners_under', line);
-    case 'cards_best': return save(over ? 'cards_over' : 'cards_under', line);
-    case 'winner_1x2': return save(homeFav ? 'win_home' : 'win_away');
-    default: return save(p.id); // dc_1x, dc_x2 y half_2h_goal
-  }
-}
-
-function goalChances(matrix: number[][]): number[] | undefined {
-  const totals = Array(7).fill(0) as number[];
-  matrix.forEach((row, h) => row.forEach((p, a) => { totals[Math.min(6, h + a)] += p; }));
-  const all = totals.reduce((x, y) => x + y, 0);
-  return all > 0 ? totals.map((p) => Math.round((p / all) * 1000) / 10) : undefined;
-}
 
 /** Los pronósticos que salen del cálculo, en el formato en que se guardan. */
-export function soccerForecast(a: MatchAnalysis): SoccerForecast {
-  const { dixonColes: dc, goalsMarket: g, cornersMarket: c, refereeCards: r } = a;
-  const withRecommended = (options: SavedOption[], text: string, prob: number, unit: string): SavedTopic => {
-    const { over, line } = lineOf(text);
-    if (!Number.isFinite(line)) return { options, best: 0 };
-    const chosen = option(`${unit}_${over ? 'over' : 'under'}`, line, prob);
-    const found = options.findIndex(([key, value]) => key === chosen[0] && value === line);
-    if (found < 0) return { options: [...options.slice(0, 2), chosen], best: 2 };
-    options[found] = chosen;
-    return { options, best: found };
+export function soccerForecast(f: MatchFixture): SoccerForecast {
+  const c = soccerChances(f.basis, f.externalOdds);
+  const rec = recommend(c, f.basis);
+  const chanceOf = (key: string, line: number | null): number =>
+    key.endsWith('_under') ? 1 - c.chance[`${key.replace('under', 'over')}${line}`] : c.chance[`${key}${line ?? ''}`];
+  const normalOf = (key: string, line: number): number => {
+    const over = f.basis?.normal[`${key.replace('under', 'over')}${line}`] ?? 0.5;
+    return key.endsWith('_under') ? 1 - over : over;
   };
-  const win = [option('win_home', null, dc.pHomeWin), option('draw', null, dc.pDraw), option('win_away', null, dc.pAwayWin)];
-  const winBest = win.reduce((best, o, i) => (o[2] > win[best][2] ? i : best), 0);
-  const top = a.verdict?.topSafePick;
+  /** Destaca lo que más se sale de lo normal, siempre que sea más probable que no. */
+  const topic = (lines: [string, number][], more: Omit<SavedTopic, 'options' | 'best'>): SavedTopic => {
+    const gain = lines.map(([key, line]) => (chanceOf(key, line) >= 0.55 ? chanceOf(key, line) - normalOf(key, line) : -1));
+    return { options: lines.map(([key, line]) => option(key, line, chanceOf(key, line) * 100)), best: gain.indexOf(Math.max(...gain)), ...more };
+  };
+  const win = ['win_home', 'draw', 'win_away'].map((key) => option(key, null, c.chance[key] * 100));
+  const both = c.chance.btts_yes;
   return {
-    rec: top ? recommendedOption(top, dc.pHomeWin >= dc.pAwayWin) : win[winBest],
-    win: { options: win, best: winBest },
+    v: 2,
+    source: c.source,
+    score: [c.score[0], c.score[1], Math.round(c.score[2] * 1000) / 10],
+    ...(rec && { normal: Math.round(rec.normal * 100) }),
+    rec: rec && option(rec.key, rec.line, rec.prob * 100),
+    win: { options: win, best: win.reduce((best, o, i) => (o[2] > win[best][2] ? i : best), 0), average: c.source === 'none' && !f.externalOdds },
     goals: {
-      options: [option('goals_over', 1.5, g.over15), option('goals_over', 2.5, g.over25), option('goals_under', 3.5, g.under35)],
-      // Misma regla que ya usaba la app para su pronóstico de goles.
-      best: g.over15 >= 70 || g.under35 < 75 ? 0 : 2,
-      expected: Math.round(dc.totalXG * 10) / 10,
-      bars: goalChances(dc.scoreMatrix)
+      ...topic([['goals_over', 1.5], ['goals_over', 2.5], ['goals_under', 3.5]], { average: c.source === 'none' }),
+      expected: Math.round((c.goals[0] + c.goals[1]) * 10) / 10,
+      bars: c.totals.map((x) => Math.round(x * 1000) / 10)
     },
-    corners: {
-      ...withRecommended(
-        [option('corners_over', 7.5, c.over75), option('corners_over', 8.5, c.over85), option('corners_over', 9.5, c.over95)],
-        c.recommendedLine, c.recommendedProb, 'corners'
-      ),
-      expected: Math.round(c.expectedTotalCorners)
-    },
-    cards: {
-      ...withRecommended(
-        [option('cards_over', 3.5, r.over35CardsProb), option('cards_over', 4.5, r.over45CardsProb), option('cards_under', 5.5, r.under55CardsProb)],
-        r.recommendedCardPick, r.recommendedCardProb, 'cards'
-      ),
-      expected: Math.round(r.expectedYellowCards)
-    },
-    btts: g.bttsYes >= g.bttsNo ? option('btts_yes', null, g.bttsYes) : option('btts_no', null, g.bttsNo)
+    corners: topic([['corners_over', 7.5], ['corners_over', 9.5], ['corners_under', 10.5]], { expected: Math.round(c.corners.expected), average: !c.corners.own }),
+    cards: topic([['cards_over', 3.5], ['cards_over', 4.5], ['cards_under', 4.5]], { expected: Math.round(c.cards.expected), average: !c.cards.own }),
+    btts: both >= 0.5 ? option('btts_yes', null, both * 100) : option('btts_no', null, (1 - both) * 100)
   };
 }
 
@@ -227,18 +208,20 @@ const cache = new WeakMap<MatchAnalysis, { fixture: MatchFixture; value: MatchPi
 export function buildMatchPicks(f: MatchFixture, a: MatchAnalysis): MatchPicks | null {
   const known = cache.get(a);
   if (known?.fixture === f) return known.value;
-  const saved = f.forecast ?? (hasStarted(f) ? null : soccerForecast(a));
+  const saved = f.forecast ?? (hasStarted(f) ? null : soccerForecast(f));
   const value = saved && readForecast(f, saved);
   cache.set(a, { fixture: f, value });
   return value;
 }
+
+const AVERAGE_NOTE = 'No hay datos suficientes de estos equipos: es solo el promedio de otros partidos.';
 
 function readForecast(f: MatchFixture, saved: SoccerForecast): MatchPicks {
   const final = finalDataOf(f);
   const read = (o: SavedOption): TopicOption => ({ ...optionText(o, f), prob: o[2], hit: settleOption(o, f, final) });
   const topic = (question: string, t: SavedTopic, note: (best: TopicOption) => string): Topic => {
     const options = t.options.map(read);
-    return { question, options, best: t.best, note: note(options[t.best]) };
+    return { question, options, best: t.best, note: t.average ? AVERAGE_NOTE : note(options[t.best]) };
   };
   const [, goalsLine] = saved.goals.options[saved.goals.best];
   const goalsOver = saved.goals.options[saved.goals.best][0] === 'goals_over';
@@ -248,16 +231,16 @@ function readForecast(f: MatchFixture, saved: SoccerForecast): MatchPicks {
       ...topic('¿Cuántos goles habrá?', saved.goals, (o) => `Las barras doradas son los casos en que se cumple «${o.label}».`),
       bars: saved.goals.bars?.map((prob, i) => ({ label: i === 6 ? '6+' : String(i), prob, on: goalsOver ? i > goalsLine! : i < goalsLine! }))
     },
-    corners: topic('¿Cuántos córners habrá?', saved.corners, () => `Se esperan unos ${saved.corners.expected} entre los dos equipos.`),
-    cards: topic('¿Cuántas tarjetas habrá?', saved.cards, () => `Se esperan unas ${saved.cards.expected} entre los dos equipos.`)
+    corners: topic('¿Cuántos córners habrá?', saved.corners, () => `Se esperan unos ${saved.corners.expected} córners entre los dos equipos.`),
+    cards: topic('¿Cuántas tarjetas habrá?', saved.cards, () => `Se esperan unas ${saved.cards.expected} tarjetas entre los dos equipos.`)
   };
   const pick = ({ label, prob, hit }: TopicOption): TopicPick => ({ label, prob, hit });
   const best = (key: Exclude<TopicKey, 'rec'>) => pick(topics[key].options[topics[key].best]);
-  const picks = { rec: pick(read(saved.rec)), win: best('win'), goals: best('goals'), corners: best('corners'), cards: best('cards') };
+  const picks = { rec: saved.rec && pick(read(saved.rec)), win: best('win'), goals: best('goals'), corners: best('corners'), cards: best('cards') };
   // El recomendado va aparte: es el pronóstico principal y el único que cuenta en los aciertos.
-  const list = TOPICS.filter((t) => t.key !== 'rec').map((t) => ({ topic: t.name, ...picks[t.key] }));
+  const list = TOPICS.flatMap((t) => (t.key === 'rec' ? [] : [{ topic: t.name, ...picks[t.key] }]));
   list.push({ topic: 'Los dos equipos', ...pick(read(saved.btts)) });
-  return { picks, topics, list, recKind: optionKind(saved.rec), expectedGoals: saved.goals.expected!, savedAt: saved.at };
+  return { picks, topics, list, recKind: saved.rec ? optionKind(saved.rec) : '', expectedGoals: saved.goals.expected!, normal: saved.normal, source: saved.source, score: saved.score, savedAt: saved.at };
 }
 
 /** Color del equipo, o un neutro cuando es tan claro u oscuro que el escudo se perdería encima. */

@@ -53,7 +53,7 @@ test('un partido sin jugar no marca nada como cumplido', () => {
 });
 
 test('sin estadísticas publicadas, córners y tarjetas no cuentan', () => {
-  const forecast = soccerForecast(calculateMatchAnalysis(fixture({})));
+  const forecast = soccerForecast(fixture({}));
   const f = fixture({ status: 'FINISHED', currentScore: { home: 2, away: 1, minute: 90 }, forecast });
   assert.deepEqual(finalDataOf(f), { home: 2, away: 1, corners: null, cards: null });
   const { picks, topics } = buildMatchPicks(f, calculateMatchAnalysis(f))!;
@@ -103,6 +103,6 @@ test('un partido cancelado, aplazado o suspendido se marca y no cuenta en los ac
     }, '2026-12-27')!;
     assert.equal(f.status, status);
     assert.equal(offInfo(f)?.label, label);
-    assert.equal(buildMatchPicks(f, calculateMatchAnalysis(f))!.picks.rec.hit, null);
+    assert.equal(buildMatchPicks(f, calculateMatchAnalysis(f))!.picks.rec?.hit ?? null, null);
   }
 });

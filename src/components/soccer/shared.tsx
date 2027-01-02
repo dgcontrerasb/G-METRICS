@@ -121,6 +121,17 @@ export const HitBar: React.FC<{ name: string; hits: Hits }> = ({ name, hits }) =
   );
 };
 
+/** El cálculo anterior de fútbol se cuenta aparte en cuanto hay resultados del nuevo. */
+export const splitOld = <T extends { old?: boolean }>(list: T[]): { now: T[]; before: T[] } => {
+  const now = list.filter((p) => !p.old);
+  return now.length ? { now, before: list.filter((p) => p.old) } : { now: list, before: [] };
+};
+
+export const OldNote: React.FC<{ hits: Hits }> = ({ hits }) => {
+  const { won, total } = tally(hits);
+  return total ? <p className="gx-easy">En enero de 2027 cambiamos el cálculo de fútbol. El anterior va aparte: <b>{won} de {total}</b>.</p> : null;
+};
+
 /** Dice cuántos aciertos vienen del pronóstico más fácil y cómo queda la cuenta sin él. */
 export const EasyNote: React.FC<{ picks: { kind: string; hit: boolean | null }[] }> = ({ picks }) => {
   const easy = tally(picks.filter((p) => p.kind === EASY_KIND).map((p) => p.hit));

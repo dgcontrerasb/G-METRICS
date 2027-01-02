@@ -23,15 +23,15 @@ function soccerCells({ fixture, analysis }: ExportItem) {
   if (!data) return { chances: ['—', '—', '—'], favorite: '—', score: '—', goals: '—', btts: '—', over25: '—', pick: NOT_SAVED };
   const [home, draw, away] = data.topics.win.options.map((o) => o.prob);
   const both = data.list[data.list.length - 1];
-  const likely = hasStarted(fixture) ? undefined : analysis.dixonColes.mostLikelyScores[0];
+  const likely = hasStarted(fixture) ? undefined : data.score;
   return {
     chances: [home, draw, away].map((p) => `${p}%`),
     favorite: home >= away + 8 ? fixture.homeTeam.name : away >= home + 8 ? fixture.awayTeam.name : 'Parejo',
-    score: likely ? `${likely.score} (${likely.probability}%)` : '—',
+    score: likely ? `${likely[0]}-${likely[1]} (${likely[2]}%)` : '—',
     goals: data.expectedGoals.toFixed(1),
     btts: `${both.label === 'Ambos equipos marcan' ? 'Sí' : 'No'} (${both.prob}%)`,
     over25: `${data.topics.goals.options[1].prob}%`,
-    pick: data.picks.rec.label
+    pick: data.picks.rec?.label || 'Sin recomendado'
   };
 }
 

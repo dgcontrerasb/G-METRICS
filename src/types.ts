@@ -90,6 +90,8 @@ export interface MatchFixture {
   id: string;
   /** Pronósticos guardados antes del partido. Son los únicos que se muestran y cuentan cuando ya empezó. */
   forecast?: import('./services/soccerTopics').SoccerForecast;
+  /** Historial de los equipos y de la liga, calculado en el servidor. */
+  basis?: import('./services/soccerModel').SoccerBasis;
   espnEventId?: string;
   sourceProviders?: string[];
   footballDataCrossCheck?: {
@@ -141,6 +143,8 @@ export interface MatchFixture {
     drawOdds?: number;
     awayOdds?: number;
     overUnder?: number;
+    overOdds?: number;
+    underOdds?: number;
     provider?: string;
   };
 }

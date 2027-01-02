@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useSavedResults, type AuditPickItem } from '../services/historicalAuditService';
-import { Crest, EasyNote, HitBar, Mark, matchCount, NO_HITS, pct, tally } from './soccer/shared';
+import { Crest, EasyNote, HitBar, Mark, matchCount, NO_HITS, OldNote, pct, splitOld, tally } from './soccer/shared';
 import { Window } from './Window';
 
 type Sport = 'ALL' | 'SOCCER' | 'NBA';
@@ -54,12 +54,17 @@ export const ResultsWindow: React.FC<{
     const q = search.trim().toLowerCase();
     return q ? ofSport.filter((p) => `${p.home} ${p.away} ${p.league} ${p.pick}`.toLowerCase().includes(q)) : ofSport;
   }, [ofSport, search]);
+  const { now, before } = useMemo(() => {
+    const soccer = splitOld(ofSport.filter((p) => p.sport === 'SOCCER'));
+    return { now: [...soccer.now, ...ofSport.filter((p) => p.sport !== 'SOCCER')], before: soccer.before };
+  }, [ofSport]);
   const types = useMemo(() => {
     const map = new Map<string, boolean[]>();
-    ofSport.forEach((p) => map.set(p.market, [...(map.get(p.market) || []), p.hit]));
+    now.forEach((p) => map.set(p.market, [...(map.get(p.market) || []), p.hit]));
     return [...map].sort((x, y) => y[1].length - x[1].length);
-  }, [ofSport]);
-  const { won, total } = tally(ofSport.map((p) => p.hit));
+  }, [now]);
+  const { won, total } = tally(now.map((p) => p.hit));
+  const promised = now.reduce((s, p) => s + p.prob, 0) / (now.length || 1);
 
   return (
     <Window title="Resultados de los últimos 5 días" note="Desde hoy hacia atrás. Cuenta solo el pronóstico principal, guardado antes de cada partido." onClose={onClose} className="gx-results">
@@ -76,9 +81,10 @@ export const ResultsWindow: React.FC<{
           </div>
           {total > 0 && (
             <div className="sum">
-              <p><b className="gx-d">{won} de {total}</b> aciertos, el {pct((won / total) * 100)}</p>
+              <p><b className="gx-d">{won} de {total}</b> aciertos, el {pct((won / total) * 100)}. Esperábamos el {pct(promised)}</p>
               <div className="gx-bar"><i style={{ width: `${(won / total) * 100}%` }} /><i className="end" style={{ flex: 1 }} /></div>
-              <EasyNote picks={ofSport.map((p) => ({ kind: p.market, hit: p.hit }))} />
+              <OldNote hits={before.map((p) => p.hit)} />
+              <EasyNote picks={now.map((p) => ({ kind: p.market, hit: p.hit }))} />
               <button type="button" className="gx-link" aria-expanded={byType} onClick={() => setByType(!byType)}>{byType ? 'Ocultar los tipos de pronóstico' : 'Ver por tipo de pronóstico'}</button>
               {byType && types.map(([name, hits]) => <HitBar key={name} name={name} hits={hits} />)}
             </div>

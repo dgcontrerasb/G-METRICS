@@ -17,8 +17,13 @@ export function soccerReasons(f: MatchFixture, p: MatchPicks, h: MatchHistory | 
   const home = teamName(f, 'home');
   const away = teamName(f, 'away');
   const n = h?.headToHead.length || 0;
+  const { rec } = p.picks;
+  if (rec && p.normal !== undefined) {
+    out.push(`En esta liga pasa en unos ${p.normal} de cada 100 partidos; en este esperamos ${Math.round(rec.prob)}.`);
+    if (p.recKind === 'Córners' || p.recKind === 'Tarjetas') out.push(p.topics[p.recKind === 'Córners' ? 'corners' : 'cards'].note);
+  }
   if (h && n > 1) {
-    const aboutGoals = /goles|marca|gol /i.test(p.picks.rec.label);
+    const aboutGoals = /goles|marca|gol /i.test(p.picks.rec?.label || '');
     if (aboutGoals) {
       const goals = h.headToHead.reduce((s, m) => s + m.homeScore + m.awayScore, 0);
       out.push(`Hubo ${(goals / n).toFixed(1)} goles por partido en sus últimos ${n} enfrentamientos.`);
@@ -30,6 +35,7 @@ export function soccerReasons(f: MatchFixture, p: MatchPicks, h: MatchHistory | 
     out.push(`${home} ganó ${recentWins(h.homeRecent)} de sus últimos ${h.homeRecent.length} y ${away} ganó ${recentWins(h.awayRecent)} de ${h.awayRecent.length}.`);
   }
   out.push(`Se esperan ${p.expectedGoals.toFixed(1)} goles en el partido.`);
+  if (rec && p.source === 'history') out.push('No hay cuotas de este partido: se calculó con los resultados de los equipos y de su liga.');
   return out;
 }
 

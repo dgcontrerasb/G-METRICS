@@ -1,7 +1,5 @@
-import type { MatchAnalysis } from '../types';
 import { mapApiSportsFixture } from './apiService';
 import { basketballForecast, type BasketballForecast } from './basketballTopics';
-import { calculateMatchAnalysis } from './mathEngine';
 import { convertESPNEventToNBAMatch } from './nbaApiService';
 import { calculateNBAAnalysis } from './nbaEngine';
 import { soccerForecast, type SoccerForecast } from './soccerTopics';
@@ -35,7 +33,7 @@ export const soccerEntry = (raw: any): Entry => ({
   kickoff: String(raw?.fixture?.status?.short).toUpperCase() === 'NS' ? Number(raw.fixture.timestamp || 0) * 1000 : 0,
   forecast: () => {
     const f = mapApiSportsFixture({ ...raw, forecast: undefined }, '');
-    return f.status === 'SCHEDULED' ? soccerForecast(calculateMatchAnalysis(f) as MatchAnalysis) : null;
+    return f.status === 'SCHEDULED' ? soccerForecast(f) : null;
   }
 });
 

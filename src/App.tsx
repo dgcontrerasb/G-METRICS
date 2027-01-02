@@ -1729,7 +1729,7 @@ export default function App() {
   const panelDetail = useMemo(() => {
     if (soccerDetail || !isWide) return soccerDetail;
     const rank = (f: MatchFixture) => (isLiveMatch(f) ? 0 : offInfo(f) ? 3 : isFinishedMatch(f) ? 2 : 1);
-    const best = (f: MatchFixture) => (analysesMap[f.id] && buildMatchPicks(f, analysesMap[f.id])?.picks.rec.prob) || 0;
+    const best = (f: MatchFixture) => (analysesMap[f.id] && buildMatchPicks(f, analysesMap[f.id])?.picks.rec?.prob) || 0;
     const target = [...boardFixtures].sort((a, b) => rank(a) - rank(b) || best(b) - best(a))[0];
     return target ? { type: 'SOCCER' as const, fixture: target, analysis: analysesMap[target.id] || calculateMatchAnalysis(target) } : null;
   }, [soccerDetail, isWide, boardFixtures, analysesMap]);

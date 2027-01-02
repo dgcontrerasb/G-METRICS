@@ -87,6 +87,8 @@ export default defineConfig(() => {
         '@': path.resolve('.'),
       },
     },
+    // Solo la app: la carpeta del video tiene su propio React y, mezclados, la app no abre en local.
+    optimizeDeps: { entries: ['index.html'] },
     server: {
       hmr: true,
       watch: {},

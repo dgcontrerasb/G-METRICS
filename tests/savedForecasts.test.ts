@@ -6,12 +6,18 @@ import { basketballEntry, createForecastStore, soccerEntry, type ForecastRows, t
 import { mergeDays, soccerResults } from '../src/services/historicalAuditService';
 import { calculateMatchAnalysis } from '../src/services/mathEngine';
 import { calculateNBAAnalysis } from '../src/services/nbaEngine';
+import type { SoccerBasis } from '../src/services/soccerModel';
 import { buildMatchPicks, EASY_KIND, optionKind, soccerForecast, type SoccerForecast } from '../src/services/soccerTopics';
 import type { NBAMatchFixture } from '../src/types';
 
 const HOUR = 3_600_000;
+const basis: SoccerBasis = {
+  goals: [1.9, 1], corners: null, cards: null, hasStats: false, league: { goals: [1.5, 1.2], corners: 9.5, cards: 4.2 },
+  normal: { win_home: 0.44, win_away: 0.3, dc_1x: 0.7, dc_x2: 0.56, btts_yes: 0.52, 'goals_over1.5': 0.76, 'goals_over2.5': 0.53, 'goals_over3.5': 0.3 }
+};
 const raw = (id: number, startsIn: number, short = 'NS', goals: [number, number] | null = null): any => ({
   espnEventId: String(id),
+  basis,
   fixture: { id, timestamp: Math.floor((Date.now() + startsIn) / 1000), status: { short, elapsed: goals ? 90 : null } },
   league: { id: 1, name: 'Premier League', country: 'Inglaterra' },
   teams: { home: { id: 1, name: 'Arsenal' }, away: { id: 2, name: 'Everton' } },
@@ -69,23 +75,23 @@ test('lo que se ve antes del partido es lo mismo que se comprueba después', asy
   const [after] = await createForecastStore(table)([raw(1, -3 * HOUR, 'FT', [0, 5])], soccerEntry);
   const a = see(before).p;
   const { f, p: b } = see(after);
-  assert.deepEqual([b.picks.rec.label, b.picks.rec.prob], [a.picks.rec.label, a.picks.rec.prob]);
-  assert.equal(a.picks.rec.hit, null);
+  assert.deepEqual([b.picks.rec!.label, b.picks.rec!.prob], [a.picks.rec!.label, a.picks.rec!.prob]);
+  assert.equal(a.picks.rec!.hit, null);
   assert.equal(b.picks.goals.hit, b.picks.goals.label.startsWith('Más'));
   assert.ok(b.savedAt);
-  assert.equal(soccerResults(f).filter((x) => x.main).length, b.picks.rec.hit === null ? 0 : 1);
+  assert.equal(soccerResults(f).filter((x) => x.main).length, b.picks.rec!.hit === null ? 0 : 1);
 });
 
 test('cada tipo de recomendado se comprueba con su propio resultado', () => {
   const base = mapApiSportsFixture(raw(1, -3 * HOUR, 'FT', [1, 1]), '');
-  const forecast = soccerForecast(calculateMatchAnalysis(mapApiSportsFixture(raw(1, HOUR), '')));
-  const cases: [SoccerForecast['rec'], boolean | null][] = [
+  const forecast = soccerForecast(mapApiSportsFixture(raw(1, HOUR), ''));
+  const cases: [NonNullable<SoccerForecast['rec']>, boolean | null][] = [
     [['dc_1x', null, 70], true], [['win_home', null, 60], false], [['draw', null, 40], true], [['goals_over', 1.5, 70], true], [['goals_over', 2.5, 70], false],
     [['goals_under', 3.5, 70], true], [['btts_no', null, 60], false], [['corners_over', 8.5, 60], null], [['home_shots_over', 3.5, 60], null], [['half_2h_goal', null, 70], null]
   ];
   for (const [rec, expected] of cases) {
     const f = { ...base, id: rec.join('-'), forecast: { ...forecast, rec } };
-    assert.equal(buildMatchPicks(f, { ...calculateMatchAnalysis(f) })!.picks.rec.hit, expected, rec[0]);
+    assert.equal(buildMatchPicks(f, { ...calculateMatchAnalysis(f) })!.picks.rec!.hit, expected, rec[0]);
   }
 });
 
@@ -115,4 +121,13 @@ test('los últimos días incluyen hoy, sin repetir partidos ni pasarse de la fec
 test('el gol en el segundo tiempo va aparte de los demás pronósticos de goles', () => {
   assert.equal(optionKind(['half_2h_goal', null, 82]), EASY_KIND);
   assert.equal(optionKind(['goals_over', 1.5, 70]), 'Goles');
+});
+
+test('los resultados distinguen el cálculo nuevo del anterior, que se cuenta aparte', () => {
+  const now = soccerForecast(mapApiSportsFixture(raw(1, HOUR), ''));
+  const done = mapApiSportsFixture(raw(1, -3 * HOUR, 'FT', [3, 0]), '');
+  const main = (forecast: SoccerForecast) => soccerResults({ ...done, forecast }).find((x) => x.main);
+  assert.equal(main(now)!.old, false);
+  assert.equal(main({ ...now, v: undefined })!.old, true);
+  assert.equal(main({ ...now, rec: null }), undefined);
 });

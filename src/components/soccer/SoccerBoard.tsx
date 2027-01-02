@@ -7,7 +7,7 @@ import {
   type TopicKey, type TopicPick
 } from '../../services/soccerTopics';
 import { groupByLeague } from './leagueLook';
-import { Crest, DayHits, DayPicker, EasyNote, ExportBar, FeaturedCard, HitBar, LeagueSection, Mark, matchCount, NO_HITS, pct, tally } from './shared';
+import { Crest, DayHits, DayPicker, EasyNote, ExportBar, FeaturedCard, HitBar, LeagueSection, Mark, matchCount, NO_HITS, OldNote, pct, splitOld, tally } from './shared';
 
 export type SoccerView = 'games' | 'hits' | 'favorites';
 export type MainTab = 'TOP_PICKS' | 'ALL_LEAGUES' | 'LIVE';
@@ -43,7 +43,7 @@ interface Props {
 
 const MatchRow: React.FC<{
   f: MatchFixture;
-  pick?: TopicPick;
+  pick?: TopicPick | null;
   active: boolean;
   updated: boolean;
   picking: boolean;
@@ -82,7 +82,7 @@ const MatchRow: React.FC<{
         <time className={isLiveMatch(f) ? 'live' : ''}>{clockLabel(f)}</time>
       )}
       <span>{side('home')}{side('away')}</span>
-      {off ? <span className="gx-pk"><b>{off.label}</b><small>{off.short}</small></span> : !pick ? <span className="gx-pk"><small>Sin pronóstico guardado</small></span> : (
+      {off ? <span className="gx-pk"><b>{off.label}</b><small>{off.short}</small></span> : !pick ? <span className="gx-pk"><small>{pick === null ? 'Sin recomendado' : 'Sin pronóstico guardado'}</small></span> : (
         <span className="gx-pk">
           <span className="gx-d">{pct(pick.prob)}<Mark hit={pick.hit} /></span>
           <small>{pick.label}</small>
@@ -95,7 +95,7 @@ const MatchRow: React.FC<{
 const COUNT_NOTE = 'Los aciertos se cuentan solo con el pronóstico recomendado que guardamos antes de cada partido. Los cancelados o aplazados no cuentan.';
 
 const HitsView: React.FC<{ onOpenAudit: () => void }> = ({ onOpenAudit }) => {
-  const [list, setList] = useState<{ f: MatchFixture; kind: string; hits: Record<TopicKey, boolean | null> }[] | null>(null);
+  const [list, setList] = useState<{ f: MatchFixture; kind: string; old: boolean; hits: Record<TopicKey, boolean | null> }[] | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -111,7 +111,8 @@ const HitsView: React.FC<{ onOpenAudit: () => void }> = ({ onOpenAudit }) => {
           return {
             f,
             kind: recKind,
-            hits: Object.fromEntries(TOPICS.map((t) => [t.key, picks[t.key].hit])) as Record<TopicKey, boolean | null>
+            old: f.forecast!.v !== 2,
+            hits: Object.fromEntries(TOPICS.map((t) => [t.key, picks[t.key]?.hit ?? null])) as Record<TopicKey, boolean | null>
           };
         })
       );
@@ -120,7 +121,9 @@ const HitsView: React.FC<{ onOpenAudit: () => void }> = ({ onOpenAudit }) => {
   }, []);
 
   if (!list) return <div className="gx-blank"><p>Contando los pronósticos cumplidos…</p></div>;
-  const rec = tally(list.map((x) => x.hits.rec));
+  const counted = list.filter((x) => x.hits.rec !== null);
+  const { now, before } = splitOld(counted);
+  const rec = tally(now.map((x) => x.hits.rec));
   return (
     <>
       <div className="gx-sec"><h2>Pronósticos cumplidos</h2></div>
@@ -130,11 +133,12 @@ const HitsView: React.FC<{ onOpenAudit: () => void }> = ({ onOpenAudit }) => {
             <span className="gx-d">{rec.won} de {rec.total}</span>
             <span>aciertos entre ayer y hoy</span>
           </div>
-          <EasyNote picks={list.map((x) => ({ kind: x.kind, hit: x.hits.rec }))} />
+          <OldNote hits={before.map((x) => x.hits.rec)} />
+          <EasyNote picks={now.map((x) => ({ kind: x.kind, hit: x.hits.rec }))} />
           <div className="gx-box" style={{ margin: '14px 0' }}>
             <h3>Recomendados por torneo</h3>
-            {groupByLeague(list.map((x) => x.f)).map((b) => (
-              <HitBar key={b.key} name={b.league.name} hits={list.filter((x) => b.fixtures.includes(x.f)).map((x) => x.hits.rec)} />
+            {groupByLeague(now.map((x) => x.f)).map((b) => (
+              <HitBar key={b.key} name={b.league.name} hits={now.filter((x) => b.fixtures.includes(x.f)).map((x) => x.hits.rec)} />
             ))}
           </div>
           <div className="gx-box" style={{ margin: '14px 0' }}>
@@ -170,7 +174,8 @@ export const SoccerBoard: React.FC<Props> = (p) => {
         .filter((f) => view !== 'games' || searching || mainTab !== 'LIVE' || isLiveMatch(f))
         .map((f) => {
           const analysis = analysesMap[f.id] || calculateMatchAnalysis(f);
-          return { f, analysis, picks: buildMatchPicks(f, analysis)?.picks };
+          const data = buildMatchPicks(f, analysis);
+          return { f, analysis, picks: data?.picks, kind: data?.recKind || '' };
         }),
     [p.fixtures, view, favoriteIds, searching, mainTab, analysesMap]
   );
@@ -179,10 +184,11 @@ export const SoccerBoard: React.FC<Props> = (p) => {
   const byId = useMemo(() => new Map(items.map((x) => [x.f.id, x])), [items]);
   const blocks = useMemo(() => groupByLeague(items.map((x) => x.f)), [items]);
   const liveCount = p.fixtures.filter(isLiveMatch).length;
-  // Primero lo que todavía se puede seguir; lo ya jugado queda al final.
+  // Primero lo que todavía se puede seguir; lo ya jugado queda al final. Máximo dos de cada tema.
   const featured = useMemo(
-    () => items.flatMap(({ f, analysis, picks }) => (picks && !offInfo(f) ? [{ f, analysis, rec: picks.rec }] : []))
-      .sort((a, b) => Number(isFinishedMatch(a.f)) - Number(isFinishedMatch(b.f)) || b.rec.prob - a.rec.prob).slice(0, 6),
+    () => items.flatMap(({ f, analysis, picks, kind }) => (picks?.rec && !offInfo(f) ? [{ f, analysis, kind, rec: picks.rec }] : []))
+      .sort((a, b) => Number(isFinishedMatch(a.f)) - Number(isFinishedMatch(b.f)) || b.rec.prob - a.rec.prob)
+      .filter((x, i, all) => all.slice(0, i).filter((y) => y.kind === x.kind).length < 2).slice(0, 6),
     [items]
   );
   const byProb = mainTab === 'TOP_PICKS';
@@ -222,7 +228,7 @@ export const SoccerBoard: React.FC<Props> = (p) => {
               {view === 'favorites' && <div className="gx-sec"><h2>Tus favoritos</h2></div>}
               {view === 'games' && !searching && mainTab !== 'LIVE' && items.length > 0 && (
                 <>
-                  <DayHits hits={items.map((x) => x.picks?.rec.hit ?? null)} />
+                  <DayHits hits={items.map((x) => x.picks?.rec?.hit ?? null)} />
                   {featured.length > 0 && (<>
                   <div className="gx-sec"><h2>Recomendados</h2><span>Desliza para ver más</span></div>
                   <div className="gx-car">
@@ -273,7 +279,7 @@ export const SoccerBoard: React.FC<Props> = (p) => {
                   </div>
                   {byProb ? (
                     <div className="gx-lg">
-                      {[...items].sort((a, b) => Number(Boolean(offInfo(a.f))) - Number(Boolean(offInfo(b.f))) || (b.picks?.[topic].prob ?? -1) - (a.picks?.[topic].prob ?? -1)).map((x, i) => row(x.f, i === 0))}
+                      {[...items].sort((a, b) => Number(Boolean(offInfo(a.f))) - Number(Boolean(offInfo(b.f))) || (b.picks?.[topic]?.prob ?? -1) - (a.picks?.[topic]?.prob ?? -1)).map((x, i) => row(x.f, i === 0))}
                     </div>
                   ) : (
                     blocks.map((b, i) => {
@@ -286,7 +292,7 @@ export const SoccerBoard: React.FC<Props> = (p) => {
                           place={b.place}
                           closed={closed}
                           onToggle={() => setShut((s) => ({ ...s, [b.key]: !closed }))}
-                          hits={topic === 'rec' ? b.fixtures.map((f) => byId.get(f.id)!.picks?.rec.hit ?? null) : []}
+                          hits={topic === 'rec' ? b.fixtures.map((f) => byId.get(f.id)!.picks?.rec?.hit ?? null) : []}
                           count={b.fixtures.length}
                         >
                           {b.fixtures.map((f) => row(f, f.id === firstId))}

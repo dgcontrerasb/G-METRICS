@@ -85,6 +85,9 @@ import { addBetplayComparisons, refreshBetplay, type BetplaySnapshots } from './
 import { addMarketComparisons, creditsAvailableToday, refreshSnapshots, type MarketFixture, type MarketSnapshots } from './src/services/marketOdds';
 import { validateLedgerPickShape, settleLedgerPick, computeLedgerMarketStats, LEDGER_MAX_SOCCER_PICKS_PER_MATCH } from './src/services/pickLedger';
 import { basketballEntry, createForecastStore, soccerEntry, type SavedForecast } from './src/services/forecastStore';
+import { attachBasis, catchUp } from './src/services/soccerHistory';
+import type { SoccerHistory } from './src/services/soccerModel';
+import firstSoccerHistory from './src/data/soccerHistory.json';
 import { normalizeMatchId } from './src/services/matchId';
 import { fetchWithStrictTimeout } from './src/services/resilientFetch';
 import {
@@ -467,6 +470,32 @@ const attachForecasts = createForecastStore({
     else if (isSupabaseConfigured()) await insertForecastRows(rows);
   }
 });
+
+// Goles, córners y tarjetas de cada equipo. La tarea de cada noche suma los partidos del día anterior;
+// si la copia guardada falta, se parte de la que viene con la app y se pone al día.
+const SOCCER_HISTORY_KEY = 'soccer_history_v1';
+const loadSoccerDay = async (date: string): Promise<any[]> => {
+  const res = await fetchWithStrictTimeout(
+    `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${date.replace(/-/g, '')}&limit=500`,
+    { timeoutMs: 8000 }
+  );
+  if (!res.ok) throw new Error(`ESPN ${res.status}`);
+  return (await res.json()).events || [];
+};
+async function soccerHistory(update = !IS_VERCEL): Promise<SoccerHistory> {
+  const yesterday = getColombiaDateStr(-1);
+  const local = getCacheItem<SoccerHistory>(SOCCER_HISTORY_KEY);
+  if (local && (local.data.through >= yesterday || (!update && Date.now() - local.timestamp < 60 * 60 * 1000))) return local.data;
+  return runSingleFlight(SOCCER_HISTORY_KEY, async () => {
+    const remote = isSupabaseConfigured() ? (await getSupabaseKvCache<SoccerHistory>(SOCCER_HISTORY_KEY))?.data : undefined;
+    const copies = [firstSoccerHistory as SoccerHistory, local?.data, remote].filter((h): h is SoccerHistory => Boolean(h?.through && h.teams && h.leagues));
+    const latest = copies.reduce((best, h) => (h.through > best.through ? h : best));
+    const history = update ? await catchUp(latest, yesterday, loadSoccerDay) : latest;
+    setCacheItem(SOCCER_HISTORY_KEY, history);
+    if (IS_VERCEL && update && history.through > (remote?.through || '')) await setSupabaseKvCache(SOCCER_HISTORY_KEY, history);
+    return history;
+  });
+}
 
 function getSecretKey(keyName: string): string {
   const envVal = process.env[keyName];
@@ -1588,6 +1617,8 @@ async function fetchEspnSoccerFixtures(
               drawOdds: parsedDrawOdds,
               awayOdds: parsedAwayOdds,
               overUnder: parsedOverUnder,
+              overOdds: americanToDecimal(rawOddsObj?.overOdds ?? rawOddsObj?.total?.over?.close?.odds),
+              underOdds: americanToDecimal(rawOddsObj?.underOdds ?? rawOddsObj?.total?.under?.close?.odds),
               provider: String(rawOddsObj?.provider?.name || 'Consenso ESPN Market')
             }
           : undefined;
@@ -2263,6 +2294,7 @@ async function fetchHybridSoccerFixtures(targetDate: string, clientTz: string): 
   );
   if (targetDate >= getColombiaDateStr(0, clientTz)) await savePrematchOdds(targetDate, fixtures);
   await restorePrematchOdds(targetDate, fixtures);
+  attachBasis(fixtures, await soccerHistory());
 
   fixtures.sort((a, b) => {
     const aLive = ['1H', '2H', 'HT', 'ET', '1ET', '2ET', 'P', 'PEN', 'LIVE'].includes(
@@ -2289,7 +2321,7 @@ app.get(['/api/upcoming', '/api/matches'], dataRateLimitMiddleware, async (req, 
   const todayLocal = getColombiaDateStr(0, clientTz);
   const targetDate = requestedDate || todayLocal;
 
-  const cacheKey = `upcoming_v15_${targetDate}`;
+  const cacheKey = `upcoming_v16_${targetDate}`;
   const cached = getCacheItem<any[]>(cacheKey);
 
   // TTL inteligente: 20 segundos si hay partidos en vivo o cuya hora de inicio ya llegó;
@@ -3055,6 +3087,7 @@ app.get('/api/admin/backtesting/summary', async (req, res) => {
 });
 
 async function saveComingForecasts(): Promise<void> {
+  await soccerHistory(true).catch(() => {});
   const days = [getColombiaDateStr(0), getColombiaDateStr(1)];
   await Promise.allSettled(days.flatMap((day) => [
     fetchHybridSoccerFixtures(day, 'America/Bogota').then((list) => attachForecasts(list, soccerEntry)),

@@ -57,10 +57,11 @@ const PicksTab: React.FC<{
   return (
     <>
       <div className="gx-best"><div>
-        <small>Pronóstico principal, el que cuenta en los aciertos</small>
-        <div className="r"><span className="gx-d">{rec.label}</span><span className="gx-d">{pct(rec.prob)}</span></div>
+        <small>Pronóstico principal{rec && ', el que cuenta en los aciertos'}</small>
+        {rec ? <div className="r"><span className="gx-d">{rec.label}</span><span className="gx-d">{pct(rec.prob)}</span></div> : <p className="gx-d">Sin recomendado</p>}
+        {!rec && <p>{data.source === 'none' ? 'Todavía hay muy pocos datos de estos equipos para recomendar algo.' : 'Ningún pronóstico se sale lo suficiente de lo normal. Este partido no cuenta en los aciertos.'}</p>}
         <ul>{soccerReasons(f, data, history).map((x) => <li key={x}>{x}</li>)}</ul>
-        {rec.hit !== null && <p className="res"><Mark hit={rec.hit} />{rec.hit ? 'Se cumplió' : 'No se cumplió'}</p>}
+        {rec && rec.hit !== null && <p className="res"><Mark hit={rec.hit} />{rec.hit ? 'Se cumplió' : 'No se cumplió'}</p>}
         <SavedNote at={data.savedAt} />
       </div></div>
       <div className="gx-sec" style={{ padding: '20px 14px 4px' }}><h2>Explora el partido</h2><span>Toca un escudo</span></div>

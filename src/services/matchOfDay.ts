@@ -10,7 +10,7 @@ import type { MatchHistory, RecentMatch } from './matchHistory';
 import { basketballReasons, recentWins, seasonRecord, seriesWins, soccerReasons, winsOf } from './matchReasons';
 import { fetchBasketballCenter, fetchNBAFixtures } from './nbaApiService';
 import { calculateNBAAnalysis } from './nbaEngine';
-import { buildMatchPicks, teamColor, teamName, type TopicOption } from './soccerTopics';
+import { buildMatchPicks, soccerForecast, teamColor, teamName, type TopicOption } from './soccerTopics';
 
 /** El partido que se muestra en la entrada. Cambia solo cada día y sale de los mismos cálculos de la app. */
 
@@ -136,7 +136,9 @@ export function soccerEntrance(f: MatchFixture, a: MatchAnalysis, h: MatchHistor
       { id: 'Tarjetas', at: [-13, 17], ...line(topics.cards.options[topics.cards.best]), why: topics.cards.note }
     ],
     options: topics.win.options.map((o, i) => ({ side: ([ 'home', null, 'away' ] as const)[i], name: o.short, prob: Math.round(o.prob) })),
-    main: { label: picks.rec.label, prob: Math.round(picks.rec.prob), reasons: soccerReasons(f, data, h) }
+    main: picks.rec
+      ? { label: picks.rec.label, prob: Math.round(picks.rec.prob), reasons: soccerReasons(f, data, h) }
+      : { label: picks.win.label, prob: Math.round(picks.win.prob), reasons: ['Este partido no tiene recomendado: esto es solo lo más probable.', ...soccerReasons(f, data, h)] }
   };
 }
 
@@ -193,13 +195,15 @@ export function basketballEntrance(f: NBAMatchFixture, a: NBAAnalysis, c: Basket
   };
 }
 
-/** Del torneo más importante del día, el partido entre los equipos mejor valorados por el modelo; si no se sabe, el primero. */
+/** Del torneo más importante del día, entre los que tienen recomendado, el de los equipos mejor ubicados; si no se sabe, el primero. */
 export function pickSoccer(fixtures: MatchFixture[]): MatchFixture | undefined {
   const ready = fixtures.filter((f) => f.status === 'SCHEDULED' && f.homeTeam.logo && f.awayTeam.logo);
   const prime = ready.filter(isColombianBookmakerPrimeLeague);
-  const block = groupByLeague(prime.length ? prime : ready)[0];
+  const all = groupByLeague(prime.length ? prime : ready)[0]?.fixtures;
+  const clear = all?.filter((f) => (f.forecast ?? soccerForecast(f)).rec);
+  const block = clear?.length ? clear : all;
   const rank = (f: MatchFixture) => (f.homeTeam.rank > 0 && f.awayTeam.rank > 0 ? f.homeTeam.rank + f.awayTeam.rank : Infinity);
-  return block?.fixtures.reduce((best, f) => (rank(f) < rank(best) ? f : best));
+  return block?.reduce((best, f) => (rank(f) < rank(best) ? f : best));
 }
 
 /** Del torneo más importante, el partido entre los equipos con más victorias. */

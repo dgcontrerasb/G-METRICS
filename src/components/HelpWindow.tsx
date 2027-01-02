@@ -27,7 +27,7 @@ const WORDS: [string, string][] = [
   ['Porcentaje', 'Qué tan probable es. Un 70% quiere decir que, de cada 10 partidos parecidos, se espera acertar unos 7.'],
   ['Pronóstico de prueba', 'Lo mostramos para ir mejorando la app. No suma en los aciertos.'],
   ['Pronóstico principal', 'El único de cada partido que cuenta en los aciertos.'],
-  ['Recomendado', 'El pronóstico que la app ve más firme para ese partido.'],
+  ['Recomendado', 'Lo que en ese partido es claramente más probable que en los demás de su liga. Si no hay nada claro, dice «Sin recomendado».'],
   ['Triples', 'Baloncesto: canastas de tres puntos de los dos equipos sumadas.']
 ];
 

@@ -28,6 +28,8 @@ export interface AuditPickItem {
   pick: string;
   prob: number;
   hit: boolean;
+  /** Fútbol guardado con el cálculo anterior a enero de 2027: se cuenta aparte. */
+  old?: boolean;
 }
 
 type AuditMatch = { type: 'SOCCER'; fixture: MatchFixture } | { type: 'NBA'; fixture: NBAMatchFixture };
@@ -42,8 +44,8 @@ export const resolveAuditMatchFixture = (pick: AuditPickItem): AuditMatch | null
 
 type Named = TopicPick & { topic: string };
 /** Solo entra lo que ya se pudo comprobar con el resultado real. */
-const checked = (base: Omit<AuditPickItem, 'main' | 'market' | 'pick' | 'prob' | 'hit'>, main: Named, others: Named[]): AuditPickItem[] =>
-  [main, ...others].flatMap((p) => (p.hit === null ? [] : [{ ...base, main: p === main, market: p.topic, pick: p.label, prob: p.prob, hit: p.hit }]));
+const checked = (base: Omit<AuditPickItem, 'main' | 'market' | 'pick' | 'prob' | 'hit'>, main: Named | null, others: Named[]): AuditPickItem[] =>
+  [main, ...others].flatMap((p) => (!p || p.hit === null ? [] : [{ ...base, main: p === main, market: p.topic, pick: p.label, prob: p.prob, hit: p.hit }]));
 
 export function soccerResults(f: MatchFixture): AuditPickItem[] {
   if (!f.forecast || !isFinishedMatch(f)) return [];
@@ -51,8 +53,8 @@ export function soccerResults(f: MatchFixture): AuditPickItem[] {
   return checked({
     id: `S:${f.id}`, sport: 'SOCCER', prime: isColombianBookmakerPrimeLeague(f), league: f.league.name,
     home: teamName(f, 'home'), away: teamName(f, 'away'), homeLogo: f.homeTeam.logo, awayLogo: f.awayTeam.logo,
-    score: [f.currentScore!.home, f.currentScore!.away], date: f.date
-  }, { ...data.picks.rec, topic: data.recKind }, data.list);
+    score: [f.currentScore!.home, f.currentScore!.away], date: f.date, old: f.forecast.v !== 2
+  }, data.picks.rec && { ...data.picks.rec, topic: data.recKind }, data.list);
 }
 
 export function basketballResults(f: NBAMatchFixture): AuditPickItem[] {
