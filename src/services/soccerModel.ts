@@ -271,6 +271,9 @@ export interface Recommendation {
 /** Ni demasiado obvio ni demasiado arriesgado, y claramente por encima de lo normal en la liga. */
 export const PICK_RULE = { min: 0.7, max: 0.85, above: 0.05 };
 
+/** «Gana o empata» casi siempre es claro y se repetiría en la mitad de los partidos: solo sale si no hay otro. */
+const lastResort = (p: Recommendation) => Number(p.key.startsWith('dc_'));
+
 /** El pronóstico en que este partido más se aparta de lo normal. null: ninguno es claro. */
 export function recommend(c: SoccerChances, basis: SoccerBasis | undefined): Recommendation | null {
   if (c.source === 'none' || !basis) return null;
@@ -286,5 +289,5 @@ export function recommend(c: SoccerChances, basis: SoccerBasis | undefined): Rec
   }
   return list
     .filter((p) => p.prob >= PICK_RULE.min && p.prob <= PICK_RULE.max && p.prob - p.normal >= PICK_RULE.above)
-    .sort((a, b) => b.prob - b.normal - (a.prob - a.normal))[0] || null;
+    .sort((a, b) => lastResort(a) - lastResort(b) || b.prob - b.normal - (a.prob - a.normal))[0] || null;
 }

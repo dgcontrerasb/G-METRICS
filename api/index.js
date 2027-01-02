@@ -6896,6 +6896,7 @@ function soccerChances(basis, odds) {
   return { source, chance, goals: goals2, totals: r.totals, score: r.score, corners, cards };
 }
 var PICK_RULE = { min: 0.7, max: 0.85, above: 0.05 };
+var lastResort = (p) => Number(p.key.startsWith("dc_"));
 function recommend(c, basis) {
   if (c.source === "none" || !basis) return null;
   const list4 = [];
@@ -6908,7 +6909,7 @@ function recommend(c, basis) {
     if (line) list4.push({ key: key.replace("over", "under"), line: value, prob: 1 - c.chance[id], normal: 1 - normal });
     else if (key === "btts_yes") list4.push({ key: "btts_no", line: null, prob: 1 - c.chance[id], normal: 1 - normal });
   }
-  return list4.filter((p) => p.prob >= PICK_RULE.min && p.prob <= PICK_RULE.max && p.prob - p.normal >= PICK_RULE.above).sort((a, b) => b.prob - b.normal - (a.prob - a.normal))[0] || null;
+  return list4.filter((p) => p.prob >= PICK_RULE.min && p.prob <= PICK_RULE.max && p.prob - p.normal >= PICK_RULE.above).sort((a, b) => lastResort(a) - lastResort(b) || b.prob - b.normal - (a.prob - a.normal))[0] || null;
 }
 
 // src/services/soccerTopics.ts

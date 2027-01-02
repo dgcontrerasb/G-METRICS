@@ -127,3 +127,14 @@ test('un partido sin identificadores de ESPN queda sin historial', () => {
   const [f] = attachBasis([{ teams: { home: { id: 1 }, away: { id: 2 } } }], season(true), NOW);
   assert.equal(f.basis, undefined);
 });
+
+test('«gana o empata» solo se recomienda cuando no hay otro pronóstico claro', () => {
+  const basis = basisOf(season(true), '9', '3', '4', NOW)!;
+  const flat = { ...soccerChances(basis, undefined), source: 'odds' as const };
+  const chance = Object.fromEntries(Object.entries(basis.normal)) as Record<string, number>;
+  const only = { ...flat, chance: { ...chance, dc_1x: 0.84, 'goals_over2.5': 0.6 } };
+  const normal = { ...basis.normal, dc_1x: 0.6, 'goals_over2.5': 0.6 };
+  assert.equal(recommend(only, { ...basis, normal })?.key, 'dc_1x');
+  const both = { ...only, chance: { ...only.chance, 'goals_over2.5': 0.72 } };
+  assert.equal(recommend(both, { ...basis, normal })?.key, 'goals_over');
+});
